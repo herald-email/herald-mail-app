@@ -8,6 +8,7 @@ import (
 )
 
 type CalendarCollection struct {
+	TimeZone   string
 	Ref        CollectionRef
 	Color      string
 	SyncToken  string

@@ -1699,7 +1699,7 @@ func TestCalendarDayAgendaSwitchesFromAgendaAndRendersDrawer(t *testing.T) {
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Day ·", "Sun May 24", "Design review", "Daily standup", "Day Drawer", "Herald planning room", "Local", "Event TZ", "left/right: day", "a: Agenda"} {
+	for _, want := range []string{"Day ·", "Sun May 24", "Design review", "Daily standup", "Day Drawer", "Herald planning room", "Time:", "UTC", "left/right: day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("day agenda missing %q:\n%s", want, rendered)
 		}
@@ -1791,7 +1791,7 @@ func TestCalendarWeekGridSwitchesFromAgendaAndRendersInspector(t *testing.T) {
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Week ·", "May 18-24, 2026", "Mon 18", "Sun 24", "Design review", "Daily standup", "Week Inspector", "Herald planning room", "Local", "Event TZ", "left/right: week", "d: Day", "a: Agenda"} {
+	for _, want := range []string{"Week ·", "May 18-24, 2026", "Mon 18", "Sun 24", "Design review", "Daily standup", "Week Inspector", "Herald planning room", "Time:", "UTC", "left/right: week", "d: Day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("week grid missing %q:\n%s", want, rendered)
 		}
@@ -2468,8 +2468,8 @@ func TestCalendarFullEventDetailRendersRichMetadataAndTimezones(t *testing.T) {
 	for _, want := range []string{
 		"Event Detail",
 		"Timezone planning",
-		"Local",
-		"Event TZ",
+		"Time:",
+		"Compare",
 		"America/Los_Angeles",
 		"Asia/Tokyo",
 		"Organizer",
@@ -2623,7 +2623,7 @@ func TestCalendarEventEditOpensFromDetailAndRendersTimezonePreview(t *testing.T)
 		"Bring passport",
 		"Boarding pass",
 		"Preview",
-		"Alt TZ rows are preview only; Start/End TZ save.",
+		"Comparisons only; Start/End TZ set event times.",
 		"ctrl+s: save",
 		"esc: cancel",
 	} {
@@ -2911,7 +2911,7 @@ func TestCalendarEventCreateOpensBlankDraftAndSavesThroughCreate(t *testing.T) {
 		t.Fatalf("draft calendar = %q, want work", got)
 	}
 	rendered := ansi.Strip(m.renderCalendarEventEdit(120, 36))
-	for _, want := range []string{"Create Event", "Calendar", "All day", "Timezone preview", "Conflict check"} {
+	for _, want := range []string{"Create Event", "Calendar", "All day", "When", "Conflict check"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("create editor missing %q:\n%s", want, rendered)
 		}

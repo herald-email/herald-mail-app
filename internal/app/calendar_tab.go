@@ -93,6 +93,7 @@ const (
 )
 
 type calendarEventEditState struct {
+	TimeZoneChanged    bool
 	Active             bool
 	Create             bool
 	Ref                models.EventRef
@@ -1014,8 +1015,10 @@ func (m *Model) openCalendarCreate() {
 		EventID:    fmt.Sprintf("herald-%d", time.Now().UnixNano()),
 	}.WithDefaults()
 	start := m.calendarDefaultCreateStart()
+	timezone, loc := calendarCreationZone(collection)
+	// Keep the day and wall-clock slot chosen in the calendar workspace.
+	start = time.Date(start.Year(), start.Month(), start.Day(), start.Hour(), start.Minute(), 0, 0, loc)
 	end := start.Add(30 * time.Minute)
-	timezone := calendarCreateTimeZone(start)
 	base := models.CalendarEvent{
 		Ref:                ref,
 		ProviderUID:        ref.EventID,
@@ -1026,7 +1029,7 @@ func (m *Model) openCalendarCreate() {
 		StartTimeZone:      timezone,
 		EndTimeZone:        timezone,
 		Status:             "confirmed",
-		AlternateTimeZones: []string{"Europe/London", "Asia/Tokyo"},
+		AlternateTimeZones: nil,
 	}
 	draft := models.NewCalendarEventEditDraft(base)
 	m.calendarEdit = calendarEventEditState{
@@ -1142,13 +1145,14 @@ func (m *Model) calendarDefaultCreateStart() time.Time {
 	return start
 }
 
-func calendarCreateTimeZone(start time.Time) string {
-	if start.Location() != nil {
-		if name := strings.TrimSpace(start.Location().String()); name != "" {
-			return name
+func calendarCreationZone(collection models.CalendarCollection) (string, *time.Location) {
+	name := strings.TrimSpace(collection.TimeZone)
+	if name != "" && name != "Local" {
+		if loc, err := time.LoadLocation(name); err == nil {
+			return name, loc
 		}
 	}
-	return time.Local.String()
+	return time.Local.String(), time.Local
 }
 
 func (m *Model) initializeCalendarEditControls() {
@@ -2044,6 +2048,9 @@ func (m *Model) setCalendarEditFieldValue(value string) {
 }
 
 func (m *Model) setCalendarEditDraftFieldValue(field calendarEditField, value string) {
+	if field == calendarEditFieldStartTimeZone || field == calendarEditFieldEndTimeZone {
+		m.calendarEdit.TimeZoneChanged = true
+	}
 	switch field {
 	case calendarEditFieldCalendar:
 		return
@@ -2164,6 +2171,12 @@ func (m *Model) applyCalendarEditCalendarSelection() {
 		m.calendarEdit.PickerCursor = len(collections) - 1
 	}
 	collection := collections[m.calendarEdit.PickerCursor]
+	if m.calendarEdit.Create && !m.calendarEdit.TimeZoneChanged {
+		zone, _ := calendarCreationZone(collection)
+		m.setCalendarEditFieldValueFor(calendarEditFieldStartTimeZone, zone)
+		m.setCalendarEditFieldValueFor(calendarEditFieldEndTimeZone, zone)
+		m.calendarEdit.TimeZoneChanged = false
+	}
 	ref := m.calendarEdit.Draft.Ref
 	ref.SourceID = models.NormalizeSourceID(collection.Ref.SourceID, models.DefaultCalendarSourceID)
 	ref.AccountID = models.NormalizeAccountID(collection.Ref.AccountID)
@@ -3434,10 +3447,10 @@ func (m *Model) renderCalendarEventEdit(width, height int) string {
 	fields = append(fields, "")
 	fields = append(fields, m.renderCalendarEditSectionTitle("Timing", leftW))
 	fields = append(fields, m.renderCalendarEditField("Start", calendarEditFieldStart, state.Draft.StartText, leftW))
-	fields = append(fields, m.renderCalendarEditField("Start TZ", calendarEditFieldStartTimeZone, state.Draft.StartTimeZone, leftW))
+	fields = append(fields, m.renderCalendarEditField("Start TZ", calendarEditFieldStartTimeZone, calendarEditorZoneLabel(state.Draft.StartTimeZone, state.Draft.StartText), leftW))
 	fields = append(fields, m.renderCalendarEditField("End", calendarEditFieldEnd, state.Draft.EndText, leftW))
-	fields = append(fields, m.renderCalendarEditField("End TZ", calendarEditFieldEndTimeZone, state.Draft.EndTimeZone, leftW))
-	fields = append(fields, m.renderCalendarEditField("Display TZs", calendarEditFieldAlternateTimeZones, strings.Join(state.Draft.AlternateTimeZones, ", "), leftW))
+	fields = append(fields, m.renderCalendarEditField("End TZ", calendarEditFieldEndTimeZone, calendarEditorZoneLabel(state.Draft.EndTimeZone, state.Draft.EndText), leftW))
+	fields = append(fields, m.renderCalendarEditField("Compare TZs", calendarEditFieldAlternateTimeZones, firstNonEmptyString(strings.Join(state.Draft.AlternateTimeZones, ", "), "None (Enter to add)"), leftW))
 	fields = append(fields, m.renderCalendarEditField("All day", calendarEditFieldAllDay, m.calendarEditAllDayLabel(), leftW))
 	fields = append(fields, "")
 	fields = append(fields, m.renderCalendarEditSectionTitle("People & Rules", leftW))
@@ -3538,22 +3551,21 @@ func (m *Model) renderCalendarEditPreview(width int) string {
 	lines = append(lines, calendarDetailRow(m, "Scope", models.CalendarMutationScopeLabel(state.Draft.RecurrenceScope), width))
 	lines = append(lines, calendarDetailRow(m, "Mode", "provider save-through, cache after success", width))
 	lines = append(lines, "")
-	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Timezone preview", width)))
+	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("When", width)))
 	preview, err := state.Draft.TimezonePreview(state.Base)
 	if err != nil {
 		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit("Validation: "+err.Error(), width)))
 	} else {
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Timezone                         Local time", width)))
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(strings.Repeat("-", min(width, 52)), width)))
-		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(preview.Local, width)))
-		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(preview.Event, width)))
+		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(strings.TrimPrefix(preview.Event, "Event TZ  "), width)))
 		for _, alt := range preview.Alternates {
 			lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(alt, width)))
 		}
-		if strings.TrimSpace(preview.DateCrossingNote) != "" {
+		if strings.TrimSpace(preview.DateCrossingNote) != "" && !strings.HasPrefix(preview.DateCrossingNote, "date changes locally") {
 			lines = append(lines, m.theme.Severity.Warning.Style().Render(calendarFit("Warning: "+preview.DateCrossingNote, width)))
 		}
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Alt TZ rows are preview only; Start/End TZ save.", width)))
+		if len(preview.Alternates) > 0 {
+			lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Comparisons only; Start/End TZ set event times.", width)))
+		}
 	}
 	if notes := calendarRenderedNotes(state.Draft.Description); strings.TrimSpace(notes) != "" {
 		lines = append(lines, "")
@@ -4509,19 +4521,13 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 		lines = append(lines, "")
 	}
 	lines = append(lines, m.calendarDetailTitleLine(*event, width))
-	lines = append(lines, calendarDetailRow(m, "Time", calendarTimeRange(*event), width))
+	lines = append(lines, calendarTimeDetailRow(m, "Time", calendarPrimaryTimeRange(*event), width))
 	if !event.AllDay && !event.Start.IsZero() {
-		lines = append(lines, calendarDetailRow(m, "Local", calendarTimeRangeInLocation(*event, time.Local), width))
-		if event.CanonicalStartTimeZone() != event.CanonicalEndTimeZone() {
-			lines = append(lines, calendarDetailRow(m, "Start TZ", calendarTimeRangeInNamedLocation(*event, event.CanonicalStartTimeZone()), width))
-			lines = append(lines, calendarDetailRow(m, "End TZ", calendarTimeRangeInNamedLocation(*event, event.CanonicalEndTimeZone()), width))
-		} else {
-			lines = append(lines, calendarDetailRow(m, "Event TZ", calendarTimeRangeInNamedLocation(*event, event.CanonicalTimeZone()), width))
-		}
 		for _, timezone := range calendarAlternateTimeZones(*event) {
-			lines = append(lines, calendarDetailRow(m, "Alt TZ", calendarTimeRangeInNamedLocation(*event, timezone), width))
+			lines = append(lines, calendarTimeDetailRow(m, "Compare", calendarTimeRangeInNamedLocation(*event, timezone), width))
 		}
 	}
+
 	if strings.TrimSpace(event.Location) != "" {
 		lines = append(lines, calendarDetailRow(m, "Location", event.Location, width))
 	}
@@ -6453,4 +6459,59 @@ func (m *Model) calendarRangeNavigationHint() string {
 		unit = "week"
 	}
 	return fmt.Sprintf("%s/%s: %s", displayShortcutKey(m.commandKey("calendar", CommandPaneLeft), keyDisplayHint), displayShortcutKey(m.commandKey("calendar", CommandPaneRight), keyDisplayHint), unit)
+}
+
+// calendarPrimaryTimeRange shows the saved endpoints once, including deliberate
+// differences between start/end zones. Local fallback remains visibly named.
+func calendarPrimaryTimeRange(event models.CalendarEvent) string {
+	if event.Start.IsZero() {
+		return "unscheduled"
+	}
+	startZone, endZone := event.CanonicalStartTimeZone(), event.CanonicalEndTimeZone()
+	startLoc, err := time.LoadLocation(startZone)
+	if err != nil {
+		startLoc = event.Start.Location()
+	}
+	endLoc, err := time.LoadLocation(endZone)
+	if err != nil {
+		endLoc = event.End.Location()
+	}
+	start := event.Start.In(startLoc)
+	if event.AllDay {
+		return start.Format("Mon Jan 2") + " (all day)"
+	}
+	if startZone == endZone {
+		return calendarTimeRangeInLocation(event, startLoc) + " · " + startZone
+	}
+	label := start.Format("Mon Jan 2 15:04 MST") + " (" + startZone + ")"
+	if event.End.IsZero() {
+		return label
+	}
+	return label + " - " + event.End.In(endLoc).Format("Mon Jan 2 15:04 MST") + " (" + endZone + ")"
+}
+
+// Decorate only the display value: Local remains the editable/provider value.
+func calendarEditorZoneLabel(zone, wallTime string) string {
+	if zone != "Local" {
+		return zone
+	}
+	value, err := time.ParseInLocation(models.CalendarEventEditTimeLayout, wallTime, time.Local)
+	if err != nil {
+		return zone
+	}
+	return "Local (" + value.Format("MST") + ", UTC" + value.Format("-07:00") + ")"
+}
+
+func calendarTimeDetailRow(m *Model, label, value string, width int) string {
+	labelWidth := min(10, max(1, width/3))
+	valueWidth := max(1, width-labelWidth-1)
+	var lines []string
+	for i, line := range wrapText(value, valueWidth) {
+		prefix := strings.Repeat(" ", labelWidth)
+		if i == 0 {
+			prefix = calendarFit(label+":", labelWidth)
+		}
+		lines = append(lines, m.theme.Metadata.Label.Style().Render(prefix)+" "+m.theme.Text.Primary.Style().Render(calendarFit(line, valueWidth)))
+	}
+	return strings.Join(lines, "\n")
 }

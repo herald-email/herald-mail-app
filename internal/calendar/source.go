@@ -110,6 +110,7 @@ func (s *GoogleCalendarSource) ListCalendars(ctx context.Context) ([]models.Cale
 		out = append(out, models.CalendarCollection{
 			Ref:        ref,
 			Color:      item.BackgroundColor,
+			TimeZone:   item.TimeZone,
 			ETag:       item.ETag,
 			AccessRole: item.AccessRole,
 		})
@@ -518,6 +519,7 @@ func (s *CalDAVSource) ListCalendars(ctx context.Context) ([]models.CalendarColl
 		out = append(out, models.CalendarCollection{
 			Ref:       ref,
 			Color:     prop.CalendarColor,
+			TimeZone:  caldavCollectionTimeZone(prop.CalendarTimeZone),
 			SyncToken: prop.SyncToken,
 			ETag:      prop.GetETag,
 		})
@@ -1157,7 +1159,7 @@ const caldavDiscoveryPropfind = `<?xml version="1.0" encoding="utf-8"?>
 
 const caldavCalendarListPropfind = `<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/">
-  <d:prop><d:displayname/><d:resourcetype/><cal:supported-calendar-component-set/><cs:calendar-color/><d:getetag/><d:sync-token/></d:prop>
+  <d:prop><d:displayname/><d:resourcetype/><cal:supported-calendar-component-set/><cal:calendar-timezone/><cs:calendar-color/><d:getetag/><d:sync-token/></d:prop>
 </d:propfind>`
 
 const caldavCalendarQuery = `<?xml version="1.0" encoding="utf-8"?>
@@ -1177,6 +1179,7 @@ func caldavSyncCollectionReport(syncToken string) string {
 
 type googleCalendarList struct {
 	Items []struct {
+		TimeZone        string `json:"timeZone"`
 		ID              string `json:"id"`
 		Summary         string `json:"summary"`
 		BackgroundColor string `json:"backgroundColor"`
@@ -1482,6 +1485,7 @@ type davPropstat struct {
 }
 
 type davProp struct {
+	CalendarTimeZone     string                           `xml:"calendar-timezone"`
 	DisplayName          string                           `xml:"displayname"`
 	CalendarColor        string                           `xml:"calendar-color"`
 	GetETag              string                           `xml:"getetag"`
@@ -2399,4 +2403,29 @@ func summarizeRecurrenceDays(byDay string) string {
 		return out[0] + " and " + out[1]
 	}
 	return strings.Join(out[:len(out)-1], ", ") + ", and " + out[len(out)-1]
+}
+
+// caldavCollectionTimeZone retains the provider TZID; the editor validates it
+// before using it as a creation default. Nested daylight/standard rules are not IDs.
+func caldavCollectionTimeZone(data string) string {
+	depth := 0
+	for _, line := range unfoldICSLines(data) {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.ToUpper(strings.TrimSpace(strings.Split(key, ";")[0]))
+		if key == "BEGIN" {
+			if depth > 0 {
+				depth++
+			} else if strings.EqualFold(strings.TrimSpace(value), "VTIMEZONE") {
+				depth = 1
+			}
+		} else if key == "END" && depth > 0 {
+			depth--
+		} else if key == "TZID" && depth == 1 {
+			return strings.TrimSpace(unescapeICSValue(value))
+		}
+	}
+	return ""
 }

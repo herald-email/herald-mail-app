@@ -23,9 +23,9 @@ func (c *Cache) PutCalendarCollection(collection models.CalendarCollection) erro
 	now := time.Now().UTC()
 	_, err := c.db.Exec(`
 		INSERT OR REPLACE INTO calendar_collections
-		(local_id, source_id, account_id, calendar_id, display_name, color, sync_token, etag, access_role, last_synced, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, localID, string(ref.SourceID), string(ref.AccountID), ref.CollectionID, ref.DisplayName, collection.Color, collection.SyncToken, collection.ETag, collection.AccessRole, now, now)
+		(local_id, source_id, account_id, calendar_id, display_name, color, sync_token, etag, access_role, timezone, last_synced, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, localID, string(ref.SourceID), string(ref.AccountID), ref.CollectionID, ref.DisplayName, collection.Color, collection.SyncToken, collection.ETag, collection.AccessRole, collection.TimeZone, now, now)
 	return err
 }
 
@@ -35,13 +35,13 @@ func (c *Cache) GetCalendarCollection(ref models.CollectionRef) (*models.Calenda
 	ref.AccountID = models.NormalizeAccountID(ref.AccountID)
 	localID := calendarCollectionLocalID(ref)
 	row := c.db.QueryRow(`
-		SELECT source_id, account_id, calendar_id, display_name, color, sync_token, etag, access_role
+		SELECT source_id, account_id, calendar_id, display_name, color, sync_token, etag, access_role, timezone
 		FROM calendar_collections
 		WHERE local_id = ?
 	`, localID)
 
-	var sourceID, accountID, calendarID, displayName, color, syncToken, etag, accessRole string
-	if err := row.Scan(&sourceID, &accountID, &calendarID, &displayName, &color, &syncToken, &etag, &accessRole); err != nil {
+	var sourceID, accountID, calendarID, displayName, color, syncToken, etag, accessRole, timezone string
+	if err := row.Scan(&sourceID, &accountID, &calendarID, &displayName, &color, &syncToken, &etag, &accessRole, &timezone); err != nil {
 		return nil, err
 	}
 	return &models.CalendarCollection{
@@ -56,6 +56,7 @@ func (c *Cache) GetCalendarCollection(ref models.CollectionRef) (*models.Calenda
 		SyncToken:  syncToken,
 		ETag:       etag,
 		AccessRole: accessRole,
+		TimeZone:   timezone,
 	}, nil
 }
 
@@ -63,7 +64,7 @@ func (c *Cache) ListCalendarCollections(sourceID models.SourceID, accountID mode
 	sourceID = models.NormalizeSourceID(sourceID, models.DefaultCalendarSourceID)
 	accountID = models.NormalizeAccountID(accountID)
 	rows, err := c.db.Query(`
-		SELECT source_id, account_id, calendar_id, display_name, color, sync_token, etag, access_role
+		SELECT source_id, account_id, calendar_id, display_name, color, sync_token, etag, access_role, timezone
 		FROM calendar_collections
 		WHERE source_id = ? AND account_id = ?
 		ORDER BY display_name ASC, calendar_id ASC
@@ -75,8 +76,8 @@ func (c *Cache) ListCalendarCollections(sourceID models.SourceID, accountID mode
 
 	var out []models.CalendarCollection
 	for rows.Next() {
-		var sourceIDValue, accountIDValue, calendarID, displayName, color, syncToken, etag, accessRole string
-		if err := rows.Scan(&sourceIDValue, &accountIDValue, &calendarID, &displayName, &color, &syncToken, &etag, &accessRole); err != nil {
+		var sourceIDValue, accountIDValue, calendarID, displayName, color, syncToken, etag, accessRole, timezone string
+		if err := rows.Scan(&sourceIDValue, &accountIDValue, &calendarID, &displayName, &color, &syncToken, &etag, &accessRole, &timezone); err != nil {
 			return nil, err
 		}
 		out = append(out, models.CalendarCollection{
@@ -91,6 +92,7 @@ func (c *Cache) ListCalendarCollections(sourceID models.SourceID, accountID mode
 			SyncToken:  syncToken,
 			ETag:       etag,
 			AccessRole: accessRole,
+			TimeZone:   timezone,
 		})
 	}
 	return out, rows.Err()

@@ -316,11 +316,17 @@ func (c *Cache) initDB() error {
 			sync_token TEXT,
 			etag TEXT,
 			access_role TEXT NOT NULL DEFAULT '',
+			timezone TEXT NOT NULL DEFAULT '',
 			last_synced DATETIME,
 			updated_at DATETIME NOT NULL
 		)
 	`); err != nil {
 		return err
+	}
+	if _, err := c.db.Exec(`ALTER TABLE calendar_collections ADD COLUMN timezone TEXT NOT NULL DEFAULT ''`); err != nil {
+		if !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return fmt.Errorf("migrate calendar collection timezone: %w", err)
+		}
 	}
 	if _, err := c.db.Exec(`ALTER TABLE calendar_collections ADD COLUMN access_role TEXT NOT NULL DEFAULT ''`); err != nil {
 		logger.Debug("calendar collection access_role migration might already be applied: %v", err)
