@@ -659,6 +659,14 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		sections = append(sections, m.composeShortcutHelpSection())
 	case m.activeTab == tabContacts:
 		sections = append(sections, m.contactsShortcutHelpSection())
+	case m.activeTab == tabCalendar:
+		sections = append(sections, shortcutHelpSection{"Calendar", []shortcutHelpEntry{
+			m.commandHelpEntry("calendar", CommandCalendarToday, "return to the current local date (browse views)"),
+			{"a / d / w / t", "Agenda / Day / Week / 3-Day"},
+			{"Left / Right", "previous or next date range"},
+			{"Enter / Esc", "open or close event detail"},
+			m.commandHelpEntry(keyboardScopeGlobal, CommandAppRefresh, "refresh events, keeping the browsed date"),
+		}})
 	case m.activeTab == tabMemories:
 		sections = append(sections, m.memoriesShortcutHelpSection())
 	default:

@@ -1019,3 +1019,9 @@ These controls protect Google account credentials and make private-data sharing 
 Account authentication failures should be visible without hiding cached mail. Recovery should use the existing account identity and authorization flow.
 
 - [x] Show persistent account sign-in warnings and allow selected-account reauthentication from Accounts.
+
+## Calendar orientation
+
+Calendar navigation should make the current date easy to recover without conflating navigation with synchronization.
+
+- [x] Return to the current local date using a visible Today control and a profile-resolved shortcut from calendar browse views.

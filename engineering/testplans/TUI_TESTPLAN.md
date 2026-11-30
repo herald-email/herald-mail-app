@@ -2984,3 +2984,13 @@ Message previews must prioritize the message and show only context evidenced by 
 - [ ] Open a message with evidence from itself or a referenced thread message; context starts collapsed and a profile-resolved shortcut expands/collapses it.
 - [ ] A late memory result for another account or preview cannot replace the displayed context.
 - [ ] Completed operation statuses expire without clearing newer feedback or persistent account warnings.
+
+### TC-UI-97 — Return to Today
+
+Calendar navigation needs an explicit way back to the current local date. Today changes the visible range without changing provider data or repurposing refresh.
+
+- [ ] From Agenda, Day, Week, 3-Day, Search and event detail, Alt+T returns to the current date/range; t still opens 3-Day.
+- [ ] The visible Today control works with the mouse and mini-month/collection click targets remain aligned.
+- [ ] Today uses the current local date across midnight/timezone boundaries and clears stale event detail when the new range is empty.
+- [ ] Refresh preserves a deliberately browsed date; editing and confirmation modals do not respond to Today.
+- [ ] Check 220×50, 80×24, 50×15, SSH, MCP and both theme/image gates.

@@ -708,6 +708,10 @@ func (m *Model) handleCalendarRailMouse(msg tea.Mouse, rect mouseRect) (tea.Mode
 	m.calendarFocus = calendarFocusRail
 	contentX := msg.X - (rect.x + 2)
 	contentY := msg.Y - (rect.y + 1)
+	if contentY == 0 && contentX >= 0 && contentX < ansi.StringWidth(m.calendarTodayControl()) {
+		m.returnCalendarToToday()
+		return m, nil, true
+	}
 	if day, ok := m.calendarMiniMonthDayAt(contentX, contentY); ok {
 		m.selectCalendarDayFromMouse(day)
 		return m, nil, true
