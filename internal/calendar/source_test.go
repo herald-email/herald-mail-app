@@ -1202,7 +1202,11 @@ func TestCalDAVSourceDiscoversCalendarHomeSetAndCollectionSyncToken(t *testing.T
 		case "/principals/rae/":
 			_, _ = w.Write([]byte(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/principals/rae/</d:href><d:propstat><d:prop><cal:calendar-home-set><d:href>/caldav/rae/</d:href></cal:calendar-home-set></d:prop></d:propstat></d:response></d:multistatus>`))
 		case "/caldav/rae/":
-			_, _ = w.Write([]byte(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:response><d:href>/caldav/rae/</d:href><d:propstat><d:prop><d:displayname>Calendar Home</d:displayname></d:prop></d:propstat></d:response><d:response><d:href>/caldav/rae/team/</d:href><d:propstat><d:prop><d:displayname>Team</d:displayname><d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><cs:calendar-color>#0b8043</cs:calendar-color><d:sync-token>sync-team-v1</d:sync-token></d:prop></d:propstat></d:response></d:multistatus>`))
+			_, _ = w.Write([]byte(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:response><d:href>/caldav/rae/</d:href><d:propstat><d:prop><d:displayname>Calendar Home</d:displayname></d:prop></d:propstat></d:response><d:response><d:href>/caldav/rae/team/</d:href><d:propstat><d:prop><d:displayname>Team</d:displayname><d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><cs:calendar-color>#0b8043</cs:calendar-color><cal:calendar-timezone>BEGIN:VCALENDAR
+BEGIN:VTIMEZONE
+TZID:America/New_York
+END:VTIMEZONE
+END:VCALENDAR</cal:calendar-timezone><d:sync-token>sync-team-v1</d:sync-token></d:prop></d:propstat></d:response></d:multistatus>`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -1232,6 +1236,9 @@ func TestCalDAVSourceDiscoversCalendarHomeSetAndCollectionSyncToken(t *testing.T
 	}
 	if got := collections[0]; got.Ref.CollectionID != "team" || got.Ref.DisplayName != "Team" || got.Color != "#0b8043" || got.SyncToken != "sync-team-v1" {
 		t.Fatalf("collection = %#v, want discovered scoped calendar with sync token", got)
+	}
+	if collections[0].TimeZone != "America/New_York" {
+		t.Fatalf("discovered timezone = %q", collections[0].TimeZone)
 	}
 	joined := strings.Join(seen, ",")
 	for _, want := range []string{"PROPFIND /", "PROPFIND /principals/rae/", "PROPFIND /caldav/rae/"} {
@@ -1906,5 +1913,38 @@ func TestCalDAVSourceUpdateEventConflictIsTyped(t *testing.T) {
 	}
 	if fetched.Title != events[0].Title {
 		t.Fatalf("provider event title = %q, want unchanged %q", fetched.Title, events[0].Title)
+	}
+}
+
+func TestGoogleCalendarCollectionRetainsTimeZone(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/users/me/calendarList" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[{"id":"primary","summary":"Work","timeZone":"America/New_York","accessRole":"owner"}]}`)
+	}))
+	defer server.Close()
+	src, err := NewGoogleCalendarSource(config.SourceConfig{ID: "work-calendar", AccountID: "work", Google: config.GoogleConfig{AccessToken: "test", APIBaseURL: server.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collections, err := src.ListCalendars(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(collections) != 1 {
+		t.Fatalf("collections = %v", collections)
+	}
+	raw, err := json.Marshal(collections[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["TimeZone"] != "America/New_York" {
+		t.Fatalf("provider timezone lost: %s", raw)
 	}
 }

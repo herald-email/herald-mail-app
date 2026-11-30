@@ -637,3 +637,11 @@ Draft saves should retain one logical provider draft across revisions. Gmail can
 
 - [x] Add an optional account-scoped raw draft update capability; unsupported providers keep replacement saves, and errors must never silently trigger a new draft.
 - [x] Preserve provider draft identity when Gmail replaces the contained message and returns a new message UID.
+
+## Calendar timezone metadata — UI review #94
+
+Calendar collection metadata will carry the provider's timezone through source discovery, SQLite caching and backend collection responses to event creation. This prevents the editor from inferring a calendar's timezone from an unrelated event or losing it across a restart.
+
+- [x] Add `CalendarCollection.TimeZone` and a backward-compatible `calendar_collections.timezone` column with an empty default for existing collections.
+- [x] Populate Google calendar-list `timeZone` and CalDAV calendar timezone metadata; retain account/source scoping in cache queries.
+- [x] Use valid selected-calendar metadata for creation, falling back to local time when unavailable; preserve saved event zones on edits.

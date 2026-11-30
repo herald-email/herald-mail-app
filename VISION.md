@@ -1050,3 +1050,10 @@ Mail and Calendar use shared command identities and profile-aware primary shortc
 Holding modifiers should reveal relevant available actions while keeping navigation and help visible. The footer should explain combined modifiers and overflow instead of looking incomplete.
 
 - [x] Derive browse modifier hints from active resolver bindings, retain Help/Back, show combined modifiers and hidden-action counts, and verify protocol press/release/timeout recovery.
+
+## Calendar timezone defaults — UI review #94
+
+Calendar creation should explain when an event occurs without adding unrelated world clocks. Provider calendar metadata supplies the default while deliberate event timezone choices remain intact.
+
+- [x] Use the selected calendar timezone, with a named local fallback, and preserve explicit per-event start/end zones.
+- [x] Start without alternate zones and show one primary time range with opt-in comparisons.

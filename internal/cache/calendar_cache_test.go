@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -342,5 +345,85 @@ func TestCacheSearchCalendarEventsMatchesScopedMetadata(t *testing.T) {
 	}
 	if len(results) != 0 {
 		t.Fatalf("invalidated results = %#v, want none", results)
+	}
+}
+
+func TestCalendarCollectionTimeZoneRoundTrip(t *testing.T) {
+	c := newTestCache(t)
+	var collection models.CalendarCollection
+	if err := json.Unmarshal([]byte(`{"Ref":{"SourceID":"work-calendar","AccountID":"work","CollectionID":"primary"},"TimeZone":"America/New_York"}`), &collection); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutCalendarCollection(collection); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetCalendarCollection(collection.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := c.ListCalendarCollections("work-calendar", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("collections = %v", listed)
+	}
+	for _, value := range []models.CalendarCollection{*got, listed[0]} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields["TimeZone"] != "America/New_York" {
+			t.Fatalf("timezone lost through cache: %s", raw)
+		}
+	}
+}
+
+func TestCalendarCollectionTimeZoneMigrationKeepsOldRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE calendar_collections (local_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, account_id TEXT NOT NULL, calendar_id TEXT NOT NULL, display_name TEXT, color TEXT, sync_token TEXT, etag TEXT, access_role TEXT NOT NULL DEFAULT '', last_synced DATETIME, updated_at DATETIME NOT NULL);
+ INSERT INTO calendar_collections VALUES ('old','work-calendar','work','primary','Work','#123456','token','etag','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	listed, err := c.ListCalendarCollections("work-calendar", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].TimeZone != "" || listed[0].SyncToken != "token" || listed[0].AccessRole != "owner" {
+		t.Fatalf("migration changed existing collection: %#v", listed)
+	}
+	listed[0].TimeZone = "America/New_York"
+	if err := c.PutCalendarCollection(listed[0]); err != nil {
+		t.Fatal(err)
+	}
+	other := listed[0]
+	other.Ref.AccountID = "personal"
+	other.TimeZone = "Asia/Tokyo"
+	if err := c.PutCalendarCollection(other); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetCalendarCollection(listed[0].Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TimeZone != "America/New_York" {
+		t.Fatalf("other account replaced timezone: %q", got.TimeZone)
 	}
 }

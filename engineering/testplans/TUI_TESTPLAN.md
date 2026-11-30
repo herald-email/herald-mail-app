@@ -3033,3 +3033,13 @@ Modifier hints must expose the active commands without losing navigation or sile
 - [ ] Help and Back remain accessible; editor Help uses a non-text key and preserves typed question marks.
 - [ ] Two-row footer explicitly counts hidden actions at 80×24; 220×50 and minimum-size guard/recovery remain correct.
 - [ ] Kitty press/release and legacy modified-key timeout recover correctly; stale tokens and left/right modifier releases cannot clear newer/remaining state.
+
+## TC-UI-94 — Calendar timezone defaults
+
+New events must follow the selected calendar's timezone without unsolicited comparisons. Existing events retain their explicit timezone choices, including different start and end zones.
+
+- [ ] Provider calendar timezone survives Google/CalDAV discovery, cache write/read, and account-scoped collection listing, including existing cache migration.
+- [ ] New event uses the selected calendar's valid timezone; missing/invalid metadata falls back to clearly named local time without using another account's zone.
+- [ ] New events start with no alternate comparison zones; the editor presents one primary range and offers optional comparisons.
+- [ ] Editing preserves explicit start/end zones and user-selected comparison zones, all-day dates, recurrence and DST behavior.
+- [ ] Verify editor/detail at 220×50, 80×24 and 50×15 through demo tmux and SSH; run MCP and default/Jade image gates.
