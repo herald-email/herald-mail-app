@@ -3014,3 +3014,12 @@ A focused draft should open directly for editing without first requiring discove
 - [ ] List and preview prioritize Resume draft, with accurate resolver-backed hints and shortcut help.
 - [ ] Preserve recipients, Bcc, attachments, body and provider draft identity on resume.
 - [ ] Preserve thread expansion for ambiguous grouped drafts, ordinary message preview, sidebar activation, search input, quick replies and read-only diagnostic behavior.
+
+### TC-UI-92 — Shared mail/calendar browse commands
+
+Mail and Calendar should expose the same primary New, Edit, Delete, Refresh, Next panel and Back actions within each keyboard profile. Existing aliases and literal editor/search input retain their behavior.
+
+- [ ] Default/Vim/Emacs and custom bindings route shared actions to the active browse surface; Calendar refresh never refreshes mail and F6 cycles calendar panels.
+- [ ] Enter/Right draft activation remains intact; Calendar n/e/D, Day d, and Emacs Ctrl+N navigation remain available without conflicts.
+- [ ] Footer, detail action labels and shortcut help use resolver keys; old custom command IDs continue to work.
+- [ ] Editor text, modal confirmation and search input are not intercepted by browse actions.

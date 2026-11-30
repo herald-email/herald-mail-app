@@ -2565,7 +2565,7 @@ func TestCalendarEventDetailOnlyAdvertisesEditAction(t *testing.T) {
 	rendered := stripANSI(m.renderCalendarEventDetail(70, 60, false))
 	for _, want := range []string{
 		"Actions",
-		"e: edit event",
+		"E: edit event",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("event detail missing %q:\n%s", want, rendered)
@@ -3307,7 +3307,7 @@ func TestCalendarDefaultCtrlNOpensCreateAndEmacsCtrlNMovesSelection(t *testing.T
 	}
 
 	defaultModel := makeCalendarModel(&config.Config{})
-	if hints := stripANSI(defaultModel.renderKeyHints()); !strings.Contains(hints, "ctrl+n/n: new") {
+	if hints := stripANSI(defaultModel.renderKeyHints()); !strings.Contains(hints, "ctrl+n: new") {
 		t.Fatalf("default calendar hints should advertise ctrl+n/n new event, got:\n%s", hints)
 	}
 	model, cmd := defaultModel.handleKeyMsg(keyCtrl('n'))
@@ -3334,8 +3334,8 @@ func TestCalendarDefaultCtrlNOpensCreateAndEmacsCtrlNMovesSelection(t *testing.T
 		t.Fatalf("emacs ctrl+n calendarCursor = %d, want 1", emacsModel.calendarCursor)
 	}
 	hints := stripANSI(emacsModel.renderKeyHints())
-	requireHintSegments(t, hints, "n: new", "↑/ctrl+p ↓/ctrl+n: events")
-	if strings.Contains(hints, "ctrl+n/n: new") {
+	requireHintSegments(t, hints, "c: new", "↑/ctrl+p ↓/ctrl+n: events")
+	if strings.Contains(hints, "ctrl+n: new") {
 		t.Fatalf("emacs calendar hints should not advertise ctrl+n as new event:\n%s", hints)
 	}
 }
@@ -4058,7 +4058,7 @@ func TestCalendarRailRangeHeaderAndRenderedNotes(t *testing.T) {
 	}
 	m.calendarDetail = &rich
 	detail := stripANSI(m.renderCalendarEventDetail(70, 60, false))
-	for _, want := range []string{"Before the meeting", "- Read brief", "- Bring notes", "Actions", "e: edit event"} {
+	for _, want := range []string{"Before the meeting", "- Read brief", "- Bring notes", "Actions", "E: edit event"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("rendered notes/detail missing %q:\n%s", want, detail)
 		}

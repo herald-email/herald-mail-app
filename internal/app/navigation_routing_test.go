@@ -954,7 +954,7 @@ func TestRenderKeyHints_TimelineListAdvertisesPanelSwitching(t *testing.T) {
 		t.Fatalf("expected calm Default Timeline list hints to omit legacy panel aliases, got %q", hints)
 	}
 	help := m.timelineShortcutHelpSection()
-	if !shortcutHelpSectionsContain([]shortcutHelpSection{help}, "F6 / Shift+F6", "switch visible panels") {
+	if !shortcutHelpSectionsContain([]shortcutHelpSection{help}, "F6", "next visible panel") || !shortcutHelpSectionsContain([]shortcutHelpSection{help}, "Shift+F6", "previous visible panel") {
 		t.Fatalf("expected shortcut help to advertise F6 panel switching, got %#v", help)
 	}
 }

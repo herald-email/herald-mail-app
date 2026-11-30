@@ -1038,3 +1038,9 @@ Calendar labels should describe the same visible context and make navigation pre
 Saved drafts should be easy to resume while retaining a separate preview path. Primary actions must agree with the keyboard hints across profiles.
 
 - [x] Resume a focused draft with Enter and show Resume draft prominently in list and preview, preserving its content and provider identity.
+
+## Shared browse actions
+
+Mail and Calendar use shared command identities and profile-aware primary shortcuts so moving between them does not require relearning common actions. Existing navigation and editor input remain intact.
+
+- [x] Share New, Edit, confirmed Delete, Refresh, Next panel and Back routing with resolver-generated hints and help across Mail and Calendar.

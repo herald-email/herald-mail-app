@@ -672,23 +672,23 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		} else if m.calendarDelete.Active {
 			hints = joinHintSegments(m.primaryTabShortcutHint(), "y: delete", "n/esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		} else if m.calendarMeetingPrepOpen {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
 		} else if m.calendarTravelBufferOpen {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
 		} else if m.calendarAISummaryOpen {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
 		} else if m.calendarDetailOpen {
-			backLabel := "esc: agenda"
+			backLabel := m.commandHint("calendar", CommandBrowseBack, "agenda")
 			if m.calendarView == calendarViewDay {
-				backLabel = "esc: day"
+				backLabel = m.commandHint("calendar", CommandBrowseBack, "day")
 			} else if m.calendarView == calendarViewWeek {
-				backLabel = "esc: week"
+				backLabel = m.commandHint("calendar", CommandBrowseBack, "week")
 			} else if m.calendarView == calendarViewThreeDay {
-				backLabel = "esc: 3-day"
+				backLabel = m.commandHint("calendar", CommandBrowseBack, "3-day")
 			} else if m.calendarView == calendarViewSearch {
-				backLabel = "esc: search"
+				backLabel = m.commandHint("calendar", CommandBrowseBack, "search")
 			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.calendarCreateHint(), "e: edit", "Delete/D: delete", backLabel, m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseEdit, "edit"), m.commandHint("calendar", CommandBrowseDelete, "delete"), backLabel, m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		} else if m.calendarView == calendarViewSearch {
 			query := strings.TrimSpace(m.calendarSearchQuery)
 			if query == "" {
@@ -706,13 +706,13 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			}
 			hints = joinHintSegments(m.primaryTabShortcutHint(), query, m.movementHint("calendar", "results"), "backspace: edit", "enter: event detail", "esc: clear search", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only")
 		} else if m.calendarView == calendarViewDay {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "tab: rail/main/detail", m.movementHint("calendar", "events"), m.calendarCreateHint(), "Delete/D: delete", "ctrl+u/d: page", "e: edit", "t: 3-Day", "w: Week", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.commandHint("calendar", CommandBrowseEdit, "edit"), "t: 3-Day", "w: Week", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		} else if m.calendarView == calendarViewWeek {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "tab: rail/main/detail", m.movementHint("calendar", "events"), m.calendarCreateHint(), "Delete/D: delete", "ctrl+u/d: page", "e: edit", "t: 3-Day", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.commandHint("calendar", CommandBrowseEdit, "edit"), "t: 3-Day", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		} else if m.calendarView == calendarViewThreeDay {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "tab: rail/main/detail", m.movementHint("calendar", "events"), m.calendarCreateHint(), "Delete/D: delete", "ctrl+u/d: page", "e: edit", "w: Week", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.commandHint("calendar", CommandBrowseEdit, "edit"), "w: Week", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		} else {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "tab: rail/main/detail", m.movementHint("calendar", "events"), m.calendarCreateHint(), "Delete/D: delete", "ctrl+u/d: page", agendaPastHint, "e: edit", "d: Day", "w: Week", "t: 3-Day", "/: search", crossSearchHint, "enter: detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", agendaPastHint, m.commandHint("calendar", CommandBrowseEdit, "edit"), "d: Day", "w: Week", "t: 3-Day", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		}
 		if !m.calendarEdit.Active && !m.calendarDelete.Active && !m.calendarMeetingPrepOpen && !m.calendarTravelBufferOpen && !m.calendarAISummaryOpen {
 			if !m.calendarDetailOpen && m.calendarView != calendarViewSearch && m.calendarView != calendarViewCrossSearch {
@@ -735,9 +735,9 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 	} else {
 		switch chrome.FocusedPanel {
 		case panelSidebar:
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next panel", m.movementHint("timeline", "nav"), "space: expand", "enter: open", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "hide"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next panel", m.movementHint("timeline", "nav"), "space: expand", "enter: open", m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "hide"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		default:
-			hints = joinHintSegments(m.primaryTabShortcutHint(), m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "sidebar"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			hints = joinHintSegments(m.primaryTabShortcutHint(), m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "sidebar"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		}
 	}
 	if !m.showSettings &&
@@ -777,10 +777,7 @@ func (m *Model) suppressProblemReportHintForDefaultTimeline() bool {
 }
 
 func (m *Model) calendarCreateHint() string {
-	if m != nil && m.keyboard != nil && m.keyboard.profile == keyboardProfileEmacs {
-		return "n: new"
-	}
-	return "ctrl+n/n: new"
+	return m.commandHint("calendar", CommandBrowseNew, "new")
 }
 
 func previewActionHintText(hasUnsubscribe bool) string {

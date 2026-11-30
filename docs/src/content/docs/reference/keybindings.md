@@ -143,10 +143,12 @@ These actions work when the terminal sends mouse events to Herald. OSC 8 link cl
 
 ## Calendar
 
+Calendar shares primary browse actions with Mail while retaining its view-switching and editor keys. Custom bindings for these actions apply through the same command resolver.
+
 | Key | Result |
 | --- | --- |
 | `3` / `F4` | Open Calendar when a calendar source is available. |
-| `tab` / `shift+tab` | Cycle focus between calendar rail, main schedule/list, and detail or command panel. |
+| `F6` / `Shift+F6` (`tab` / `shift+tab` aliases) | Cycle focus between calendar rail, main schedule/list, and detail or command panel. |
 | `j` / `down` | Move to the next visible event or result. |
 | `k` / `up` | Move to the previous visible event or result. |
 | `left` / `right` | Move to the previous or next day, week, or 3-day range; `h`/`l` remain aliases. |
@@ -158,9 +160,10 @@ These actions work when the terminal sends mouse events to Herald. OSC 8 link cl
 | `x` | Open cross-source mail-and-calendar search when available. |
 | `enter` | Open full event detail for the selected event. |
 | `ctrl+n` / `n` | Open Event Create on a writable calendar source in the default profile. |
-| `n` | Open Event Create in the Emacs profile; `ctrl+n` keeps moving down. |
-| `e` | Open Event Edit for the selected event when the source supports it. |
+| `c` (`n` alias) | Open Event Create in Vim/Emacs; Emacs `ctrl+n` keeps moving down. |
+| `E` (`e` alias) | Open Event Edit for the selected event when the source supports it. |
 | `delete` / `D` | Delete the selected event after confirmation when the source supports deletion. |
+| `Alt+R` (`r` / `Ctrl+R` aliases) | Refresh calendar events while keeping the browsed date. |
 | `space` | Show or hide the focused calendar when the rail is focused. |
 | `p` | Show or hide past rows in Agenda when past rows are hidden. |
 | `m` | Release or restore Herald mouse capture for terminal-native text selection. |
@@ -237,3 +240,18 @@ Default exposes command IDs for custom keymaps including `pane.next`, `pane.prev
 - [Compose](/using-herald/compose/)
 - [Cleanup via Timeline](/using-herald/cleanup/)
 - [Contacts](/using-herald/contacts/)
+
+## Shared Mail and Calendar browse commands
+
+These IDs route to the active workspace. The historical serialized names remain valid so existing custom keymaps keep working; editor fields, search typing and fixed confirmations retain their local keys.
+
+| Action | Command ID | Default primary | Vim/Emacs primary |
+| --- | --- | --- | --- |
+| New | `compose.new` | `Ctrl+N` | `c` |
+| Edit draft/event | `draft.resume` | `E` | `E` |
+| Confirmed delete | `mail.delete_confirm` | `Delete` | `Delete` |
+| Refresh | `app.refresh` | `Alt+R` | `Alt+R` |
+| Next/previous panel | `pane.next` / `pane.prev` | `F6` / `Shift+F6` | `F6` / `Shift+F6` |
+| Back in browse views | `browse.back` | `Esc` | `Esc` |
+
+Mail's `d` delete alias and Calendar's `d` Day action remain distinct. Bind shared IDs under `timeline` and `calendar` to customize each workspace; a global Refresh or panel binding also supplies the shared primary unless overridden locally. Enter resumes a focused draft, while Right previews it.
