@@ -1,6 +1,7 @@
 package app
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"testing"
 
 	"charm.land/bubbles/v2/textarea"
@@ -326,4 +327,108 @@ func (b *draftDeleteRecordingBackend) DeleteDraft(uid uint32, folder string) err
 
 func (b *draftDeleteRecordingBackend) SaveDraft(_, _, _, _, _ string) (uint32, string, error) {
 	return b.saveUID, b.saveFolder, nil
+}
+
+func TestResumedGmailAPIDraftRetainsReplacementIdentity(t *testing.T) {
+	m := newDraftTestModel()
+	m.backend = &draftDeleteRecordingBackend{saveUID: 43, saveFolder: "DRAFT"}
+	m.openTimelineDraftCompose(&models.EmailData{UID: 42, Folder: "DRAFT", IsDraft: true}, &models.EmailBody{To: "to@example.com", Subject: "v1", TextPlain: "first"}, "")
+	m.composeBody.SetValue("second")
+	msg := m.saveDraftCmd()().(DraftSavedMsg)
+	if msg.ReplaceUID != 42 || msg.ReplaceFolder != "DRAFT" {
+		t.Fatalf("resumed Gmail draft lost replacement identity: %+v", msg)
+	}
+}
+
+func TestDraftCleanupFailureIsVisible(t *testing.T) {
+	m := newDraftTestModel()
+	m.Update(DraftDeletedMsg{Err: errDraftSaveStub})
+	if m.statusMessage == "" || m.statusMessage == "Draft saved" {
+		t.Fatalf("cleanup failure hidden: %q", m.statusMessage)
+	}
+}
+
+func TestDraftCleanupRetryPreventsAnotherVersion(t *testing.T) {
+	b := &draftDeleteRecordingBackend{}
+	m := newDraftTestModel()
+	m.backend = b
+	m.activeTab = tabCompose
+	m.composeBody.SetValue("changed")
+	m.Update(DraftDeletedMsg{UID: 42, Folder: "DRAFT", SourceID: "personal", Err: errDraftSaveStub})
+	_, cmd := m.Update(DraftSaveTickMsg{})
+	if m.draftSaving {
+		t.Fatal("created another version while prior cleanup is pending")
+	}
+	batch := cmd().(tea.BatchMsg)
+	// The first command schedules the next tick; execute only the cleanup.
+	m.Update(batch[1]())
+	if len(b.deleted) != 1 || b.deleted[0].uid != 42 || len(m.pendingDraftDeletes) != 0 {
+		t.Fatalf("cleanup did not retry: deletes=%v pending=%v", b.deleted, m.pendingDraftDeletes)
+	}
+}
+
+type updatingDraftBackend struct {
+	draftDeleteRecordingBackend
+	updateCalls int
+	updateErr   error
+}
+
+func (b *updatingDraftBackend) UpdateRawDraftForAccount(_ models.SourceID, uid uint32, folder string, raw []byte) (uint32, string, error) {
+	b.updateCalls++
+	return 43, "DRAFT", b.updateErr
+}
+
+func TestSaveDraftUsesNativeUpdateWithoutDeletingProviderDraft(t *testing.T) {
+	b := &updatingDraftBackend{}
+	m := newDraftTestModel()
+	m.fromAddress = "me@example.com"
+	m.backend = b
+	m.openTimelineDraftCompose(&models.EmailData{UID: 42, Folder: "DRAFT", IsDraft: true}, &models.EmailBody{To: "to@example.com", Subject: "v1", TextPlain: "first"}, "")
+	msg := m.saveDraftCmd()().(DraftSavedMsg)
+	if msg.Err != nil || b.updateCalls != 1 || msg.UID != 43 || msg.ReplaceUID != 0 {
+		t.Fatalf("native update result=%+v calls=%d", msg, b.updateCalls)
+	}
+	_, cmd := m.Update(msg)
+	if cmd != nil {
+		t.Fatal("native update must not delete stable provider draft")
+	}
+	b.updateErr = errDraftSaveStub
+	msg = m.saveDraftCmd()().(DraftSavedMsg)
+	if msg.Err == nil || msg.UID == b.saveUID {
+		t.Fatalf("update failure silently became append: %+v", msg)
+	}
+}
+
+func TestResumedDraftPreservesAttachments(t *testing.T) {
+	m := newDraftTestModel()
+	m.openTimelineDraftCompose(&models.EmailData{UID: 42, Folder: "DRAFT", IsDraft: true}, &models.EmailBody{TextPlain: "body", Attachments: []models.Attachment{{Filename: "notes.txt", Size: 5, Data: []byte("hello")}}}, "")
+	if len(m.composeAttachments) != 1 || string(m.composeAttachments[0].Data) != "hello" {
+		t.Fatalf("lost attachments: %#v", m.composeAttachments)
+	}
+}
+
+func TestDelayedDraftSaveCannotReplaceNewComposeIdentity(t *testing.T) {
+	m := newDraftTestModel()
+	m.composeTo.SetValue("old@example.com")
+	m.composeBody.SetValue("old draft")
+	save := m.saveDraftCmd()
+	m.clearComposeFieldsForBlankMessage()
+	m.composeTo.SetValue("new@example.com")
+	m.lastDraftUID = 99
+	m.draftSaving = true
+	m.Update(save())
+	if m.lastDraftUID != 99 || !m.draftSaving {
+		t.Fatalf("late result modified new compose: uid=%d saving=%v", m.lastDraftUID, m.draftSaving)
+	}
+}
+
+func TestDraftSaveWaitsForPreviousCleanup(t *testing.T) {
+	m := newDraftTestModel()
+	m.activeTab = tabCompose
+	m.composeBody.SetValue("v3")
+	m.Update(DraftSavedMsg{UID: 43, Folder: "DRAFT", ReplaceUID: 42, ReplaceFolder: "DRAFT"})
+	m.Update(DraftSaveTickMsg{})
+	if m.draftSaving {
+		t.Fatal("created another revision while previous cleanup was in flight")
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -190,6 +191,13 @@ func (b *RemoteBackend) post(path string, body any) error {
 	return nil
 }
 
+type daemonResponseError struct {
+	status  int
+	message string
+}
+
+func (e *daemonResponseError) Error() string { return "daemon: " + e.message }
+
 func (b *RemoteBackend) postOut(path string, body any, out any) error {
 	var buf bytes.Buffer
 	if body != nil {
@@ -205,7 +213,7 @@ func (b *RemoteBackend) postOut(path string, body any, out any) error {
 			Error string `json:"error"`
 		}
 		json.NewDecoder(resp.Body).Decode(&e) //nolint:errcheck
-		return fmt.Errorf("daemon: %s", e.Error)
+		return &daemonResponseError{status: resp.StatusCode, message: e.Error}
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
@@ -804,4 +812,24 @@ func (b *RemoteBackend) UnsubscribeSender(messageID string) error {
 
 func (b *RemoteBackend) SoftUnsubscribeSender(sender, toFolder string) error {
 	return b.post("/v1/senders/"+url.PathEscape(sender)+"/soft-unsubscribe", map[string]string{"to_folder": toFolder})
+}
+
+func (b *RemoteBackend) UpdateRawDraftForAccount(sourceID models.SourceID, uid uint32, folder string, raw []byte) (uint32, string, error) {
+	var resp struct {
+		Supported bool   `json:"supported"`
+		UID       uint32 `json:"uid"`
+		Folder    string `json:"folder"`
+	}
+	payload := map[string]any{"source_id": sourceID, "uid": uid, "folder": folder, "raw": base64.StdEncoding.EncodeToString(raw)}
+	if err := b.postOut("/v1/drafts/update", payload, &resp); err != nil {
+		var responseErr *daemonResponseError
+		if errors.As(err, &responseErr) && responseErr.status == http.StatusNotFound {
+			return 0, "", ErrDraftUpdateUnsupported
+		}
+		return 0, "", err
+	}
+	if !resp.Supported {
+		return 0, "", ErrDraftUpdateUnsupported
+	}
+	return resp.UID, resp.Folder, nil
 }

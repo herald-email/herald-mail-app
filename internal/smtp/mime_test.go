@@ -1,7 +1,13 @@
 package smtp
 
 import (
+	"encoding/base64"
 	"fmt"
+	"github.com/herald-email/herald-mail-app/internal/models"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
 	"os"
 	"strings"
 	"testing"
@@ -228,13 +234,13 @@ func TestBuildDraftMessage_CCHeader(t *testing.T) {
 	}
 }
 
-func TestBuildDraftMessage_NoBCCHeader(t *testing.T) {
+func TestBuildDraftMessage_PreservesBCCForResume(t *testing.T) {
 	raw, err := BuildDraftMessage("from@e.com", "to@e.com", "", "bcc@e.com", "Subj", "body")
 	if err != nil {
 		t.Fatalf("BuildDraftMessage: %v", err)
 	}
-	if strings.Contains(string(raw), "Bcc:") {
-		t.Fatalf("Bcc: must not appear in draft headers, got:\n%s", raw)
+	if !strings.Contains(string(raw), "Bcc: bcc@e.com\r\n") {
+		t.Fatalf("private stored draft must preserve Bcc, got:\n%s", raw)
 	}
 }
 
@@ -264,5 +270,43 @@ func TestBuildDraftMessage(t *testing.T) {
 	}
 	if !strings.Contains(msg, "Hello body") {
 		t.Error("missing body content")
+	}
+}
+
+func TestDraftAttachmentRoundTrip(t *testing.T) {
+	raw, err := BuildDraftMessage("from@e.com", "to@e.com", "", "hidden@e.com", "Draft", "body v2", models.ComposeAttachment{Filename: "notes.txt", Data: []byte("saved bytes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mail.ReadMessage(strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(msg.Body, params["boundary"])
+	body, err := reader.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := io.ReadAll(body)
+	if string(text) != "body v2" {
+		t.Fatalf("body=%q", text)
+	}
+	att, err := reader.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, att))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.FileName() != "notes.txt" || string(data) != "saved bytes" {
+		t.Fatalf("attachment=%q %q", att.FileName(), data)
+	}
+	if msg.Header.Get("Bcc") != "hidden@e.com" {
+		t.Fatal("lost Bcc")
 	}
 }

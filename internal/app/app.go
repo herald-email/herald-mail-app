@@ -510,6 +510,7 @@ type DraftSaveTickMsg struct{}
 
 // DraftSavedMsg is returned after a SaveDraft call completes.
 type DraftSavedMsg struct {
+	Session         uint64
 	UID             uint32
 	Folder          string
 	SourceID        models.SourceID
@@ -521,7 +522,10 @@ type DraftSavedMsg struct {
 
 // DraftDeletedMsg is returned after a DeleteDraft call completes.
 type DraftDeletedMsg struct {
-	Err error
+	UID      uint32
+	Folder   string
+	SourceID models.SourceID
+	Err      error
 }
 
 // ContactSuggestionsMsg carries autocomplete results for the compose address fields.
@@ -857,7 +861,10 @@ type Model struct {
 	lastDraftFolder      string // folder of last auto-saved draft
 	lastDraftSourceID    models.SourceID
 	lastDraftReplaceable bool // true when lastDraftUID points at a canonical Drafts-folder copy
-	draftSaving          bool // true while a SaveDraft cmd is in flight (prevents concurrent saves)
+	pendingDraftDeletes  []DraftDeletedMsg
+	draftCleanupInFlight bool
+	composeSession       uint64 // isolates asynchronous draft saves from subsequent messages
+	draftSaving          bool   // true while a SaveDraft cmd is in flight (prevents concurrent saves)
 
 	// Sidebar
 	folders                []string
@@ -3105,6 +3112,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case DraftSaveTickMsg:
 		cmds := []tea.Cmd{draftSaveTick()} // always reschedule
+		if m.draftCleanupInFlight || len(m.pendingDraftDeletes) > 0 {
+			if !m.draftCleanupInFlight {
+				old := m.pendingDraftDeletes[0]
+				m.draftCleanupInFlight = true
+				cmds = append(cmds, m.deleteDraftForSourceCmd(old.SourceID, old.UID, old.Folder))
+			}
+			return m, tea.Batch(cmds...)
+		}
 		if m.activeTab == tabCompose && composeHasContent(m) && !m.draftSaving && !m.pendingComposeExitPrompt {
 			m.draftSaving = true
 			cmds = append(cmds, m.saveDraftCmd())
@@ -3112,24 +3127,46 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case DraftSavedMsg:
+		if msg.Session != m.composeSession {
+			// Keep the saved previous composition, but never attach it to the new one.
+			if msg.Err == nil && msg.ReplaceUID != 0 && (msg.ReplaceUID != msg.UID || msg.ReplaceFolder != msg.Folder || msg.ReplaceSourceID != msg.SourceID) {
+				m.draftCleanupInFlight = true
+				return m, m.deleteDraftForSourceCmd(msg.ReplaceSourceID, msg.ReplaceUID, msg.ReplaceFolder)
+			}
+			return m, nil
+		}
 		m.draftSaving = false
 		if msg.Err != nil {
 			logger.Warn("auto-save draft failed: %v", msg.Err)
+			m.statusMessage = "Draft could not be saved: " + msg.Err.Error()
 		} else {
 			m.lastDraftUID = msg.UID
 			m.lastDraftFolder = msg.Folder
 			m.lastDraftSourceID = msg.SourceID
 			m.lastDraftReplaceable = true
 			m.statusMessage = "Draft saved"
-			if msg.ReplaceUID != 0 && (msg.ReplaceUID != msg.UID || msg.ReplaceFolder != msg.Folder) {
+			if msg.ReplaceUID != 0 && (msg.ReplaceUID != msg.UID || msg.ReplaceFolder != msg.Folder || msg.ReplaceSourceID != msg.SourceID) {
+				m.draftCleanupInFlight = true
 				return m, m.deleteDraftForSourceCmd(msg.ReplaceSourceID, msg.ReplaceUID, msg.ReplaceFolder)
 			}
 		}
 		return m, nil
 
 	case DraftDeletedMsg:
+		m.draftCleanupInFlight = false
+		pending := m.pendingDraftDeletes[:0]
+		for _, old := range m.pendingDraftDeletes {
+			if old.UID != msg.UID || old.Folder != msg.Folder || old.SourceID != msg.SourceID {
+				pending = append(pending, old)
+			}
+		}
+		m.pendingDraftDeletes = pending
 		if msg.Err != nil {
 			logger.Warn("delete old draft failed: %v", msg.Err)
+			m.statusMessage = "Could not remove the previous draft; cleanup will retry"
+			if msg.UID != 0 {
+				m.pendingDraftDeletes = append(m.pendingDraftDeletes, msg)
+			}
 		}
 		return m, nil
 

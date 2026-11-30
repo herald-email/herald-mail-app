@@ -2329,6 +2329,10 @@ func (m *Model) openTimelineDraftCompose(email *models.EmailData, body *models.E
 	m.composeSubject.SetValue(subject)
 	m.composeBody.SetValue(body.TextPlain)
 	m.composeAttachments = nil
+	for _, att := range body.Attachments {
+		m.composeAttachments = append(m.composeAttachments, models.ComposeAttachment{Filename: att.Filename, Size: int64(att.Size), Data: append([]byte{}, att.Data...)})
+	}
+
 	m.setComposeSourceForEmail(email)
 	m.restoreComposeIdentity(body.From)
 	m.resetComposeAIBar()

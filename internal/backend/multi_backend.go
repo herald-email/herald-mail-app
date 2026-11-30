@@ -1891,3 +1891,15 @@ func accountInfoFromSource(source config.SourceConfig) AccountInfo {
 		Signature:   source.Compose.Signature.Text,
 	})
 }
+
+func (m *MultiBackend) UpdateRawDraftForAccount(sourceID models.SourceID, uid uint32, folder string, raw []byte) (uint32, string, error) {
+	slot, err := m.slotForCompose(sourceID, "")
+	if err != nil {
+		return 0, "", err
+	}
+	updater, ok := slot.backend.(AccountDraftUpdater)
+	if !ok {
+		return 0, "", ErrDraftUpdateUnsupported
+	}
+	return updater.UpdateRawDraftForAccount(slot.info.SourceID, uid, folder, raw)
+}

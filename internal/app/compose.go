@@ -2071,7 +2071,7 @@ func draftFolderIsReplaceable(folder string) bool {
 	if name == "" {
 		return false
 	}
-	return name == "drafts" ||
+	return name == "draft" || name == "drafts" ||
 		name == "[gmail]/drafts" ||
 		name == "[google mail]/drafts" ||
 		name == "inbox.drafts" ||
@@ -2083,6 +2083,7 @@ func draftFolderIsReplaceable(folder string) bool {
 // saveDraftCmd saves the current compose content as a draft.
 // Snapshots the values before the goroutine to prevent data races.
 func (m *Model) saveDraftCmd() tea.Cmd {
+	session := m.composeSession
 	b := m.backend
 	accountSaver, accountSaverOK := b.(backend.AccountComposeBackend)
 	sourceID := m.composeSelectedSourceID()
@@ -2108,13 +2109,38 @@ func (m *Model) saveDraftCmd() tea.Cmd {
 		preservedReq, preservedErr = m.buildPreservedComposeRequest(from, to, subject, attachments)
 	}
 	return func() tea.Msg {
+		if replaceUID != 0 && replaceSourceID == sourceID {
+			if updater, ok := b.(backend.AccountDraftUpdater); ok {
+				var raw []byte
+				var err error
+				if preserved != nil {
+					err = preservedErr
+					if err == nil {
+						var mime string
+						mime, err = appsmtp.BuildPreservedDraftMessage(preservedReq)
+						raw = []byte(mime)
+					}
+				} else {
+					raw, err = appsmtp.BuildDraftMessage(from, to, cc, bcc, subject, body, attachments...)
+				}
+				if err != nil {
+					return DraftSavedMsg{Session: session, Err: err}
+				}
+				uid, folder, err := updater.UpdateRawDraftForAccount(sourceID, replaceUID, replaceFolder, raw)
+				if !errors.Is(err, backend.ErrDraftUpdateUnsupported) {
+					// The old message belongs to the same provider draft: never
+					// delete it after an in-place update, even if its UID changed.
+					return DraftSavedMsg{Session: session, UID: uid, Folder: folder, SourceID: sourceID, Err: err}
+				}
+			}
+		}
 		if preserved != nil {
 			if preservedErr != nil {
-				return DraftSavedMsg{SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: preservedErr}
+				return DraftSavedMsg{Session: session, SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: preservedErr}
 			}
-			raw, err := appsmtp.BuildPreservedMIMEMessage(preservedReq)
+			raw, err := appsmtp.BuildPreservedDraftMessage(preservedReq)
 			if err != nil {
-				return DraftSavedMsg{SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: err}
+				return DraftSavedMsg{Session: session, SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: err}
 			}
 			var uid uint32
 			var folder string
@@ -2123,14 +2149,14 @@ func (m *Model) saveDraftCmd() tea.Cmd {
 			} else {
 				uid, folder, err = b.SaveRawDraft([]byte(raw))
 			}
-			return DraftSavedMsg{UID: uid, Folder: folder, SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: err}
+			return DraftSavedMsg{Session: session, UID: uid, Folder: folder, SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: err}
 		}
 		var uid uint32
 		var folder string
 		var err error
-		if preserveIdentity {
+		if preserveIdentity || len(attachments) > 0 {
 			var raw []byte
-			raw, err = appsmtp.BuildDraftMessage(from, to, cc, bcc, subject, body)
+			raw, err = appsmtp.BuildDraftMessage(from, to, cc, bcc, subject, body, attachments...)
 			if err == nil {
 				if accountSaverOK {
 					uid, folder, err = accountSaver.SaveRawDraftForAccount(sourceID, raw)
@@ -2143,7 +2169,7 @@ func (m *Model) saveDraftCmd() tea.Cmd {
 		} else {
 			uid, folder, err = b.SaveDraft(to, cc, bcc, subject, body)
 		}
-		return DraftSavedMsg{UID: uid, Folder: folder, SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: err}
+		return DraftSavedMsg{Session: session, UID: uid, Folder: folder, SourceID: sourceID, ReplaceUID: replaceUID, ReplaceFolder: replaceFolder, ReplaceSourceID: replaceSourceID, Err: err}
 	}
 }
 
@@ -2156,10 +2182,10 @@ func (m *Model) deleteDraftForSourceCmd(sourceID models.SourceID, uid uint32, fo
 	b := m.backend
 	return func() tea.Msg {
 		if scoped, ok := b.(backend.AccountComposeBackend); ok {
-			return DraftDeletedMsg{Err: scoped.DeleteDraftForAccount(sourceID, uid, folder)}
+			return DraftDeletedMsg{UID: uid, Folder: folder, SourceID: sourceID, Err: scoped.DeleteDraftForAccount(sourceID, uid, folder)}
 		}
 		err := b.DeleteDraft(uid, folder)
-		return DraftDeletedMsg{Err: err}
+		return DraftDeletedMsg{UID: uid, Folder: folder, SourceID: sourceID, Err: err}
 	}
 }
 

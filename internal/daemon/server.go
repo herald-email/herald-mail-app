@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1880,4 +1881,39 @@ func (s *Server) handleRunCleanupRules(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"results": results, "total": total})
+}
+
+// handleUpdateRawDraft exposes the optional provider update capability without
+// turning provider errors into append requests.
+func (s *Server) handleUpdateRawDraft(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SourceID models.SourceID `json:"source_id"`
+		UID      uint32          `json:"uid"`
+		Folder   string          `json:"folder"`
+		Raw      string          `json:"raw"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UID == 0 || req.Folder == "" {
+		writeError(w, http.StatusBadRequest, "invalid draft update")
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(req.Raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "raw must be base64 encoded")
+		return
+	}
+	updater, ok := s.backend.(backend.AccountDraftUpdater)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"supported": false})
+		return
+	}
+	uid, folder, err := updater.UpdateRawDraftForAccount(req.SourceID, req.UID, req.Folder, raw)
+	if errors.Is(err, backend.ErrDraftUpdateUnsupported) {
+		writeJSON(w, http.StatusOK, map[string]any{"supported": false})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"supported": true, "uid": uid, "folder": folder})
 }

@@ -8,6 +8,8 @@ import (
 )
 
 func (m *Model) rememberComposeReturn() {
+	m.composeSession++
+	m.draftSaving = false
 	if m.activeTab == tabCompose {
 		return
 	}
@@ -31,6 +33,8 @@ func (m *Model) clearComposeExitPrompt() {
 }
 
 func (m *Model) clearComposeFieldsForBlankMessage() {
+	m.composeSession++
+	m.draftSaving = false
 	m.composeTo.SetValue("")
 	m.composeCC.SetValue("")
 	m.composeBCC.SetValue("")

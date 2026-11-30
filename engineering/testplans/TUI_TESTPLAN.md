@@ -2956,3 +2956,13 @@ A Google token reference must never change another account's authentication meth
 - [ ] Browse one account or the All Mail only diagnostic while mail arrives for another account. Return to All Inboxes and verify its new mail has already been cached.
 - [ ] Switch accounts and folders repeatedly. Confirm Inbox polling continues on its original schedule, with no duplicate workers or arrivals.
 - [ ] Simulate an error on one account and confirm the other account can still receive mail.
+
+### TC-DRAFT-104 — One logical draft across repeated saves
+
+Draft autosave and resume must retain identity so revisions do not accumulate as new drafts. Provider failures must preserve the last good draft and communicate any incomplete cleanup.
+
+- [ ] Save a Gmail API draft, reopen it from DRAFT, modify and save twice; exactly one provider draft remains with latest recipients/content.
+- [ ] Gmail updates reuse the provider draft ID; refreshed message UID changes remain mapped to that same draft.
+- [ ] Generic replacement saves retain the old draft until save succeeds; failed cleanup is visible and retried without creating another version.
+- [ ] Account switching never updates/deletes a different account's draft; Inbox thread grafts are not used as destructive replacement targets.
+- [ ] Reopen after refresh/restart and verify recipients, Bcc and attachments survive revisions.

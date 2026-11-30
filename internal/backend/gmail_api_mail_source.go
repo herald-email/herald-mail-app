@@ -484,6 +484,34 @@ func (s *GmailAPIMailSource) AppendDraft(ctx context.Context, raw []byte) (uint3
 	return uid, "DRAFT", nil
 }
 
+// UpdateDraft replaces the message inside an existing Gmail draft. Gmail may
+// assign a new message ID, but the draft resource itself remains stable.
+func (s *GmailAPIMailSource) UpdateDraft(ctx context.Context, uid uint32, folder string, raw []byte) (uint32, string, error) {
+	draftID, err := s.draftIDForUID(ctx, uid, folder)
+	if err != nil {
+		return 0, "", err
+	}
+	data, err := json.Marshal(map[string]map[string]string{"message": {"raw": base64.RawURLEncoding.EncodeToString(raw)}})
+	if err != nil {
+		return 0, "", err
+	}
+	req, err := s.newRequest(ctx, http.MethodPut, s.baseURL+"/users/me/drafts/"+url.PathEscape(draftID), bytes.NewReader(data))
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var draft gmailAPIDraft
+	if err := s.doJSON(req, &draft); err != nil {
+		return 0, "", err
+	}
+	if strings.TrimSpace(draft.Message.ID) == "" {
+		return 0, "", fmt.Errorf("updated draft has no message ID")
+	}
+	updatedUID := gmailAPISyntheticUID(draft.Message.ID)
+	s.rememberDraft(updatedUID, draftID)
+	return updatedUID, "DRAFT", nil
+}
+
 func (s *GmailAPIMailSource) ListDrafts(ctx context.Context) ([]*models.Draft, error) {
 	values := url.Values{}
 	var drafts []*models.Draft
