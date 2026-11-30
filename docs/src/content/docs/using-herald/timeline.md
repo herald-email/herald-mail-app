@@ -202,3 +202,12 @@ Select messages with Space, then press `M` to choose an existing folder. Type pa
 - [x] Keep failed messages selected if only part of a move succeeds, so you can retry them.
 - [x] Use the same flow in `--demo` to see messages move into the destination without touching a real mailbox.
 - [x] Remap the action through the `mail.move` command in a custom keyboard profile; help and selection hints follow the binding.
+
+## Provider labels
+
+Provider labels are separate from the **AI tag** column. On Gmail API accounts, highlight one message and press **Alt+L** to view its current user labels; this action keeps the message in Inbox.
+
+- [x] Type to filter labels, use Up/Down to choose and Space to toggle multiple labels, then Enter to save or Esc to cancel.
+- [x] Failed saves keep your choices for retry. Reopen the picker to fetch current provider memberships; clear any bulk selection before editing a single message.
+- [x] Label changes preserve system labels, read/star state and labels you did not toggle. Create, rename or delete labels in your provider; those controls are not offered here.
+- [x] Direct Gmail API connections and SSH sessions backed by them support this flow. Other providers and daemon connections without the label capability show an explanation. Custom keyboard profiles can bind the stable `mail.labels` command.

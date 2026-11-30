@@ -37,7 +37,7 @@ func TestRenderEmailPreview_ShowsTagsAndActionsRows(t *testing.T) {
 	}
 
 	rendered := stripANSI(m.renderEmailPreview())
-	if !strings.Contains(rendered, "Tags: news") {
+	if !strings.Contains(rendered, "AI tags: news") {
 		t.Fatalf("expected preview to show tag row, got:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, "Actions:") {

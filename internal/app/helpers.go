@@ -544,7 +544,7 @@ func (m *Model) updateTableDimensions(width, height int) {
 		table.Column{Title: m.timelineSortColumnTitle("Sender", timelineSortCriterionSender), Width: tSenderWidth},
 		table.Column{Title: m.timelineSortColumnTitle("Subject", timelineSortCriterionCount), Width: tSubjectWidth},
 		table.Column{Title: m.timelineSortColumnTitle("When", timelineSortCriterionWhen), Width: tWhenW},
-		table.Column{Title: "Tag", Width: tTagW},
+		table.Column{Title: "AI tag", Width: tTagW},
 	)
 	savedTimelineCursor := m.timelineTable.Cursor()
 	m.timelineTable.SetRows([]table.Row{})

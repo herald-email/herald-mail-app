@@ -901,7 +901,8 @@ type Model struct {
 	accountSwitcherCursor    int
 
 	// Folder move picker
-	mailMove *mailMovePicker
+	mailMove   *mailMovePicker
+	mailLabels *mailLabelPicker
 
 	// Deletion confirmation
 	pendingDeleteConfirm bool
@@ -2522,6 +2523,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
+		if m.mailLabels != nil {
+			if m.mailLabels.loading || m.mailLabels.saving {
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.mailLabels.input, cmd = m.mailLabels.input.Update(msg)
+			m.mailLabels.cursor = 0
+			return m, cmd
+		}
 		if m.mailMove != nil && !m.mailMove.moving {
 			var cmd tea.Cmd
 			m.mailMove.input, cmd = m.mailMove.input.Update(msg)
@@ -2529,6 +2539,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
+	case mailLabelsLoadedMsg:
+		return m, m.receiveMailLabels(msg)
+	case mailLabelsSavedMsg:
+		return m, m.finishMailLabels(msg)
 	case mailMoveResultMsg:
 		return m, m.finishMailMove(msg)
 
@@ -2560,7 +2574,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(modifierCmd, cmd)
 
 	case tea.MouseMsg:
-		if m.mailMove != nil {
+		if m.mailLabels != nil || m.mailMove != nil {
 			return m, nil
 		}
 		if model, cmd, handled := m.handleMouseMsg(msg); handled {
@@ -3797,6 +3811,9 @@ func (m *Model) View() tea.View {
 	if m.showCleanupMgr && m.cleanupManager != nil {
 		return m.buildView(m.renderCompactOverlayView(m.cleanupManager.renderPanel()))
 	}
+	if m.mailLabels != nil {
+		return m.buildView(m.renderMailLabels())
+	}
 	if m.mailMove != nil {
 		return m.buildView(m.renderMailMovePicker())
 	}
@@ -3855,6 +3872,9 @@ func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	m.quitDeadline = time.Time{}
 
+	if m.mailLabels != nil {
+		return m.handleMailLabelsKey(msg)
+	}
 	if m.mailMove != nil && msg.String() != "ctrl+c" {
 		return m.handleMailMoveKey(msg)
 	}

@@ -24,6 +24,7 @@ type DemoBackendMarker interface {
 // DemoBackend implements Backend with synthetic in-memory data.
 // No IMAP connection or SQLite database is required.
 type DemoBackend struct {
+	mailLabels          map[string]map[string]bool
 	mu                  sync.Mutex
 	emails              []*models.EmailData
 	rules               []*models.Rule

@@ -55,6 +55,7 @@ const (
 	CommandMailReplySender          = "mail.reply_sender"
 	CommandMailForward              = "mail.forward"
 	CommandMailMove                 = "mail.move"
+	CommandMailLabels               = "mail.labels"
 	CommandMailArchiveCurrent       = "mail.archive_current"
 	CommandMailDeleteConfirm        = "mail.delete_confirm"
 	CommandMailDeleteImmediate      = "mail.delete_immediate"
@@ -135,6 +136,7 @@ var commandCatalog = map[string]struct{}{
 	CommandMailReplySender:          {},
 	CommandMailForward:              {},
 	CommandMailMove:                 {},
+	CommandMailLabels:               {},
 	CommandMailArchiveCurrent:       {},
 	CommandMailDeleteConfirm:        {},
 	CommandMailDeleteImmediate:      {},
@@ -394,6 +396,7 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add("timeline", keyboardModeNormal, "f", CommandMailForward)
 	add("timeline", keyboardModeNormal, "F", CommandMailForward)
 	add("timeline", keyboardModeNormal, "M", CommandMailMove)
+	add("timeline", keyboardModeNormal, "alt+l", CommandMailLabels)
 	add("timeline", keyboardModeNormal, "a", CommandMailArchiveCurrent)
 	add("timeline", keyboardModeNormal, "e", CommandMailArchiveCurrent)
 	add("timeline", keyboardModeNormal, "d", CommandMailDeleteConfirm)
