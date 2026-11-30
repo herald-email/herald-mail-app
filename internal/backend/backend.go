@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
 )
@@ -400,4 +401,13 @@ type AccountComposeBackend interface {
 	SaveRawDraftForAccount(sourceID models.SourceID, raw []byte) (uint32, string, error)
 	DeleteDraftForAccount(sourceID models.SourceID, uid uint32, folder string) error
 	SendDraftForAccount(sourceID models.SourceID, uid uint32, folder string) error
+}
+
+// ErrDraftUpdateUnsupported requests the existing append-then-delete fallback.
+// Other update errors must preserve the old draft, not create a new one.
+var ErrDraftUpdateUnsupported = errors.New("provider does not support updating drafts")
+
+// AccountDraftUpdater retains a provider draft identity while replacing its MIME.
+type AccountDraftUpdater interface {
+	UpdateRawDraftForAccount(models.SourceID, uint32, string, []byte) (uint32, string, error)
 }

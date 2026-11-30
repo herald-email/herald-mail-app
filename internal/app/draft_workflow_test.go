@@ -465,3 +465,14 @@ func TestRenderKeyHints_DraftPreviewPrioritizesEditAndDiscard(t *testing.T) {
 		t.Fatalf("draft preview hints should prioritize draft workflow, got %q", hints)
 	}
 }
+
+func TestTimelineDraftSendCannotDispatchTwice(t *testing.T) {
+	m := New(&timelineDraftBackend{}, nil, "me@example.com", nil, false)
+	draft := &models.EmailData{MessageID: "draft", UID: 42, Folder: "Drafts", IsDraft: true}
+	if m.startTimelineSendDraft(draft) == nil {
+		t.Fatal("initial send missing")
+	}
+	if m.startTimelineSendDraft(draft) != nil {
+		t.Fatal("duplicate provider send dispatched")
+	}
+}

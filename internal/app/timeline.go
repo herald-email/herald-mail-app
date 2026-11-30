@@ -2329,6 +2329,10 @@ func (m *Model) openTimelineDraftCompose(email *models.EmailData, body *models.E
 	m.composeSubject.SetValue(subject)
 	m.composeBody.SetValue(body.TextPlain)
 	m.composeAttachments = nil
+	for _, att := range body.Attachments {
+		m.composeAttachments = append(m.composeAttachments, models.ComposeAttachment{Filename: att.Filename, Size: int64(att.Size), Data: append([]byte{}, att.Data...)})
+	}
+
 	m.setComposeSourceForEmail(email)
 	m.restoreComposeIdentity(body.From)
 	m.resetComposeAIBar()
@@ -2338,6 +2342,7 @@ func (m *Model) openTimelineDraftCompose(email *models.EmailData, body *models.E
 	}
 	m.statusMessage = ""
 	if email != nil {
+		m.composeDraftRef = email.MessageRef()
 		m.lastDraftUID = email.UID
 		m.lastDraftFolder = email.Folder
 		m.lastDraftSourceID = email.SourceID
@@ -2465,6 +2470,14 @@ func (m *Model) startTimelineSendDraft(email *models.EmailData) tea.Cmd {
 	if email == nil || !email.IsDraft {
 		return nil
 	}
+	key := timelineSelectionKeyForRef(email.MessageRef())
+	if m.timelineDraftSends[key] {
+		return nil
+	}
+	if m.timelineDraftSends == nil {
+		m.timelineDraftSends = make(map[string]bool)
+	}
+	m.timelineDraftSends[key] = true
 	m.statusMessage = "Sending draft..."
 	return m.sendTimelineDraftCmd(email)
 }
@@ -3542,16 +3555,17 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, clearCmd, true
 
 	case TimelineDraftSentMsg:
+		ref := models.MessageRef{MessageID: msg.MessageID}
+		if msg.Email != nil {
+			ref = msg.Email.MessageRef()
+		}
+		delete(m.timelineDraftSends, timelineSelectionKeyForRef(ref))
 		if msg.Err != nil {
 			m.statusMessage = "Send draft failed: " + msg.Err.Error()
 			return m, nil, true
 		}
 		m.statusMessage = "Draft sent"
-		m.removeTimelineEmail(msg.MessageID)
-		if m.timeline.selectedEmail != nil && m.timeline.selectedEmail.MessageID == msg.MessageID {
-			m.clearTimelinePreview()
-		}
-		m.updateTimelineTable()
+		m.retireSentDraft(ref)
 		return m, nil, true
 
 	case StarResultMsg:
@@ -4251,4 +4265,39 @@ func (m *Model) handleNavigation(direction int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// retireSentDraft removes actionable local views after confirmed delivery.
+func (m *Model) retireSentDraft(ref models.MessageRef) {
+	if ref.LocalID == "" && ref.MessageID == "" {
+		return
+	}
+	if deleter, ok := m.backend.(cachedTimelineEmailDeleter); ok {
+		if err := deleter.DeleteCachedEmail(ref); err != nil {
+			logger.Warn("Sent draft cache cleanup failed: %v", err)
+		}
+	}
+	if timelineEmailMatchesMessageRef(m.timeline.selectedEmail, ref, ref.MessageID) {
+		m.clearTimelinePreview()
+	}
+	m.removeTimelineEmailByRef(ref, ref.MessageID)
+	m.updateTimelineTable()
+}
+
+func (m *Model) retireSavedDraftIdentity(source models.SourceID, uid uint32, folder string) {
+	if uid == 0 {
+		return
+	}
+	source = (models.MessageRef{SourceID: source}).WithDefaults().SourceID
+	var refs []models.MessageRef
+	for _, list := range [][]*models.EmailData{m.timeline.emails, m.timeline.emailsCache, m.timeline.searchResults, m.timeline.chatFilteredEmails} {
+		for _, email := range list {
+			if email != nil && email.IsDraft && email.UID == uid && email.Folder == folder && email.MessageRef().WithDefaults().SourceID == source {
+				refs = append(refs, email.MessageRef())
+			}
+		}
+	}
+	for _, ref := range refs {
+		m.retireSentDraft(ref)
+	}
 }

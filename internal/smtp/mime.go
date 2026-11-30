@@ -3,6 +3,8 @@ package smtp
 import (
 	"bytes"
 	"fmt"
+	"github.com/herald-email/herald-mail-app/internal/models"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -119,13 +121,10 @@ func mimeTypeFromExt(ext string) string {
 	}
 }
 
-// BuildDraftMessage builds a raw RFC 2822 message suitable for IMAP APPEND.
-// cc is written as a Cc: header when non-empty.
-// bcc is accepted for interface consistency but must NOT appear in message
-// headers per RFC 5321; it is the caller's responsibility to deliver BCC
-// recipients via RCPT TO at send time.
-// Returns the full message bytes.
-func BuildDraftMessage(from, to, cc, bcc, subject, body string) ([]byte, error) {
+// BuildDraftMessage builds a private stored draft, including Bcc so editing
+// can resume without losing recipients. Sending uses separate MIME builders
+// which exclude Bcc headers.
+func BuildDraftMessage(from, to, cc, bcc, subject, body string, attachments ...models.ComposeAttachment) ([]byte, error) {
 	fromHeader, _, err := normalizeMailbox("From", from)
 	if err != nil {
 		return nil, err
@@ -140,12 +139,31 @@ func BuildDraftMessage(from, to, cc, bcc, subject, body string) ([]byte, error) 
 	if rcpts.CCHeader != "" {
 		msg.WriteString(fmt.Sprintf("Cc: %s\r\n", rcpts.CCHeader))
 	}
+	bccHeader, err := NormalizeAddressListHeader("Bcc", bcc, false)
+	if err != nil {
+		return nil, err
+	}
+	if bccHeader != "" {
+		msg.WriteString("Bcc: " + bccHeader + "\r\n")
+	}
 	msg.WriteString(fmt.Sprintf("Subject: %s\r\n", EncodeHeaderValue(subject)))
 	msg.WriteString(fmt.Sprintf("Date: %s\r\n", time.Now().Format(time.RFC1123Z)))
 	msg.WriteString("MIME-Version: 1.0\r\n")
-	msg.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
-	msg.WriteString("\r\n")
-	msg.WriteString(body)
+	if len(attachments) == 0 {
+		msg.WriteString("Content-Type: text/plain; charset=utf-8\r\n\r\n")
+		msg.WriteString(body)
+	} else {
+		boundary := multipart.NewWriter(&bytes.Buffer{}).Boundary()
+		msg.WriteString(fmt.Sprintf("Content-Type: multipart/mixed; boundary=%q\r\n\r\n", boundary))
+		msg.WriteString("--" + boundary + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body + "\r\n")
+		for _, att := range attachments {
+			if att.Data == nil {
+				return nil, fmt.Errorf("attachment %q has no loaded content", att.Filename)
+			}
+			writeBinaryPart(&msg, boundary, "application/octet-stream", "attachment", att.Filename, "", att.Data)
+		}
+		msg.WriteString("--" + boundary + "--\r\n")
+	}
 	return []byte(msg.String()), nil
 }
 

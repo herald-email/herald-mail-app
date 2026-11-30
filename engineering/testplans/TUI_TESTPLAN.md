@@ -2243,6 +2243,16 @@ This case covers the provider-backed event creation and deletion slice plus the 
 - Daemon and MCP create/update/delete tools route through the same scoped mutation semantics as the TUI.
 - At `50x15`, the minimum-size guard appears instead of clipped create/edit/delete chrome, and resizing larger restores the same modal state.
 
+### TC-38U.1 — Selection after calendar deletion (#99)
+
+Deletion must leave the visible schedule, drawer and next mutation target on the same event. This guards against a hidden event elsewhere in the loaded date range becoming the next edit/delete target.
+
+- [ ] In Day, Week and 3-Day, delete the second of two visible events with an unrelated later event also loaded; confirm the remaining visible event owns the drawer and next Edit/Delete.
+- [ ] Delete the last visible event; confirm the drawer clears and Enter/Edit/Delete do not target the unrelated event.
+- [ ] Delete an earlier event while another event is selected; preserve the selected identity despite list index shifts.
+- [ ] Preserve search-result selection, read-only checks, provider-failure behavior and confirmation requirements.
+- [ ] Verify demo TUI and SSH at 220×50, 80×24 and 50×15; verify MCP mutation regression coverage.
+
 ### TC-38M — Calendar mutation conflict and recurrence-scope safety
 
 This case covers the next provider-backed mutation hardening slice. It proves stale provider revisions and unsupported recurrence scopes fail visibly without rewriting cached calendar state or silently applying a broader recurrence edit than the user requested.
@@ -2946,3 +2956,22 @@ A Google token reference must never change another account's authentication meth
 - [ ] Browse one account or the All Mail only diagnostic while mail arrives for another account. Return to All Inboxes and verify its new mail has already been cached.
 - [ ] Switch accounts and folders repeatedly. Confirm Inbox polling continues on its original schedule, with no duplicate workers or arrivals.
 - [ ] Simulate an error on one account and confirm the other account can still receive mail.
+
+### TC-DRAFT-104 — One logical draft across repeated saves
+
+Draft autosave and resume must retain identity so revisions do not accumulate as new drafts. Provider failures must preserve the last good draft and communicate any incomplete cleanup.
+
+- [ ] Save a Gmail API draft, reopen it from DRAFT, modify and save twice; exactly one provider draft remains with latest recipients/content.
+- [ ] Gmail updates reuse the provider draft ID; refreshed message UID changes remain mapped to that same draft.
+- [ ] Generic replacement saves retain the old draft until save succeeds; failed cleanup is visible and retried without creating another version.
+- [ ] Account switching never updates/deletes a different account's draft; Inbox thread grafts are not used as destructive replacement targets.
+- [ ] Reopen after refresh/restart and verify recipients, Bcc and attachments survive revisions.
+
+### TC-DRAFT-100 — Sending retires the original draft
+
+A confirmed send must immediately remove the source draft's edit/send actions and leave a valid timeline selection. Saving, validation and sending must not race into duplicate delivery or discard an unsent message.
+
+- [ ] Send a reopened draft from Compose; remove the original timeline/search row and preview on success, retain unrelated drafts and reconcile cached source identity.
+- [ ] Send a draft directly from Timeline; repeated keys during the request dispatch only one provider send, and failure retains the draft.
+- [ ] Send while autosave is pending; wait for the save result, send once, and delete the newest saved identity afterward.
+- [ ] Missing To or Subject retains compose content and reports a validation failure.

@@ -405,11 +405,13 @@ func (m *Model) selectedCalendarEvent() *models.CalendarEvent {
 		}
 		return nil
 	}
-	if m.calendarCursor < 0 || m.calendarCursor >= len(m.calendarEvents) {
-		return nil
+	for _, item := range m.indexedCalendarEventsForActiveAnchorRange() {
+		if item.index == m.calendarCursor {
+			event := item.event
+			return &event
+		}
 	}
-	event := m.calendarEvents[m.calendarCursor]
-	return &event
+	return nil
 }
 
 func (m *Model) selectedCalendarDay() time.Time {
@@ -2390,6 +2392,7 @@ func (m *Model) applySavedCalendarEvent(event models.CalendarEvent) {
 }
 
 func (m *Model) applyDeletedCalendarEvent(ref models.EventRef) {
+	selected := m.selectedCalendarEvent()
 	ref = ref.WithDefaults()
 	m.calendarEvents = removeCalendarEventByLocalID(m.calendarEvents, ref.LocalID)
 	m.calendarSearchResults = removeCalendarEventByLocalID(m.calendarSearchResults, ref.LocalID)
@@ -2423,6 +2426,27 @@ func (m *Model) applyDeletedCalendarEvent(ref models.EventRef) {
 	m.calendarEventsVersion++
 	m.calendarDerived = calendarDerivedCache{}
 	m.invalidateSettingsBackdrop()
+	// Preserve identity when removal shifts the indices of a surviving selection.
+	if selected != nil && selected.Ref.WithDefaults().LocalID != ref.LocalID {
+		for i, event := range m.calendarEvents {
+			if event.Ref.WithDefaults().LocalID == selected.Ref.WithDefaults().LocalID {
+				m.calendarCursor = i
+				break
+			}
+		}
+	}
+	// A global-list cursor can now point outside the visible date range. Never
+	// let the drawer or subsequent mutations fall through to that hidden event.
+	if m.calendarView != calendarViewSearch && m.calendarView != calendarViewCrossSearch {
+		events := m.indexedCalendarEventsForActiveAnchorRange()
+		if len(events) == 0 {
+			m.calendarDetail = nil
+			return
+		}
+		if m.selectedCalendarEvent() == nil {
+			m.calendarCursor = events[0].index
+		}
+	}
 	m.calendarDetail = m.selectedCalendarEvent()
 }
 

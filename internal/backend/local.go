@@ -2795,3 +2795,13 @@ func backendSenderDomain(sender string) string {
 	}
 	return strings.ToLower(sender[at+1:])
 }
+
+func (b *LocalBackend) UpdateRawDraftForAccount(_ models.SourceID, uid uint32, folder string, raw []byte) (uint32, string, error) {
+	updater, ok := b.mailSource.(interface {
+		UpdateDraft(context.Context, uint32, string, []byte) (uint32, string, error)
+	})
+	if !ok {
+		return 0, "", ErrDraftUpdateUnsupported
+	}
+	return updater.UpdateDraft(context.Background(), uid, folder, raw)
+}

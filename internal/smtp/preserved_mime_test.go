@@ -176,3 +176,21 @@ func TestBuildPreservedMIMEMessage_ReplyThreadingHeaders(t *testing.T) {
 		t.Fatalf("expected References chain:\n%s", msg)
 	}
 }
+
+func TestPreservedDraftRetainsBccButOutgoingMessageDoesNot(t *testing.T) {
+	req := PreservedMessageRequest{From: "me@example.com", To: "you@example.com", BCC: "hidden@example.com", TopNoteMarkdown: "note"}
+	draft, err := BuildPreservedDraftMessage(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := BuildPreservedMIMEMessage(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(draft, "Bcc: hidden@example.com\r\n") {
+		t.Fatal("draft lost Bcc")
+	}
+	if strings.Contains(sent, "Bcc:") {
+		t.Fatal("sent MIME exposed Bcc")
+	}
+}

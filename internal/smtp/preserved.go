@@ -100,6 +100,23 @@ func (c *Client) sendRawMessage(addr, host, from string, rcpts []string, rawMsg 
 
 // BuildPreservedMIMEMessage assembles a raw RFC 2822 message that preserves the
 // original message HTML below a Markdown top note.
+// BuildPreservedDraftMessage retains private draft recipients for resume.
+// Outgoing messages must continue using BuildPreservedMIMEMessage.
+func BuildPreservedDraftMessage(req PreservedMessageRequest) (string, error) {
+	raw, err := BuildPreservedMIMEMessage(req)
+	if err != nil {
+		return "", err
+	}
+	bcc, err := NormalizeAddressListHeader("Bcc", req.BCC, false)
+	if err != nil {
+		return "", err
+	}
+	if bcc != "" {
+		raw = "Bcc: " + bcc + "\r\n" + raw
+	}
+	return raw, nil
+}
+
 func BuildPreservedMIMEMessage(req PreservedMessageRequest) (string, error) {
 	req.Mode = models.NormalizePreservationMode(req.Mode)
 	if req.Kind == "" {
