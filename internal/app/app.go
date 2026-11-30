@@ -70,6 +70,7 @@ type FolderStatusMsg struct {
 
 // CalendarAgendaLoadedMsg carries cache-backed events for the Calendar tab.
 type CalendarAgendaLoadedMsg struct {
+	SyncedAt    time.Time
 	Events      []models.CalendarEvent
 	Collections []models.CalendarCollection
 	Err         error
@@ -1048,6 +1049,7 @@ type Model struct {
 	calendarRSVPSaving           bool
 
 	calendarAvailable           bool
+	calendarLastSuccessfulSync  time.Time
 	calendarLoading             bool
 	calendarCollections         []models.CalendarCollection
 	calendarEvents              []models.CalendarEvent
@@ -2660,6 +2662,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.calendarLoading = msg.Refreshing
+		if !msg.Cached && !msg.SyncedAt.IsZero() {
+			m.calendarLastSuccessfulSync = msg.SyncedAt
+		}
 		m.setCalendarEventsForDisplay(msg.Events)
 		m.setCalendarCollections(m.mergeCalendarCollections(msg.Collections))
 		m.pruneCalendarCollectionState()

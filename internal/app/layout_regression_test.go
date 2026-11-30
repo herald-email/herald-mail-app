@@ -257,7 +257,7 @@ func TestChromeHeightBudget_CalendarModeSwitchingFillsBottomChrome(t *testing.T)
 			assertFitsWidth(t, size.width, rendered)
 			if size.width >= 120 {
 				hints := stripANSI(m.renderKeyHints())
-				requireHintSegments(t, hints, "←/→: week", "d: Day", "a: Agenda", "enter: detail")
+				requireHintSegments(t, hints, "left/right: week", "d: Day", "a: Agenda", "enter: detail")
 			}
 		})
 	}

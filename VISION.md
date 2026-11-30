@@ -1025,3 +1025,10 @@ Account authentication failures should be visible without hiding cached mail. Re
 Calendar navigation should make the current date easy to recover without conflating navigation with synchronization.
 
 - [x] Return to the current local date using a visible Today control and a profile-resolved shortcut from calendar browse views.
+
+## Calendar context and navigation
+
+Calendar labels should describe the same visible context and make navigation predictable. Empty states distinguish a filtered or empty date range from synchronization failure.
+
+- [x] Show one primary range heading, explicit today/selection context, accurate navigation hints and real refresh completion.
+- [x] Navigate only visible events and explain empty ranges with filters and refresh state.
