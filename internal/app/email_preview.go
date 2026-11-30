@@ -154,9 +154,11 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 	}
 
 	styles := newPreviewHeaderStylesForTheme(theme, active)
-	lines := []string{
-		renderPreviewHeaderLine("From:", email.Sender, innerW, styles, styles.from),
+	var lines []string
+	if email.IsDraft {
+		lines = append(lines, renderPreviewHeaderLine("State:", draftStateText(email), innerW, styles, styles.action))
 	}
+	lines = append(lines, renderPreviewHeaderLine("From:", email.Sender, innerW, styles, styles.from))
 	if body != nil {
 		if to := strings.TrimSpace(body.To); to != "" {
 			lines = append(lines, renderPreviewHeaderWrapped("To:", to, innerW, styles, styles.from)...)
@@ -169,9 +171,6 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 		renderPreviewHeaderLine("Date:", formatPreviewHeaderDate(email.Date), innerW, styles, styles.date),
 		renderPreviewHeaderLine("Subj:", email.Subject, innerW, styles, styles.subj),
 	)
-	if email.IsDraft {
-		lines = append(lines, renderPreviewHeaderLine("State:", draftStateText(email), innerW, styles, styles.action))
-	}
 	lines = append(lines, renderPreviewHeaderWrapped("Tags:", previewTagText(category), innerW, styles, styles.tag)...)
 	lines = append(lines, renderPreviewHeaderWrapped("Actions:", previewActionText(hasUnsubscribe, calendarBodyHasInvitation(body)), innerW, styles, styles.action)...)
 	if strings.TrimSpace(loadTag) != "" {

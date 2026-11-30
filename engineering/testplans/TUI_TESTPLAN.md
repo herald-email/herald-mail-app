@@ -3005,3 +3005,12 @@ The calendar must distinguish its visible range, selected event/date and today. 
 - [ ] Empty Day, Week, 3-Day and Agenda views visibly explain date range, calendar filters and last successful refresh, even at narrow sizes.
 - [ ] Cache loads and failed/stale refreshes cannot advance the successful refresh time; event UpdatedAt is never presented as sync time.
 - [ ] Mouse hit targets remain aligned with rendered grid rows, including status, all-day summary and now-marker rows.
+
+### TC-UI-89 — Resume draft as the primary action
+
+A focused draft should open directly for editing without first requiring discovery of a secondary shortcut. Preview remains available without changing the saved draft.
+
+- [ ] Enter resumes a single focused draft from Timeline, draft preview and search results across default/Vim/Emacs profiles; Right remains preview.
+- [ ] List and preview prioritize Resume draft, with accurate resolver-backed hints and shortcut help.
+- [ ] Preserve recipients, Bcc, attachments, body and provider draft identity on resume.
+- [ ] Preserve thread expansion for ambiguous grouped drafts, ordinary message preview, sidebar activation, search input, quick replies and read-only diagnostic behavior.

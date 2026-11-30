@@ -1032,3 +1032,9 @@ Calendar labels should describe the same visible context and make navigation pre
 
 - [x] Show one primary range heading, explicit today/selection context, accurate navigation hints and real refresh completion.
 - [x] Navigate only visible events and explain empty ranges with filters and refresh state.
+
+## Draft editing discovery
+
+Saved drafts should be easy to resume while retaining a separate preview path. Primary actions must agree with the keyboard hints across profiles.
+
+- [x] Resume a focused draft with Enter and show Resume draft prominently in list and preview, preserving its content and provider identity.
