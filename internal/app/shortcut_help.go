@@ -774,6 +774,23 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			{"Esc", "close quick replies"},
 		}}
 	}
+	if !m.timelineIsReadOnlyDiagnostic() && m.currentTimelineFocusedDraftEmail() != nil && (!m.timeline.searchMode || m.timeline.searchFocus == timelineSearchFocusResults) {
+		return shortcutHelpSection{"Resume Draft", []shortcutHelpEntry{
+			m.commandHelpEntry("timeline", CommandTimelineActivate, "Resume draft in Compose"),
+			m.commandHelpEntry("timeline", CommandDraftResume, "Resume draft (alternate shortcut)"),
+			m.commandHelpEntry("timeline", CommandPaneRight, "Preview draft from the list"),
+			{"Tab", "switch between list and preview"},
+			{"j/k or arrows", "navigate list or scroll preview"},
+			{"[ / ]", "navigate attachments in preview"},
+			{"z", "toggle full-screen preview"},
+			{"v / y / Y", "visual selection and copy in preview"},
+			m.commandHelpEntry("timeline", CommandComposeNew, "open a blank Compose screen"),
+			m.commandHelpEntry("timeline", CommandMailDeleteConfirm, "discard draft after confirmation"),
+			m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete draft immediately"),
+			{"Ctrl+S", "send draft after confirmation"},
+			{"Esc", "close preview or return to search"},
+		}}
+	}
 	if m.timeline.searchMode {
 		return shortcutHelpSection{"Timeline Search", []shortcutHelpEntry{
 			{"Type", "search the current folder; start with ? query for semantic search"},

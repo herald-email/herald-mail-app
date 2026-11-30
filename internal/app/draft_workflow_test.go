@@ -157,7 +157,7 @@ func TestRenderPreviewHeaderLines_DraftStateNote(t *testing.T) {
 
 	lines := renderPreviewHeaderLines(email, nil, "", false, 80, true)
 	stripped := stripANSI(strings.Join(lines, "\n"))
-	if !strings.Contains(stripped, "State: Draft reply - E edit draft - Ctrl+S send") {
+	if !strings.Contains(stripped, "State: Draft reply - Resume draft") {
 		t.Fatalf("expected draft state note in preview header, got:\n%s", stripped)
 	}
 }
@@ -197,7 +197,7 @@ func TestRenderEmailPreview_DraftReplyShowsThreadContext(t *testing.T) {
 
 	rendered := stripANSI(m.renderEmailPreview())
 	for _, want := range []string{
-		"State: Draft reply - E edit draft - Ctrl+S send",
+		"State: Draft reply - Resume draft",
 		"Thread: 2 messages",
 		"Draft reply",
 		"me@example.com",
@@ -460,7 +460,7 @@ func TestRenderKeyHints_DraftPreviewPrioritizesEditAndDiscard(t *testing.T) {
 	m.focusedPanel = panelPreview
 
 	hints := stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "E: edit draft", "Ctrl+S: send draft", "Del: discard draft", "Shift+Del: delete now")
+	requireHintSegments(t, hints, "enter: Resume draft", "Ctrl+S: send draft", "delete: discard draft", "shift+delete: delete now")
 	if strings.Contains(hints, "R: all") || strings.Contains(hints, "f: forward") {
 		t.Fatalf("draft preview hints should prioritize draft workflow, got %q", hints)
 	}

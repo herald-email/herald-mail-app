@@ -376,7 +376,9 @@ func TestShortcutHelpTimelineDraftPreviewIncludesDraftActions(t *testing.T) {
 		desc string
 	}{
 		{"Ctrl+N", "open a blank Compose"},
-		{"E / Ctrl+S", "send draft"},
+		{"Enter", "Resume draft"},
+		{"E", "Resume draft"},
+		{"Ctrl+S", "send draft"},
 		{"Del", "discard draft"},
 		{"Shift+Del", "delete draft immediately"},
 	} {

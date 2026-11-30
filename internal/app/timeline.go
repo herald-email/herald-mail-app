@@ -232,7 +232,7 @@ func draftKindLabel(email *models.EmailData) string {
 }
 
 func draftStateText(email *models.EmailData) string {
-	return draftKindLabel(email) + " - E edit draft - Ctrl+S send"
+	return draftKindLabel(email) + " - Resume draft"
 }
 
 func threadDraftCount(emails []*models.EmailData) int {
@@ -2410,7 +2410,8 @@ func (m *Model) startTimelineDraft(email *models.EmailData) tea.Cmd {
 	if email == nil || !email.IsDraft {
 		return nil
 	}
-	if m.timelineBodyLoadedFor(email) {
+	if m.timelineBodyLoadedFor(email) && m.timeline.selectedEmail != nil &&
+		timelineSelectionKey(m.timeline.selectedEmail) == timelineSelectionKey(email) {
 		clearCmd := m.timelineNativeImageClearCmd()
 		m.openTimelineDraftCompose(email, m.timeline.body, "")
 		return clearCmd
@@ -2825,6 +2826,22 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 	if m.timeline.quickReplyOpen {
 		return joinHintSegments(m.movementHint("timeline", "navigate replies"), "enter: compose", "1-8: select", "esc: close picker", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit")), true
 	}
+	if !m.timelineIsReadOnlyDiagnostic() && !m.timeline.rangeMode && m.timelineSelectedCount() == 0 &&
+		(chrome.FocusedPanel == panelTimeline || chrome.FocusedPanel == panelPreview) &&
+		(!m.timeline.searchMode || m.timeline.searchFocus == timelineSearchFocusResults) && m.currentTimelineFocusedDraftEmail() != nil {
+		if selectionHints := previewSelectionHintSegments(m.previewSelection, previewSelectionTimeline); len(selectionHints) > 0 {
+			return joinHintSegments(selectionHints...), true
+		}
+		secondary := m.commandHint("timeline", CommandPaneRight, "Preview draft")
+		if chrome.FocusedPanel == panelPreview {
+			secondary = "tab: back to list"
+		}
+		back := "esc: close"
+		if m.timeline.searchMode {
+			back = "esc: back to search"
+		}
+		return joinHintSegments(m.commandHint("timeline", CommandTimelineActivate, "Resume draft"), secondary, "Ctrl+S: send draft", m.commandHint("timeline", CommandMailDeleteConfirm, "discard draft"), m.commandHint("timeline", CommandMailDeleteImmediate, "delete now"), back), true
+	}
 	if m.timeline.searchMode {
 		q := m.timeline.searchInput.View()
 		if m.timeline.searchFocus == timelineSearchFocusResults {
@@ -3041,7 +3058,7 @@ func (m *Model) timelinePrimaryMessageActionHintSegments() []string {
 			return segments
 		}
 		if m.currentTimelineDraftEmail() != nil {
-			segments := []string{"E: edit draft", "Ctrl+S: send draft"}
+			segments := []string{m.commandHint("timeline", CommandDraftResume, "Resume draft"), "Ctrl+S: send draft"}
 			if m.currentTimelineFocusedDraftEmail() != nil {
 				segments = append(segments, "Del: discard draft")
 			} else {
@@ -3685,16 +3702,6 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 			return m, createHideFutureMailCmd(m.backend, m.timeline.selectedEmail.Sender), true
 		}
 		return m, nil, true
-	case "E":
-		if m.timelineIsReadOnlyDiagnostic() {
-			return m, nil, true
-		}
-		if m.canInteractWithVisibleData() {
-			if email := m.currentTimelineDraftEmail(); email != nil {
-				return m, m.startTimelineDraft(email), true
-			}
-		}
-		return m, nil, false
 	case "ctrl+s":
 		if m.timelineIsReadOnlyDiagnostic() {
 			return m, nil, true
@@ -3750,32 +3757,6 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 			cmd := m.timelineNativeImageClearCmd()
 			m.openTimelineSearch()
 			return m, cmd, true
-		}
-		return m, nil, true
-	case "enter":
-		if m.canInteractWithVisibleData() {
-			if m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusResults {
-				if m.focusedPanel == panelPreview {
-					m.setFocusedPanel(panelTimeline)
-					return m, nil, true
-				}
-				return m, m.openCurrentTimelineEmail(), true
-			}
-			if m.timeline.quickReplyOpen && len(m.timeline.quickReplies) > 0 {
-				model, cmd := m.openQuickReply(m.timeline.quickReplies[m.timeline.quickReplyIdx])
-				return model, cmd, true
-			}
-			if m.focusedPanel == panelSidebar {
-				if cmd, handledAccount := m.selectSidebarFolder(); handledAccount {
-					m.clearTimelineChatFilter()
-					return m, cmd, true
-				}
-				m.clearTimelineChatFilter()
-				return m, m.activateCurrentFolder(), true
-			}
-			if m.focusedPanel != panelSidebar {
-				return m, m.openCurrentTimelineEmail(), true
-			}
 		}
 		return m, nil, true
 	case "tab", "shift+tab":
@@ -3981,6 +3962,47 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 
 func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, tea.Cmd, bool) {
 	switch command {
+	case CommandTimelineActivate:
+		if m.canInteractWithVisibleData() {
+			if !m.timeline.quickReplyOpen && m.focusedPanel != panelSidebar && !m.timelineIsReadOnlyDiagnostic() && (!m.timeline.searchMode || m.timeline.searchFocus == timelineSearchFocusResults) {
+				if draft := m.currentTimelineFocusedDraftEmail(); draft != nil {
+					return m, m.startTimelineDraft(draft), true
+				}
+			}
+			if m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusResults {
+				if m.focusedPanel == panelPreview {
+					m.setFocusedPanel(panelTimeline)
+					return m, nil, true
+				}
+				return m, m.openCurrentTimelineEmail(), true
+			}
+			if m.timeline.quickReplyOpen && len(m.timeline.quickReplies) > 0 {
+				model, cmd := m.openQuickReply(m.timeline.quickReplies[m.timeline.quickReplyIdx])
+				return model, cmd, true
+			}
+			if m.focusedPanel == panelSidebar {
+				if cmd, handledAccount := m.selectSidebarFolder(); handledAccount {
+					m.clearTimelineChatFilter()
+					return m, cmd, true
+				}
+				m.clearTimelineChatFilter()
+				return m, m.activateCurrentFolder(), true
+			}
+			if m.focusedPanel != panelSidebar {
+				return m, m.openCurrentTimelineEmail(), true
+			}
+		}
+		return m, nil, true
+	case CommandDraftResume:
+		if m.timelineIsReadOnlyDiagnostic() {
+			return m, nil, true
+		}
+		if m.canInteractWithVisibleData() {
+			if email := m.currentTimelineDraftEmail(); email != nil {
+				return m, m.startTimelineDraft(email), true
+			}
+		}
+		return m, nil, false
 	case CommandPreviewMemoryToggle:
 		if m.timeline.selectedEmail != nil && contactMemoryDossierHasContent(m.threadMemoryDossier) {
 			m.threadMemoryExpanded = !m.threadMemoryExpanded
