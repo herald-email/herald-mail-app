@@ -3062,3 +3062,13 @@ The schedule should receive the majority of available width instead of competing
 - [ ] Long event titles, calendar identities and time ranges use available height for wrapping in detail instead of being silently truncated.
 - [ ] Rendering and mouse hit testing share one pane-width calculation; verify grid targets after panel changes and resize.
 - [ ] Preserve calendar filtering, search, command-panel information, provider actions and sparse empty states; verify TUI/SSH/MCP and image gates at 220×50, 80×24 and the 50×15 guard.
+
+## TC-UI-102 — Calendar permissions and plain action language
+
+Calendar actions must reflect known access permissions and explain save/delete effects without storage terminology. Existing provider mutation safeguards, reconnect flows, keyboard profiles and draft contents must remain intact.
+
+- [ ] A reader/free-busy calendar shows “Read-only calendar”, omits Edit/Delete in detail and modifier hints, and explains direct edit/delete attempts without opening a form or mutating data.
+- [ ] Owner/writer calendars retain edit/delete; missing collection metadata still defers permission enforcement to the backend.
+- [ ] Save/delete recheck known permissions if access changes while a form is open; retain unsaved contents on failure.
+- [ ] Editor and confirmation show plain save/delete labels; Google guest email updates are described as disabled beside Save, while other calendar servers own notification behavior.
+- [ ] Save success identifies Google when configured; failure remains actionable. Verify TUI/SSH/MCP and rendering gates with synthetic data.

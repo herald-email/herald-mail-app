@@ -148,10 +148,10 @@ func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) [
 	}
 	actions := []action{
 		{CommandBrowseNew, "new", (mail || calendar) && writable},
-		{CommandBrowseEdit, "edit", (draft || calendar) && writable},
+		{CommandBrowseEdit, "edit", (draft || (calendar && m.calendarSelectedEventEditable())) && writable},
 		{CommandMailReplySender, "reply", normalMail}, {CommandMailReplyAll, "reply all", normalMail},
 		{CommandMailForward, "forward", normalMail}, {CommandHelpSearch, "search", true},
-		{CommandBrowseDelete, "delete", (mail || calendar) && writable},
+		{CommandBrowseDelete, "delete", (mail || (calendar && m.calendarSelectedEventEditable())) && writable},
 		{CommandMailDeleteImmediate, "delete now", mail && writable},
 		{CommandAppRefresh, "refresh", true}, {CommandCalendarToday, "Today", calendar},
 		{CommandPaneNext, "next panel", true}, {CommandPanePrev, "previous panel", true},
