@@ -2457,6 +2457,9 @@ func removeCalendarEventByLocalID(events []models.CalendarEvent, localID string)
 func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := shortcutKey(msg)
 	command, hasCommand := m.scopedCommand("calendar", key)
+	if !hasCommand {
+		command, hasCommand = m.scopedCommand(keyboardScopeGlobal, key)
+	}
 	if m.calendarDelete.Active {
 		return m.handleCalendarDeleteKey(msg)
 	}
@@ -2487,6 +2490,28 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if hasCommand {
 		switch command {
+		case CommandBrowseNew:
+			m.openCalendarCreate()
+			return m, nil
+		case CommandBrowseEdit:
+			m.openCalendarEdit()
+			return m, nil
+		case CommandBrowseDelete:
+			m.openCalendarDelete()
+			return m, nil
+		case CommandBrowseBack:
+			if m.calendarDetailOpen {
+				m.calendarEdit = calendarEventEditState{}
+				m.calendarDetailOpen = false
+				m.calendarDetailLoading = false
+			}
+			return m, nil
+		case CommandAppRefresh:
+			return m, m.refreshActiveBrowseSurface()
+		case CommandPaneNext, CommandPanePrev:
+			m.cycleBrowsePanel(command == CommandPaneNext)
+			return m, nil
+
 		case CommandHelpSearch:
 			if !m.calendarDetailOpen {
 				m.openCalendarSearch()
@@ -2540,26 +2565,10 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "m":
 		return m, m.toggleMouseCaptureMode()
-	case "tab":
-		if !m.calendarDetailOpen {
-			m.cycleCalendarFocus(1)
-		}
-		return m, nil
-	case "shift+tab":
-		if !m.calendarDetailOpen {
-			m.cycleCalendarFocus(-1)
-		}
-		return m, nil
 	case " ", "space":
 		if !m.calendarDetailOpen && m.calendarFocus == calendarFocusRail {
 			m.toggleFocusedCalendarCollection()
 		}
-		return m, nil
-	case "n", "ctrl+n":
-		m.openCalendarCreate()
-		return m, nil
-	case "D", "delete":
-		m.openCalendarDelete()
 		return m, nil
 	case "ctrl+d", "pgdown":
 		if !m.calendarDetailOpen {
@@ -2657,21 +2666,7 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openCalendarDetail()
 		}
 		return m, nil
-	case "e":
-		m.openCalendarEdit()
-		return m, nil
-	case "esc":
-		if m.calendarDetailOpen {
-			m.calendarEdit = calendarEventEditState{}
-			m.calendarDetailOpen = false
-			m.calendarDetailLoading = false
-			return m, nil
-		}
-		return m, nil
-	case "r", "ctrl+r":
-		m.calendarLoading = true
-		m.calendarStatus = "Refreshing calendar agenda..."
-		return m, m.loadCalendarAgenda()
+
 	}
 	return m, nil
 }
@@ -4566,7 +4561,7 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 	lines = append(lines, calendarDetailRow(m, "Mode", "read-only list / provider-backed edit", width))
 	lines = append(lines, "")
 	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Actions", width)))
-	lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit("e: edit event", width)))
+	lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(m.commandHint("calendar", CommandBrowseEdit, "edit event"), width)))
 	if strings.TrimSpace(calendarRenderedNotes(event.Description)) != "" {
 		lines = append(lines, "")
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Notes", width)))

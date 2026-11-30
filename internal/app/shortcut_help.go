@@ -620,7 +620,7 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		shortcutHelpEntry{m.commandHelpKey(keyboardScopeGlobal, CommandSidebarToggle) + " / " + m.commandHelpKey(keyboardScopeGlobal, CommandLogsToggle), "toggle sidebar or logs"},
 		m.commandHelpEntry(keyboardScopeGlobal, CommandChatToggle, "toggle the AI chat panel"),
 		m.commandHelpEntry(keyboardScopeGlobal, CommandAppSettings, "open settings"),
-		m.commandHelpEntry(keyboardScopeGlobal, CommandAppRefresh, "refresh the current folder outside text-entry fields"),
+		m.commandHelpEntry(m.activeKeyboardScope(), CommandAppRefresh, "refresh active workspace outside text fields"),
 		m.commandHelpEntry(keyboardScopeGlobal, CommandAppQuit, "request exit; Ctrl+C confirms"),
 	)
 	sections := []shortcutHelpSection{{
@@ -664,8 +664,14 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 			m.commandHelpEntry("calendar", CommandCalendarToday, "return to the current local date (browse views)"),
 			{"a / d / w / t", "Agenda / Day / Week / 3-Day"},
 			{"Left / Right", "previous or next date range"},
-			{"Enter / Esc", "open or close event detail"},
-			m.commandHelpEntry(keyboardScopeGlobal, CommandAppRefresh, "refresh events, keeping the browsed date"),
+			{"Enter", "open event detail"},
+			m.commandHelpEntry("calendar", CommandBrowseBack, "close event detail"),
+			m.commandHelpEntry("calendar", CommandBrowseNew, "create an event"),
+			m.commandHelpEntry("calendar", CommandBrowseEdit, "edit the selected event"),
+			m.commandHelpEntry("calendar", CommandBrowseDelete, "delete the selected event after confirmation"),
+			m.commandHelpEntry("calendar", CommandPaneNext, "next calendar panel"),
+			m.commandHelpEntry("calendar", CommandPanePrev, "previous calendar panel"),
+			m.commandHelpEntry("calendar", CommandAppRefresh, "refresh events, keeping the browsed date"),
 		}})
 	case m.activeTab == tabMemories:
 		sections = append(sections, m.memoriesShortcutHelpSection())
@@ -779,7 +785,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			m.commandHelpEntry("timeline", CommandTimelineActivate, "Resume draft in Compose"),
 			m.commandHelpEntry("timeline", CommandDraftResume, "Resume draft (alternate shortcut)"),
 			m.commandHelpEntry("timeline", CommandPaneRight, "Preview draft from the list"),
-			{"Tab", "switch between list and preview"},
+			m.commandHelpEntry("timeline", CommandPaneNext, "switch between list and preview"),
 			{"j/k or arrows", "navigate list or scroll preview"},
 			{"[ / ]", "navigate attachments in preview"},
 			{"z", "toggle full-screen preview"},
@@ -788,7 +794,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			m.commandHelpEntry("timeline", CommandMailDeleteConfirm, "discard draft after confirmation"),
 			m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete draft immediately"),
 			{"Ctrl+S", "send draft after confirmation"},
-			{"Esc", "close preview or return to search"},
+			m.commandHelpEntry("timeline", CommandBrowseBack, "close preview or return to search"),
 		}}
 	}
 	if m.timeline.searchMode {
@@ -803,24 +809,25 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		if m.timeline.selectedEmail.IsDraft {
 			return shortcutHelpSection{"Timeline Draft", []shortcutHelpEntry{
 				{"j/k or arrows", "scroll preview"},
-				{"Tab", "switch between list and preview"},
+				m.commandHelpEntry("timeline", CommandPaneNext, "switch between list and preview"),
 				{"h / Left arrow", "return focus to the Timeline list without closing preview"},
 				{"[ / ]", "navigate attachments when preview focus has attachments"},
 				{"l / Right / ]", "open preview, or focus an already-open preview from list focus"},
 				m.commandHelpEntry("timeline", CommandComposeNew, "open a blank Compose screen"),
 				{"U", "mark unread"},
-				{"E / Ctrl+S", "edit draft in Compose or send draft after confirmation"},
+				m.commandHelpEntry("timeline", CommandBrowseEdit, "edit draft in Compose"),
+				{"Ctrl+S", "send draft after confirmation"},
 				m.commandHelpEntry("timeline", CommandMailDeleteConfirm, "discard draft after confirmation"),
 				m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete draft immediately"),
 				{"z", "toggle full-screen preview"},
 				{"v / y / Y", "visual selection and copy"},
-				{"Esc", "close preview"},
+				m.commandHelpEntry("timeline", CommandBrowseBack, "close preview"),
 			}}
 		}
 		hasUnsub := m.timeline.selectedEmail != nil && m.timeline.bodyMessageID == m.timeline.selectedEmail.MessageID && previewHasUnsubscribe(m.timeline.body)
 		entries := []shortcutHelpEntry{
 			{"j/k or arrows", "scroll preview"},
-			{"Tab", "switch between list and preview"},
+			m.commandHelpEntry("timeline", CommandPaneNext, "switch between list and preview"),
 			{"h / Left arrow", "return focus to the Timeline list without closing preview"},
 			{"[ / ]", "navigate attachments when preview focus has attachments"},
 			{"l / Right / ]", "open preview, or focus an already-open preview from list focus"},
@@ -850,7 +857,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			m.commandHelpEntry("timeline", CommandPreviewMemoryToggle, "expand or collapse related memory context"),
 			shortcutHelpEntry{"z", "toggle full-screen preview"},
 			shortcutHelpEntry{"v / y / Y", "visual selection and copy"},
-			shortcutHelpEntry{"Esc", "close preview"},
+			m.commandHelpEntry("timeline", CommandBrowseBack, "close preview"),
 		)
 		if m.timelinePrintablePreviewLoaded() {
 			if !m.previewPrinterUnsupported() {
@@ -877,13 +884,15 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		{"Space", "select highlighted messages"},
 		{"Shift+Up / Shift+Down", "toggle Timeline selection when supported"},
 		{"V then j/k", "fallback toggle selection without shifted arrows"},
-		{"Esc", "clear selected Timeline messages after local preview/search state is closed"},
+		m.commandHelpEntry("timeline", CommandBrowseBack, "clear selected Timeline messages after local preview/search state is closed"),
 		{"U", "mark unread"},
-		{"E / Ctrl+S", "edit or send highlighted draft"},
+		m.commandHelpEntry("timeline", CommandBrowseEdit, "edit highlighted draft"),
+		{"Ctrl+S", "send highlighted draft"},
 		{"* / " + m.commandHelpKey("timeline", CommandMailReclassify), "star or re-classify"},
 		m.commandHelpEntry("timeline", CommandHelpSearch, "start Timeline search; type ? query for semantic search"),
 		{"Ctrl+D / Ctrl+U", "half-page down or up"},
-		{"F6 / Shift+F6", "switch visible panels; Tab and Shift+Tab remain aliases"},
+		m.commandHelpEntry("timeline", CommandPaneNext, "next visible panel; Tab remains an alias"),
+		m.commandHelpEntry("timeline", CommandPanePrev, "previous visible panel; Shift+Tab remains an alias"),
 	}}
 }
 

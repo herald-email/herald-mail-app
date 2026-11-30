@@ -24,6 +24,12 @@ const (
 )
 
 const (
+	// Shared browse actions retain their serialized IDs for existing custom keymaps.
+	CommandBrowseNew    = CommandComposeNew
+	CommandBrowseEdit   = CommandDraftResume
+	CommandBrowseDelete = CommandMailDeleteConfirm
+	CommandBrowseBack   = "browse.back"
+
 	CommandAppQuit     = "app.quit"
 	CommandAppRefresh  = "app.refresh"
 	CommandAppSettings = "app.settings"
@@ -104,6 +110,7 @@ type customKeymapFile struct {
 }
 
 var commandCatalog = map[string]struct{}{
+	CommandBrowseBack:  {},
 	CommandAppQuit:     {},
 	CommandAppRefresh:  {},
 	CommandAppSettings: {},
@@ -402,6 +409,16 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add("timeline", keyboardModeNormal, "p", CommandPreviewPrint)
 	add("timeline", keyboardModeNormal, "alt+m", CommandPreviewMemoryToggle)
 	add("calendar", keyboardModeNormal, "alt+t", CommandCalendarToday)
+	add("timeline", keyboardModeNormal, "esc", CommandBrowseBack)
+	add("calendar", keyboardModeNormal, "esc", CommandBrowseBack)
+	add("calendar", keyboardModeNormal, "n", CommandBrowseNew)
+	add("calendar", keyboardModeNormal, "ctrl+n", CommandBrowseNew)
+	add("calendar", keyboardModeNormal, "c", CommandBrowseNew)
+	add("calendar", keyboardModeNormal, "e", CommandBrowseEdit)
+	prefer("calendar", keyboardModeNormal, "E", CommandBrowseEdit)
+	add("calendar", keyboardModeNormal, "D", CommandBrowseDelete)
+	add("calendar", keyboardModeNormal, "r", CommandAppRefresh)
+
 	add("timeline", keyboardModeNormal, "/", CommandHelpSearch)
 	add("timeline", keyboardModeNormal, "ctrl+k", CommandHelpSearch)
 
@@ -481,6 +498,18 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 		prefer("timeline", keyboardModeNormal, "A", CommandMailReclassify)
 	}
 
+	// Delete avoids Calendar's d: Day conflict; legacy mail d still works.
+	for _, scope := range []string{"timeline", "calendar"} {
+		prefer(scope, keyboardModeNormal, "delete", CommandBrowseDelete)
+	}
+	newKey := "c"
+	if profile == keyboardProfileDefault {
+		newKey = "ctrl+n"
+	}
+	prefer("calendar", keyboardModeNormal, newKey, CommandBrowseNew)
+	add("calendar", keyboardModeNormal, "ctrl+r", CommandAppRefresh)
+	// Legacy local aliases use the global refresh primary, including custom overrides.
+	delete(primaryKeys["calendar"][keyboardModeNormal], CommandAppRefresh)
 	return bindings, primaryKeys
 }
 
@@ -548,6 +577,8 @@ func (r *KeyboardResolver) lookupPrimary(scope, mode, command string) string {
 
 func canonicalKeyForCommand(scope, command string) string {
 	switch command {
+	case CommandBrowseBack:
+		return "esc"
 	case CommandAppQuit:
 		return "q"
 	case CommandAppRefresh:

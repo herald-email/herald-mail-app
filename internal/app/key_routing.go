@@ -310,7 +310,7 @@ func (m *Model) handleBrowseGlobalProfileCommand(msg tea.KeyPressMsg) (tea.Model
 	case CommandAppQuit:
 		return m, m.requestQuit(shortcutKey(msg) == "ctrl+c"), true
 	case CommandAppRefresh:
-		return m, m.refreshCurrentFolder(), true
+		return m, m.refreshActiveBrowseSurface(), true
 	case CommandAppSettings:
 		return m, m.openSettingsPanel(), true
 	case CommandHelpOpen:
@@ -329,12 +329,12 @@ func (m *Model) handleBrowseGlobalProfileCommand(msg tea.KeyPressMsg) (tea.Model
 		return m, m.toggleChat(), true
 	case CommandPaneNext:
 		if m.canInteractWithVisibleData() {
-			m.cyclePanel(true)
+			m.cycleBrowsePanel(true)
 		}
 		return m, nil, true
 	case CommandPanePrev:
 		if m.canInteractWithVisibleData() {
-			m.cyclePanel(false)
+			m.cycleBrowsePanel(false)
 		}
 		return m, nil, true
 	}
@@ -616,4 +616,28 @@ func (m *Model) isComposeReplyForwardSubject(subject string, prefix string) stri
 		return strings.Title(prefix) + " " + subject
 	}
 	return subject
+}
+
+// Shared browse commands operate on the active workspace, never a hidden mail pane.
+func (m *Model) refreshActiveBrowseSurface() tea.Cmd {
+	if m.activeTab == tabCalendar {
+		m.calendarLoading = true
+		m.calendarStatus = "Refreshing calendar agenda..."
+		return m.loadCalendarAgenda()
+	}
+	return m.refreshCurrentFolder()
+}
+
+func (m *Model) cycleBrowsePanel(forward bool) {
+	if m.activeTab == tabCalendar {
+		if !m.calendarDetailOpen {
+			delta := 1
+			if !forward {
+				delta = -1
+			}
+			m.cycleCalendarFocus(delta)
+		}
+		return
+	}
+	m.cyclePanel(forward)
 }

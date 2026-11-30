@@ -2824,7 +2824,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		return "", false
 	}
 	if m.timeline.quickReplyOpen {
-		return joinHintSegments(m.movementHint("timeline", "navigate replies"), "enter: compose", "1-8: select", "esc: close picker", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit")), true
+		return joinHintSegments(m.movementHint("timeline", "navigate replies"), "enter: compose", "1-8: select", m.timelineBackHint("close picker"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit")), true
 	}
 	if !m.timelineIsReadOnlyDiagnostic() && !m.timeline.rangeMode && m.timelineSelectedCount() == 0 &&
 		(chrome.FocusedPanel == panelTimeline || chrome.FocusedPanel == panelPreview) &&
@@ -2834,11 +2834,11 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		}
 		secondary := m.commandHint("timeline", CommandPaneRight, "Preview draft")
 		if chrome.FocusedPanel == panelPreview {
-			secondary = "tab: back to list"
+			secondary = m.commandHint("timeline", CommandPaneNext, "back to list")
 		}
-		back := "esc: close"
+		back := m.timelineBackHint("close")
 		if m.timeline.searchMode {
-			back = "esc: back to search"
+			back = m.timelineBackHint("back to search")
 		}
 		return joinHintSegments(m.commandHint("timeline", CommandTimelineActivate, "Resume draft"), secondary, "Ctrl+S: send draft", m.commandHint("timeline", CommandMailDeleteConfirm, "discard draft"), m.commandHint("timeline", CommandMailDeleteImmediate, "delete now"), back), true
 	}
@@ -2847,7 +2847,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		if m.timeline.searchFocus == timelineSearchFocusResults {
 			if m.timeline.selectedEmail != nil && chrome.FocusedPanel == panelPreview {
 				if m.timelineIsReadOnlyDiagnostic() {
-					return timelineReadOnlyPreviewHintText("tab: back to results", "esc: back to results"), true
+					return timelineReadOnlyPreviewHintText("tab: back to results", m.timelineBackHint("back to results")), true
 				}
 				if selectionHints := previewSelectionHintSegments(m.previewSelection, previewSelectionTimeline); len(selectionHints) > 0 {
 					segments := append([]string{"tab: back to results", m.commandHint("timeline", CommandComposeNew, "compose")}, selectionHints...)
@@ -2867,39 +2867,39 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 						previewSegments = append(previewSegments, printHint)
 					}
 				}
-				previewSegments = append(previewSegments, "z: full-screen", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", "esc: back to results", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+				previewSegments = append(previewSegments, "z: full-screen", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("back to results"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 				return joinHintSegments(previewSegments...), true
 			}
 			return joinHintSegments(append(
 				[]string{fmt.Sprintf("%d results", len(m.timeline.threadRowMap)), m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandTimelineGroupCycle, "group")},
 				append(m.timelineMessageActionHintSegments(),
-					fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), m.movementHint("timeline", "results"), "space: select", "enter: open", "esc: back to search")...,
+					fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), m.movementHint("timeline", "results"), "space: select", "enter: open", m.timelineBackHint("back to search"))...,
 			)...), true
 		}
 		if m.timeline.searchError != "" {
-			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "Error: "+m.timeline.searchError, "esc: back"), true
+			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "Error: "+m.timeline.searchError, m.timelineBackHint("back")), true
 		}
 		query := m.timeline.searchInput.Value()
 		if !m.timelineIsReadOnlyDiagnostic() && m.timeline.searchResults != nil && len(m.timeline.searchResults) == 0 && query != "" && !strings.HasPrefix(query, "/*") {
-			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), fmt.Sprintf("No results in this folder — try: /* %s", query), "ctrl+i: server search", "esc: back"), true
+			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), fmt.Sprintf("No results in this folder — try: /* %s", query), "ctrl+i: server search", m.timelineBackHint("back")), true
 		}
 		if m.timelineIsReadOnlyDiagnostic() {
-			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "read-only local search", "enter: results", "esc: back"), true
+			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "read-only local search", "enter: results", m.timelineBackHint("back")), true
 		}
-		return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "current-folder hybrid search", "enter: results", "ctrl+i: server search", "esc: back"), true
+		return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "current-folder hybrid search", "enter: results", "ctrl+i: server search", m.timelineBackHint("back")), true
 	}
 	if m.timeline.chatFilterMode {
 		return joinHintSegments(append(
 			[]string{m.primaryTabShortcutHint(), m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandTimelineGroupCycle, "group")},
 			append(m.timelinePrimaryMessageActionHintSegments(),
-				"esc: clear filter", m.movementHint("timeline", "navigate"), "space: select", "enter: open", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))...,
+				m.timelineBackHint("clear filter"), m.movementHint("timeline", "navigate"), "space: select", "enter: open", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))...,
 		)...), true
 	}
 	if m.timelineIsReadOnlyDiagnostic() && chrome.FocusedPanel == panelPreview {
-		return timelineReadOnlyPreviewHintText("tab/shift+tab: panels", "esc: close"), true
+		return timelineReadOnlyPreviewHintText("tab/shift+tab: panels", m.timelineBackHint("close")), true
 	}
 	if m.timelineIsReadOnlyDiagnostic() && m.timeline.selectedEmail != nil {
-		return joinHintSegments(m.timelinePanelSwitchHint(), m.movementHint("timeline", "navigate"), "enter: open", "esc: close", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only"), true
+		return joinHintSegments(m.timelinePanelSwitchHint(), m.movementHint("timeline", "navigate"), "enter: open", m.timelineBackHint("close"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only"), true
 	}
 	if m.timelineIsReadOnlyDiagnostic() {
 		return joinHintSegments(m.primaryTabShortcutHint(), m.commandHint("timeline", CommandTimelineGroupCycle, "group"), m.commandHint("timeline", CommandTimelineSortCycle, "sort"), m.movementHint("timeline", "navigate"), "enter: open", m.commandHint("timeline", CommandHelpSearch, "local search"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "sidebar"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only"), true
@@ -2948,7 +2948,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 				segments = append(segments, printHint)
 			}
 		}
-		segments = append(segments, "z: full-screen", "drag: select", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", "esc: close", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+		segments = append(segments, "z: full-screen", "drag: select", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("close"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		return joinHintSegments(segments...), true
 	}
 	if m.timeline.selectedEmail != nil {
@@ -2962,7 +2962,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 				segments = append(segments, printHint)
 			}
 		}
-		segments = append(segments, m.previewFocusHint("timeline"), "h/left/[: fold/folders", m.movementHint("timeline", "navigate"), "space: select", "shift+↑/↓: toggle", "enter: open", "esc: close", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+		segments = append(segments, m.previewFocusHint("timeline"), "h/left/[: fold/folders", m.movementHint("timeline", "navigate"), "space: select", "shift+↑/↓: toggle", "enter: open", m.timelineBackHint("close"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		return joinHintSegments(segments...), true
 	}
 	if m.timelineSelectedCount() > 0 {
@@ -3018,16 +3018,11 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 }
 
 func (m *Model) timelinePanelSwitchHint() string {
-	if m.usesDefaultKeyboardProfile() {
-		if m.windowWidth > 0 && m.windowWidth <= 80 {
-			return "F6: panels"
-		}
-		return "F6/Shift+F6: panels"
-	}
+	next := m.commandHelpKey("timeline", CommandPaneNext)
 	if m.windowWidth > 0 && m.windowWidth <= 80 {
-		return "tab: panels"
+		return next + ": panels"
 	}
-	return "tab/shift+tab: panels"
+	return next + "/" + m.commandHelpKey("timeline", CommandPanePrev) + ": panels"
 }
 
 func joinHintSegments(segments ...string) string {
@@ -3681,9 +3676,6 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 			m.cycleTimelineSort()
 		}
 		return m, nil, true
-	case "esc":
-		model, cmd := m.handleEscKey()
-		return model, cmd, true
 	case "*":
 		if m.timelineIsReadOnlyDiagnostic() {
 			return m, nil, true
@@ -3962,6 +3954,17 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 
 func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, tea.Cmd, bool) {
 	switch command {
+	case CommandAppRefresh:
+		return m, m.refreshActiveBrowseSurface(), true
+	case CommandPaneNext, CommandPanePrev:
+		if m.canInteractWithVisibleData() {
+			m.cycleBrowsePanel(command == CommandPaneNext)
+		}
+		return m, nil, true
+
+	case CommandBrowseBack:
+		model, cmd := m.handleEscKey()
+		return model, cmd, true
 	case CommandTimelineActivate:
 		if m.canInteractWithVisibleData() {
 			if !m.timeline.quickReplyOpen && m.focusedPanel != panelSidebar && !m.timelineIsReadOnlyDiagnostic() && (!m.timeline.searchMode || m.timeline.searchFocus == timelineSearchFocusResults) {
@@ -4334,4 +4337,11 @@ func (m *Model) retireSavedDraftIdentity(source models.SourceID, uid uint32, fol
 	for _, ref := range refs {
 		m.retireSentDraft(ref)
 	}
+}
+
+func (m *Model) timelineBackHint(action string) string {
+	if m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusInput {
+		return "esc: " + action
+	}
+	return m.commandHint("timeline", CommandBrowseBack, action)
 }

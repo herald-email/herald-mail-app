@@ -132,8 +132,12 @@ func TestVimKeyboardProfilePreservesTerminalPrimaries(t *testing.T) {
 		if !ok || got != tc.command {
 			t.Fatalf("vim Resolve(%q) = %q, %v; want %q, true", tc.key, got, ok, tc.command)
 		}
-		if primary := resolver.PrimaryKey("timeline", keyboardModeNormal, tc.command); primary != tc.key {
-			t.Fatalf("vim PrimaryKey(%s) = %q, want %q", tc.command, primary, tc.key)
+		wantPrimary := tc.key
+		if tc.command == CommandBrowseDelete {
+			wantPrimary = "delete"
+		}
+		if primary := resolver.PrimaryKey("timeline", keyboardModeNormal, tc.command); primary != wantPrimary {
+			t.Fatalf("vim PrimaryKey(%s) = %q, want %q", tc.command, primary, wantPrimary)
 		}
 	}
 }
