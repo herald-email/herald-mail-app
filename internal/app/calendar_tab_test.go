@@ -1536,7 +1536,7 @@ func TestCalendarMiniMonthBoldsEventDaysDifferentlyFromEmptyDays(t *testing.T) {
 	}
 }
 
-func TestCalendarLeftPanelStartsWithMiniMonthWithoutTodayControl(t *testing.T) {
+func TestCalendarLeftPanelStartsWithTodayControl(t *testing.T) {
 	loc := time.FixedZone("Test", 0)
 	m := New(&calendarAgendaStubBackend{available: true, events: testCalendarEvents()}, nil, "", nil, false)
 	m.theme = defaultTheme
@@ -1545,13 +1545,9 @@ func TestCalendarLeftPanelStartsWithMiniMonthWithoutTodayControl(t *testing.T) {
 	m.calendarAgendaEnd = time.Date(2026, 7, 1, 0, 0, 0, 0, loc)
 
 	rendered := stripANSI(m.renderCalendarLeftPanel(24, 18))
-	if strings.Contains(rendered, "Today") || strings.Contains(rendered, "<") || strings.Contains(rendered, ">") {
-		t.Fatalf("calendar rail kept redundant Today control:\n%s", rendered)
-	}
-
 	lines := strings.Split(rendered, "\n")
-	if len(lines) == 0 || !strings.Contains(lines[0], "2026") {
-		t.Fatalf("calendar rail should start with the mini-month header, got:\n%s", rendered)
+	if len(lines) < 3 || !strings.Contains(lines[0], "Today") || !strings.Contains(lines[2], "2026") {
+		t.Fatalf("calendar rail should start with Today and the mini-month header, got:\n%s", rendered)
 	}
 }
 

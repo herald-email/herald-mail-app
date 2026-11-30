@@ -714,6 +714,9 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		} else {
 			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "tab: rail/main/detail", m.movementHint("calendar", "events"), m.calendarCreateHint(), "Delete/D: delete", "ctrl+u/d: page", agendaPastHint, "←/→: day", "e: edit", "d: Day", "w: Week", "t: 3-Day", "/: search", crossSearchHint, "enter: detail", m.commandHint(keyboardScopeGlobal, CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
 		}
+		if !m.calendarEdit.Active && !m.calendarDelete.Active && !m.calendarMeetingPrepOpen && !m.calendarTravelBufferOpen && !m.calendarAISummaryOpen {
+			hints = joinHintSegments(m.commandHint("calendar", CommandCalendarToday, "Today"), hints)
+		}
 	} else {
 		switch chrome.FocusedPanel {
 		case panelSidebar:

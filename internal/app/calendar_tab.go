@@ -2470,15 +2470,6 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.calendarEdit.Active {
 		return m.handleCalendarEditKey(msg)
 	}
-	if m.calendarView == calendarViewSearch && !m.calendarDetailOpen {
-		return m.handleCalendarSearchKey(msg)
-	}
-	if m.calendarView == calendarViewCrossSearch && !m.calendarDetailOpen {
-		return m.handleCrossSourceSearchKey(msg)
-	}
-	if key == "S" {
-		return m, m.openSettingsPanel()
-	}
 	if m.calendarMeetingPrepOpen {
 		return m.handleCalendarMeetingPrepKey(msg)
 	}
@@ -2487,6 +2478,19 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.calendarAISummaryOpen {
 		return m.handleCalendarAISummaryKey(msg)
+	}
+	if hasCommand && command == CommandCalendarToday {
+		m.returnCalendarToToday()
+		return m, nil
+	}
+	if m.calendarView == calendarViewSearch && !m.calendarDetailOpen {
+		return m.handleCalendarSearchKey(msg)
+	}
+	if m.calendarView == calendarViewCrossSearch && !m.calendarDetailOpen {
+		return m.handleCrossSourceSearchKey(msg)
+	}
+	if key == "S" {
+		return m, m.openSettingsPanel()
 	}
 	if hasCommand {
 		switch command {
@@ -2842,7 +2846,7 @@ func (m *Model) calendarMainPanelFrameChrome() calendarPanelFrameChrome {
 	}
 	return calendarPanelFrameChrome{
 		LeftTitle: title,
-		RightHint: calendarFrameSwitchHint,
+		RightHint: m.commandHint("calendar", CommandCalendarToday, "Today") + "  " + calendarFrameSwitchHint,
 	}
 }
 
@@ -2865,6 +2869,8 @@ func (m *Model) calendarMainPanelFrameTitle() string {
 	case calendarViewThreeDay:
 		start := m.selectedCalendarThreeDayStart()
 		return fmt.Sprintf("3-Day Window for %s", calendarFrameDateRange(start, start.AddDate(0, 0, 2)))
+	case calendarViewSearch, calendarViewCrossSearch:
+		return "Search"
 	default:
 		return ""
 	}
@@ -3131,6 +3137,8 @@ func (m *Model) renderCalendarLeftPanel(width, height int) string {
 	}
 	var lines []string
 	start, end, _ := m.calendarActiveRange()
+	lines = append(lines, m.theme.Severity.Info.Style().Bold(true).Render(calendarFit(m.calendarTodayControl(), width)))
+	lines = append(lines, m.theme.Text.Dim.Style().Render(calendarRule(width)))
 	lines = append(lines, m.renderCalendarMiniMonth(width, start, end)...)
 	lines = append(lines, m.theme.Text.Dim.Style().Render(calendarRule(width)))
 	lines = append(lines, m.theme.Severity.Info.Style().Render(calendarFit("Calendars", width)))
@@ -6374,4 +6382,39 @@ func calendarFit(text string, width int) string {
 		out += strings.Repeat(" ", missing)
 	}
 	return out
+}
+
+// Today is navigation only: refresh retains the independently selected range.
+func (m *Model) calendarTodayControl() string {
+	return "Today (" + m.commandHelpKey("calendar", CommandCalendarToday) + ")"
+}
+
+func (m *Model) returnCalendarToToday() {
+	day := calendarDayStartFor(m.calendarCurrentTime())
+	m.calendarDay = day
+	m.calendarWeekStart = m.calendarWeekStartFor(day)
+	m.calendarThreeDayStart = day
+	m.calendarAgendaStart, m.calendarAgendaEnd = calendarAgendaWindowFor(day)
+	m.calendarDetailOpen = false
+	m.calendarDetail = nil
+	m.calendarCursor = -1
+	m.calendarFocus = calendarFocusMain
+	if m.calendarView == calendarViewSearch || m.calendarView == calendarViewCrossSearch || m.calendarView == "" {
+		m.calendarView = calendarViewAgenda
+		m.calendarStatus = ""
+	}
+	switch m.calendarView {
+	case calendarViewDay:
+		m.selectFirstCalendarEventForDay(day)
+	case calendarViewWeek:
+		m.selectFirstCalendarEventForWeek(m.calendarWeekStart)
+	case calendarViewThreeDay:
+		m.selectFirstCalendarEventForThreeDay(day)
+	default:
+		m.selectFirstCalendarEventForDay(day)
+		if m.calendarDetail == nil {
+			m.ensureCalendarSelectionVisible()
+		}
+	}
+	m.invalidateSettingsBackdrop()
 }
