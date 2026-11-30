@@ -177,6 +177,8 @@ func TestTimelineExpandedThreadReplyRowsStayIndented(t *testing.T) {
 
 func TestTimelineGroupingKeyCyclesSenderDomainThread(t *testing.T) {
 	m := newTimelineGroupingModel(t)
+	m.updateTableDimensions(220, 50) // Leave room for markers and the full domain name.
+	m.updateTimelineTable()
 
 	senderMode := pressTimelineGroupKey(t, m)
 	if status := stripANSI(senderMode.renderStatusBar()); !strings.Contains(status, "Group: Sender") {

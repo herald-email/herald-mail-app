@@ -263,10 +263,14 @@ type Config struct {
 }
 
 type ThemeConfig struct {
+	Symbols    *bool                    `yaml:"symbols,omitempty"`
 	ImageStyle string                   `yaml:"image_style,omitempty"`
 	Name       string                   `yaml:"name,omitempty"`
 	Overrides  map[string]ThemeOverride `yaml:"overrides,omitempty"`
 }
+
+// SymbolsEnabled defaults decorative mail symbols on for existing configs.
+func (t ThemeConfig) SymbolsEnabled() bool { return t.Symbols == nil || *t.Symbols }
 
 type ThemeOverride struct {
 	Foreground    string `yaml:"fg,omitempty"`

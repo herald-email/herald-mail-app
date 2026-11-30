@@ -119,3 +119,24 @@ func TestAnalogStyleConfigRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestMailSymbolsDefaultAndFalseRoundTrip(t *testing.T) {
+	if !(ThemeConfig{}).SymbolsEnabled() {
+		t.Fatal("symbols should default on")
+	}
+	t.Setenv("HERALD_TOKEN_STORE_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	cfg := minimalOAuthConfig()
+	disabled := false
+	cfg.Theme.Symbols = &disabled
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Theme.SymbolsEnabled() {
+		t.Fatal("explicit false lost on YAML round trip")
+	}
+}

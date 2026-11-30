@@ -158,6 +158,9 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 	if email.IsDraft {
 		lines = append(lines, renderPreviewHeaderLine("State:", draftStateText(email), innerW, styles, styles.action))
 	}
+	if email.IsStarred {
+		lines = append(lines, renderPreviewHeaderLine("Starred:", "Yes", innerW, styles, theme.Severity.Warning.Style().Bold(true)))
+	}
 	lines = append(lines, renderPreviewHeaderLine("From:", email.Sender, innerW, styles, styles.from))
 	if body != nil {
 		if to := strings.TrimSpace(body.To); to != "" {

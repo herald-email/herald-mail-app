@@ -1846,12 +1846,14 @@ func (m *Model) SetLaunchTheme(value string) error {
 	if err != nil {
 		return err
 	}
+	theme.PlainMailSymbols = m.theme.PlainMailSymbols
 	m.themeWarn = ""
 	m.applyTheme(theme)
 	return nil
 }
 
 func (m *Model) applyTheme(theme Theme) {
+	symbolsChanged := m.theme.PlainMailSymbols != theme.PlainMailSymbols
 	m.theme = theme
 	m.clearTimelinePreviewDocumentCache()
 	m.baseStyle = theme.BasePanelStyle()
@@ -1864,6 +1866,9 @@ func (m *Model) applyTheme(theme Theme) {
 		m.logViewer.ApplyTheme(theme)
 	}
 	m.updateTableFocusStyles()
+	if symbolsChanged {
+		m.updateTimelineTable()
+	}
 }
 
 func (m *Model) applyKeyboardConfig(cfg *config.Config) {

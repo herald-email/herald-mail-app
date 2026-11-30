@@ -198,20 +198,21 @@ type ThemeRuleRoles struct {
 }
 
 type Theme struct {
-	Name     string
-	Text     ThemeTextRoles
-	Chrome   ThemeChromeRoles
-	Focus    ThemeFocusRoles
-	Metadata ThemeMetadataRoles
-	Severity ThemeSeverityRoles
-	Badges   ThemeBadgeRoles
-	Logs     ThemeLogRoles
-	Overlay  ThemeOverlayRoles
-	Setup    ThemeSetupRoles
-	Compose  ThemeComposeRoles
-	Diff     ThemeDiffRoles
-	Contacts ThemeContactsRoles
-	Rules    ThemeRuleRoles
+	PlainMailSymbols bool
+	Name             string
+	Text             ThemeTextRoles
+	Chrome           ThemeChromeRoles
+	Focus            ThemeFocusRoles
+	Metadata         ThemeMetadataRoles
+	Severity         ThemeSeverityRoles
+	Badges           ThemeBadgeRoles
+	Logs             ThemeLogRoles
+	Overlay          ThemeOverlayRoles
+	Setup            ThemeSetupRoles
+	Compose          ThemeComposeRoles
+	Diff             ThemeDiffRoles
+	Contacts         ThemeContactsRoles
+	Rules            ThemeRuleRoles
 }
 
 var inheritedTheme = Theme{
@@ -809,6 +810,9 @@ func DefaultThemeDir() string {
 }
 
 func ResolveThemeForConfig(cfg *config.Config, themeDir string) (Theme, string) {
+	plain := cfg != nil && !cfg.Theme.SymbolsEnabled()
+	fallback := inheritedTheme
+	fallback.PlainMailSymbols = plain
 	name := "inherited"
 	overrides := map[string]config.ThemeOverride(nil)
 	if cfg != nil {
@@ -819,13 +823,14 @@ func ResolveThemeForConfig(cfg *config.Config, themeDir string) (Theme, string) 
 	}
 	theme, warning := resolveThemeName(name, themeDir)
 	if warning != "" {
-		return inheritedTheme, warning
+		return fallback, warning
 	}
 	if len(overrides) > 0 {
 		if err := applyThemeOverrides(&theme, overrides); err != nil {
-			return inheritedTheme, fmt.Sprintf("Theme override ignored: %v", err)
+			return fallback, fmt.Sprintf("Theme override ignored: %v", err)
 		}
 	}
+	theme.PlainMailSymbols = plain
 	return theme, ""
 }
 

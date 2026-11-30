@@ -26,6 +26,7 @@ keyboard:
 theme:
   name: inherited
   image_style: auto
+  symbols: true
   overrides:
     chrome.tab_active:
       fg: "#ffffff"
@@ -221,6 +222,8 @@ chmod 600 ~/.herald/conf.yaml
 ```
 
 ## Theme Files
+
+Mail symbols and emoji are on by default. Turn off **Mail symbols and emoji** in **Settings → Theme Selection**, or set `theme.symbols: false`, for plain-text star (`[S]`), unread (`!`), attachment (`[file]`) and thread markers. This changes decorative mail markers, not message content; use the toggle if your terminal font renders symbols poorly.
 
 Local theme files can be installed from Settings. A validated theme is copied to `~/.herald/themes/<name>.yaml` with private permissions.
 
