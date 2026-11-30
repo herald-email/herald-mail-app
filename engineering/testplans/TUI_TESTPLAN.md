@@ -2975,3 +2975,12 @@ A confirmed send must immediately remove the source draft's edit/send actions an
 - [ ] Send a draft directly from Timeline; repeated keys during the request dispatch only one provider send, and failure retains the draft.
 - [ ] Send while autosave is pending; wait for the save result, send once, and delete the newest saved identity afterward.
 - [ ] Missing To or Subject retains compose content and reports a validation failure.
+
+### TC-UI-101 — Relevant, optional context and transient status
+
+Message previews must prioritize the message and show only context evidenced by the selected account/thread. Transient operation feedback must not linger into unrelated work.
+
+- [ ] Open a generic Test subject; unrelated subject matches and another account's evidence do not appear.
+- [ ] Open a message with evidence from itself or a referenced thread message; context starts collapsed and a profile-resolved shortcut expands/collapses it.
+- [ ] A late memory result for another account or preview cannot replace the displayed context.
+- [ ] Completed operation statuses expire without clearing newer feedback or persistent account warnings.

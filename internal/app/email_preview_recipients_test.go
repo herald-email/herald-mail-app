@@ -136,6 +136,7 @@ func TestTimelinePreviewShowsHeraldThreadMemoryDossier(t *testing.T) {
 		t.Fatalf("thread memory queries = %#v", backend.lastQueries)
 	}
 
+	m.handleTimelineResolvedCommand(CommandPreviewMemoryToggle, "alt+m")
 	rendered := stripANSI(m.renderEmailPreview())
 	for _, want := range []string{
 		"Herald Memories",

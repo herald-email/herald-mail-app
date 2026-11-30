@@ -1005,3 +1005,14 @@ func TestProfileQuitCommandRequiresCtrlCConfirmation(t *testing.T) {
 		t.Fatal("Ctrl+C must confirm profile quit")
 	}
 }
+
+func TestPreviewMemoryToggleAvailableAcrossProfiles(t *testing.T) {
+	for _, profile := range []string{keyboardProfileDefault, keyboardProfileVim, keyboardProfileEmacs} {
+		cfg := &config.Config{}
+		cfg.Keyboard.Profile = profile
+		resolver := NewKeyboardResolver(cfg)
+		if command, ok := resolver.Resolve("timeline", keyboardModeNormal, "alt+m"); !ok || command != CommandPreviewMemoryToggle {
+			t.Fatalf("%s: %s %v", profile, command, ok)
+		}
+	}
+}

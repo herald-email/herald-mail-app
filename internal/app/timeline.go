@@ -3287,6 +3287,12 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if m.timeline.selectedEmail == nil || strings.TrimSpace(msg.MessageID) != strings.TrimSpace(m.timeline.selectedEmail.MessageID) {
 			return m, nil, true
 		}
+		if msg.Ref.SourceID != "" {
+			selected := m.timeline.selectedEmail.MessageRef().WithDefaults()
+			if msg.Ref.SourceID != selected.SourceID || msg.Ref.AccountID != selected.AccountID || msg.Ref.LocalID != selected.LocalID {
+				return m, nil, true
+			}
+		}
 		m.threadMemoryLoading = false
 		m.threadMemoryDossier = msg.Dossier
 		m.threadMemoryError = ""
@@ -3975,6 +3981,12 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 
 func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, tea.Cmd, bool) {
 	switch command {
+	case CommandPreviewMemoryToggle:
+		if m.timeline.selectedEmail != nil && contactMemoryDossierHasContent(m.threadMemoryDossier) {
+			m.threadMemoryExpanded = !m.threadMemoryExpanded
+			m.clearTimelinePreviewDocumentCache()
+		}
+		return m, nil, true
 	case CommandTimelineGroupCycle:
 		if m.timeline.quickReplyOpen {
 			return m, nil, false

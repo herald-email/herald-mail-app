@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"sort"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/imagefx"
@@ -59,7 +60,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.prepareStyledImages()
 	}
+	previousStatus, previousContext := m.statusMessage, m.transientStatusContext()
+	m.expireTransientStatus(time.Now())
 	model, cmd := m.update(msg)
+	m.observeTransientStatus(previousStatus, previousContext, time.Now())
 	return model, tea.Batch(cmd, m.prepareStyledImages())
 }
 func (m *Model) prepareStyledImages() tea.Cmd {
