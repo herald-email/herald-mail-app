@@ -912,8 +912,8 @@ func (m *Model) calendarTimeGridEventAtContentPoint(contentX, contentY, width in
 		return indexedCalendarEvent{}, false
 	}
 	cfg := calendarTimeGridConfig{Start: start, DayCount: dayCount, Events: events, ShowNowMarker: dayCount == 7}
-	if dayCount == 7 {
-		cfg.CompactSummary = m.calendarWeekEventSummary(start, width)
+	if dayCount == 7 || dayCount == 3 {
+		cfg.CompactSummary = calendarGridEventSummary(events, width)
 	}
 	preamble := len(m.calendarTimeGridPreamble(cfg, width))
 	maxRows := clamp(m.calendarPanelInnerHeight()-preamble, 1)
