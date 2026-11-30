@@ -197,9 +197,12 @@ func timelineSenderIndicators(theme Theme, email *models.EmailData) string {
 	if email == nil {
 		return ""
 	}
-	indicators := ""
+	indicators := " "
 	if !email.IsRead {
-		indicators += "●"
+		indicators = "●"
+		if theme.PlainMailSymbols {
+			indicators = "!"
+		}
 	}
 	indicators += timelineStarMarker(theme, email.IsStarred)
 	return indicators
@@ -209,12 +212,7 @@ func timelineSenderIndicatorWidth(email *models.EmailData) int {
 	if email == nil {
 		return 0
 	}
-	width := 0
-	if !email.IsRead {
-		width += len([]rune("●"))
-	}
-	width += timelineStarIndicatorWidth(email.IsStarred)
-	return width
+	return 1 + timelineStarIndicatorWidth(email.IsStarred)
 }
 
 func draftLabel(count int) string {
@@ -462,12 +460,15 @@ func formatPreviewHeaderDate(date time.Time) string {
 	return date.Local().Format("Mon, Jan 2, 2006 at 3:04 PM")
 }
 
-func timelineSubjectText(subject string, hasAttachments bool) string {
+func timelineSubjectText(theme Theme, subject string, hasAttachments bool) string {
 	subject = sanitizeText(subject)
 	if subject == "" {
 		subject = "(no subject)"
 	}
 	if hasAttachments {
+		if theme.PlainMailSymbols {
+			return "[file] " + subject
+		}
 		return timelineAttachmentMark + subject
 	}
 	return subject
@@ -1127,17 +1128,15 @@ func timelineGroupStarred(g *threadGroup) bool {
 
 func timelineStarMarker(theme Theme, starred bool) string {
 	if !starred {
-		return ""
+		return "   "
 	}
-	return theme.Severity.Warning.Style().Bold(true).Render("★")
+	if theme.PlainMailSymbols {
+		return theme.Severity.Warning.Style().Bold(true).Render("[S]")
+	}
+	return theme.Severity.Warning.Style().Bold(true).Render("★") + "  "
 }
 
-func timelineStarIndicatorWidth(starred bool) int {
-	if starred {
-		return len([]rune("★"))
-	}
-	return 0
-}
+func timelineStarIndicatorWidth(_ bool) int { return 3 }
 
 func timelineStarredSubject(theme Theme, subject string, starred bool) string {
 	if !starred {
@@ -1265,23 +1264,12 @@ func (m *Model) updateTimelineTable() {
 		maxSend = 20
 	}
 
-	trunc := func(s string, n int) string {
-		if n <= 0 {
-			return ""
-		}
-		r := []rune(s)
-		if len(r) <= n {
-			return s
-		}
-		if n <= 3 {
-			return string(r[:n])
-		}
-		return string(r[:n-3]) + "..."
-	}
+	trunc := timelineFitText
 
 	emailRow := func(email *models.EmailData, senderPrefix string) table.Row {
+		senderPrefix = mailSymbolPrefix(m.theme, senderPrefix)
 		dateStr := formatTimelineListDate(email.Date)
-		subject := timelineSubjectText(email.Subject, email.HasAttachments)
+		subject := timelineSubjectText(m.theme, email.Subject, email.HasAttachments)
 		if email.IsDraft {
 			subject = draftKindLabel(email) + ": " + subject
 			senderPrefix += draftLabel(1) + " "
@@ -1294,7 +1282,7 @@ func (m *Model) updateTimelineTable() {
 			}
 		}
 		indicators := timelineSenderIndicators(m.theme, email)
-		indicatorWidth := timelineSenderIndicatorWidth(email) + len([]rune(senderPrefix))
+		indicatorWidth := timelineSenderIndicatorWidth(email) + ansi.StringWidth(senderPrefix)
 		senderAvail := maxSend - indicatorWidth
 		if senderAvail < 1 {
 			senderAvail = 1
@@ -1347,19 +1335,19 @@ func (m *Model) updateTimelineTable() {
 			}
 			tag := ""
 			tag = m.classificationForEmail(newest)
-			threadSubj := timelineSubjectText(fmt.Sprintf("[%d] %s", len(g.emails), sanitizeText(newest.Subject)), anyAtt)
+			threadSubj := timelineSubjectText(m.theme, fmt.Sprintf("[%d] %s", len(g.emails), sanitizeText(newest.Subject)), anyAtt)
 			if drafts := threadDraftCount(g.emails); drafts > 0 {
 				threadSubj = draftLabel(drafts) + " " + threadSubj
 			}
 			// Build sender cell with the same indicators as single-email rows
 			// so columns stay aligned across all timeline rows.
 			indicators := timelineSenderIndicators(m.theme, newest)
-			indicatorWidth := timelineSenderIndicatorWidth(newest) + len([]rune(threadCollapsedPrefix))
+			indicatorWidth := timelineSenderIndicatorWidth(newest) + ansi.StringWidth(mailSymbolPrefix(m.theme, threadCollapsedPrefix))
 			senderAvail := maxSend - indicatorWidth
 			if senderAvail < 1 {
 				senderAvail = 1
 			}
-			threadSender := indicators + threadCollapsedPrefix + timelineCollapsedGroupLabel(m.theme, g, m.fromAddress, senderAvail)
+			threadSender := indicators + mailSymbolPrefix(m.theme, threadCollapsedPrefix) + timelineCollapsedGroupLabel(m.theme, g, m.fromAddress, senderAvail)
 			row := table.Row{
 				m.timelineSelectionMark(g.emails),
 			}
@@ -3598,9 +3586,9 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			}
 			m.updateTimelineTable()
 			if msg.Starred {
-				m.statusMessage = "★ Starred"
+				m.statusMessage = mailStarStatus(m.theme, true)
 			} else {
-				m.statusMessage = "☆ Unstarred"
+				m.statusMessage = mailStarStatus(m.theme, false)
 			}
 		}
 		return m, nil, true

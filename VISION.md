@@ -1085,3 +1085,10 @@ The editor should prioritize essentials and keep the active control visible inst
 
 - [x] Group essentials before optional sections, reveal optional fields on focus and scroll the form to keep every control visible at 80×24.
 - [x] Use consistent colored section headings, field boundaries and focus cues in inherited/dark/light; give the standard dark/light pair explicit screen backgrounds.
+
+## Mail symbols and star visibility — UI review #103
+
+Starred state should stand out without shifting sender alignment or relying solely on a glyph. A default-on mail-symbol preference provides a plain-text fallback for terminals or fonts that render decorative characters poorly.
+
+- [x] Reserve stable read/star marker cells and show a textual Starred cue in message details.
+- [x] Add a saved Mail symbols and emoji toggle with ASCII marker/attachment/thread fallbacks and grapheme-aware subject truncation.

@@ -284,6 +284,7 @@ type Settings struct {
 	customKeymap    string
 
 	// form field backing variables — theme
+	mailSymbols      bool
 	themeName        string
 	imageStyle       string
 	themeInstallPath string
@@ -473,6 +474,7 @@ func NewSettingsWithPathAndOptions(mode SettingsMode, existing *config.Config, c
 		mode:                          mode,
 		cfg:                           &config.Config{},
 		configPath:                    configPath,
+		mailSymbols:                   true,
 		syncIDLE:                      true, // sensible default
 		saveButton:                    true,
 		panelMenuChoice:               string(settingsPanelSectionAccounts),
@@ -530,6 +532,7 @@ func NewSettingsWithPathAndOptions(mode SettingsMode, existing *config.Config, c
 		s.keyboardProfile = existing.Keyboard.Profile
 		s.customKeymap = existing.Keyboard.CustomKeymap
 		s.themeName = existing.Theme.Name
+		s.mailSymbols = existing.Theme.SymbolsEnabled()
 		s.imageStyle = existing.Theme.ImageStyle
 		s.themeOverrides = cloneThemeOverrides(existing.Theme.Overrides)
 		s.themeRole = firstThemeRole(existing.Theme.Overrides)
@@ -1914,6 +1917,7 @@ func (s *Settings) buildForm() {
 			huh.NewOption("Worn VHS", "worn-vhs"),
 			huh.NewOption("Haunted Broadcast", "haunted-broadcast"),
 		).Value(&s.imageStyle),
+		huh.NewConfirm().Title("Mail symbols and emoji").Description("Stars, unread, attachment and thread markers. Off uses plain text for limited fonts.").Affirmative("On").Negative("Plain text").Value(&s.mailSymbols),
 		huh.NewInput().
 			Title("Install local theme YAML").
 			Description("Validated and copied into ~/.herald/themes. Leave blank to skip install.").
@@ -4195,6 +4199,8 @@ func (s *Settings) buildConfig() *config.Config {
 	cfg.Compose.Signature.Text = normalizeSignatureText(s.signatureText)
 	cfg.Keyboard.Profile = s.keyboardProfile
 	cfg.Keyboard.CustomKeymap = strings.TrimSpace(s.customKeymap)
+	symbols := s.mailSymbols
+	cfg.Theme.Symbols = &symbols
 	cfg.Theme.ImageStyle = s.imageStyle
 	cfg.Theme.Name = strings.TrimSpace(s.themeName)
 	if cfg.Theme.Name == "" {

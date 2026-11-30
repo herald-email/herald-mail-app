@@ -395,7 +395,7 @@ func TestUpdateTimelineTable_SingleEmailThreadRowsDoNotShowDisclosureMarker(t *t
 	}
 }
 
-func TestUpdateTimelineTable_SenderCellsOmitEmptyIndicatorPadding(t *testing.T) {
+func TestUpdateTimelineTable_SenderCellsReserveIndicatorPadding(t *testing.T) {
 	now := time.Now()
 
 	single := New(&stubBackend{}, nil, "demo@demo.local", nil, false)
@@ -413,8 +413,8 @@ func TestUpdateTimelineTable_SenderCellsOmitEmptyIndicatorPadding(t *testing.T) 
 	}
 	single.updateTimelineTable()
 	plainSender := stripANSI(single.timelineTable.Rows()[0][1])
-	if !strings.HasPrefix(plainSender, "Mina Park") {
-		t.Fatalf("read unstarred sender should start at column start, got %q", plainSender)
+	if !strings.HasPrefix(plainSender, "    Mina Park") {
+		t.Fatalf("read unstarred sender should reserve marker cells, got %q", plainSender)
 	}
 
 	thread := New(&stubBackend{}, nil, "demo@demo.local", nil, false)
@@ -440,8 +440,8 @@ func TestUpdateTimelineTable_SenderCellsOmitEmptyIndicatorPadding(t *testing.T) 
 	}
 	thread.updateTimelineTable()
 	threadSender := stripANSI(thread.timelineTable.Rows()[0][1])
-	if !strings.HasPrefix(threadSender, threadCollapsedPrefix) {
-		t.Fatalf("collapsed thread disclosure marker should start at column start, got %q", threadSender)
+	if !strings.HasPrefix(threadSender, "    "+threadCollapsedPrefix) {
+		t.Fatalf("collapsed thread disclosure should follow reserved marker cells, got %q", threadSender)
 	}
 
 	marked := New(&stubBackend{}, nil, "demo@demo.local", nil, false)

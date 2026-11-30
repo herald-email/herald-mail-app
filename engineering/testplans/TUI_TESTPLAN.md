@@ -3082,3 +3082,12 @@ Calendar essentials should be prominent and optional groups should reveal their 
 - [ ] Field boundaries and colored bold section headings distinguish inputs and hierarchy in all three themes; selection remains identifiable without relying only on color.
 - [ ] Herald Dark/Light paint their own contrasting screen surfaces; inherited preserves terminal foreground/background and uses semantic accents in the editor. Compare colored tmux/browser screenshots before changing defaults.
 - [ ] Preserve Save effects, draft contents, provider operations and literal text entry; verify repeated resize recovery, TUI/SSH/MCP and image gates.
+
+## TC-UI-103 — Stable stars and optional mail symbols
+
+Starred state needs a stable marker and a textual cue even when decorative glyphs are disabled. Mail symbols are enabled by default, with a saved plain-text fallback that does not alter message content or provider state.
+
+- [ ] Star/read-state changes do not shift sender text; starred rows use a colored bold star or explicit [S] marker, and details say Starred.
+- [ ] Theme Selection offers a default-on Mail symbols and emoji toggle; off persists through reload and palette changes and replaces decorative mail markers with ASCII text.
+- [ ] Attachment/thread markers and subject truncation honor terminal-cell width and grapheme boundaries; verify both modes at narrow widths with selection and starring unchanged.
+- [ ] Verify TUI/SSH/MCP, repeated resize recovery and image gates. Do not claim font support based on an unreliable automatic guess; the user's toggle is authoritative.
