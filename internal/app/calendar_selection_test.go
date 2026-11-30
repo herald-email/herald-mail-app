@@ -18,6 +18,7 @@ func calendarSelectionModel(t *testing.T) (*Model, models.CalendarEvent) {
 	event.Start = time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
 	event.End = event.Start.Add(time.Hour)
 	m.calendarEdit.Active = false
+	m.calendarDetailOpen = false
 	m.calendarEvents = []models.CalendarEvent{event}
 	m.calendarCursor = 0
 	m.calendarDetail = &event

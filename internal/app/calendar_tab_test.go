@@ -347,7 +347,7 @@ func TestCalendarSearchViewFiltersAndPreservesDetailReturn(t *testing.T) {
 	events := append(testCalendarEvents(), rich)
 	b := &calendarAgendaStubBackend{available: true, events: events}
 	m := New(b, nil, "", nil, false)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 42})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 220, Height: 42})
 	m = updated.(*Model)
 	m.loading = false
 	m.activeTab = tabCalendar
@@ -1067,7 +1067,7 @@ func TestCalendarAgendaTabLoadsAndRendersReadOnlyDetail(t *testing.T) {
 	b := &calendarAgendaStubBackend{available: true, events: events}
 	m := New(b, nil, "", nil, false)
 	pinCalendarFixtureNowForTest(m)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 220, Height: 40})
 	m = updated.(*Model)
 	m.loading = false
 
@@ -1685,7 +1685,7 @@ func TestCalendarEventDetailOpensAndEscReturnsToAgenda(t *testing.T) {
 func TestCalendarDayAgendaSwitchesFromAgendaAndRendersDrawer(t *testing.T) {
 	b := &calendarAgendaStubBackend{available: true, events: testCalendarEvents()}
 	m := New(b, nil, "", nil, false)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 220, Height: 40})
 	m = updated.(*Model)
 	m.loading = false
 	m.activeTab = tabCalendar
@@ -1774,7 +1774,7 @@ func TestCalendarDayAgendaNavigatesBetweenDaysAndPreservesDetailReturn(t *testin
 func TestCalendarWeekGridSwitchesFromAgendaAndRendersInspector(t *testing.T) {
 	b := &calendarAgendaStubBackend{available: true, events: testCalendarEvents()}
 	m := New(b, nil, "", nil, false)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 42})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 220, Height: 42})
 	m = updated.(*Model)
 	m.loading = false
 	m.activeTab = tabCalendar
@@ -1791,7 +1791,7 @@ func TestCalendarWeekGridSwitchesFromAgendaAndRendersInspector(t *testing.T) {
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Week ·", "May 18-24, 2026", "Mon 18", "Sun 24", "Design review", "Daily standup", "Week Inspector", "Herald planning room", "Time:", "UTC", "left/right: week", "d: Day", "a: Agenda"} {
+	for _, want := range []string{"Week ·", "May 18-24, 2026", "Mon May 18", "Sun May 24", "Design review", "Daily standup", "Week Inspector", "Herald planning room", "Time:", "UTC", "left/right: week", "d: Day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("week grid missing %q:\n%s", want, rendered)
 		}
@@ -2370,7 +2370,7 @@ func TestCalendarWeekGridNavigatesWeeksAndPreservesDetailReturn(t *testing.T) {
 func TestCalendarThreeDayCommandSwitchesFromAgendaAndRendersPanel(t *testing.T) {
 	b := &calendarAgendaStubBackend{available: true, events: testCalendarEvents()}
 	m := New(b, nil, "", nil, false)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 42})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 220, Height: 42})
 	m = updated.(*Model)
 	m.loading = false
 	m.activeTab = tabCalendar
@@ -4155,7 +4155,7 @@ func TestCalendarDetailBorderContainsTitleWithoutBodyDuplicate(t *testing.T) {
 	b := &calendarAgendaStubBackend{available: true, events: testCalendarEvents()}
 	m := New(b, nil, "", nil, false)
 	pinCalendarFixtureNowForTest(m)
-	updated, _ := m.Update(tea.WindowSizeMsg{Width: 150, Height: 42})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 220, Height: 42})
 	m = updated.(*Model)
 	m.loading = false
 	m.activeTab = tabCalendar

@@ -760,6 +760,11 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		!m.pendingUnsubscribe &&
 		!chrome.ShowLogs &&
 		!(chrome.FocusedPanel == panelChat && chrome.ShowChat) {
+		if !m.calendarDetailOpen && !m.calendarEdit.Active && !m.calendarDelete.Active && !m.calendarMeetingPrepOpen && !m.calendarTravelBufferOpen && !m.calendarAISummaryOpen && m.calendarFocus != calendarFocusMain && m.calendarView != calendarViewSearch && m.calendarView != calendarViewCrossSearch {
+			settingsHint := m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings")
+			hints = strings.Replace(hints, settingsHint+"  │  ", "", 1)
+			hints = joinHintSegments(m.commandHint("calendar", CommandBrowseBack, "schedule"), settingsHint, hints)
+		}
 		mouseHint := "m: mouse mode"
 		if m.mouseSelectionMode {
 			mouseHint = "[mouse] select mode - m: restore TUI"
