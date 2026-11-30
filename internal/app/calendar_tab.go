@@ -3094,12 +3094,11 @@ func (m *Model) calendarPanel(width, height int, active bool) lipgloss.Style {
 	if active {
 		border = m.theme.Focus.PanelBorderFocused.ForegroundColor()
 	}
-	return m.baseStyle.
-		Width(width).
-		Height(height).
-		PaddingLeft(1).
-		PaddingRight(1).
-		BorderForeground(border)
+	panel := m.baseStyle.Width(width).Height(height).PaddingLeft(1).PaddingRight(1).BorderForeground(border)
+	if active {
+		panel = panel.BorderStyle(lipgloss.ThickBorder())
+	}
+	return panel
 }
 
 func (m *Model) renderCalendarRail(width, height int) string {
@@ -3170,10 +3169,9 @@ func (m *Model) renderCalendarLeftPanel(width, height int) string {
 		}
 		color := calendarCollectionColor(collection, i)
 		swatch := dynamicCalendarBlockStyle("#181819", color).Bold(true).Render(box)
-		plainText := box + " " + name
-		line := swatch + " " + dynamicForegroundStyle(color).Render(calendarFit(name, width-6))
+		line := swatch + " " + m.theme.Text.Primary.Style().Render(calendarFit(name, width-6))
 		if m.calendarFocus == calendarFocusRail && i == m.calendarRailCursor {
-			line = m.theme.Focus.SelectionActive.Style().Render(calendarFit("> "+plainText, width))
+			line = "> " + swatch + " " + m.theme.Focus.SelectionActive.Style().Render(calendarFit(name, width-6))
 		} else {
 			line = "  " + line
 		}
@@ -3228,12 +3226,16 @@ func (m *Model) renderCalendarAgendaList(width, height int) string {
 			lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit(item.event.Start.Local().Format("Mon Jan 2"), width)))
 			lastDay = day
 		}
-		line := m.calendarAgendaLine(item.event, width)
+		text := m.calendarAgendaLine(item.event, width)
+		cue := "  "
+		style := m.theme.Text.Primary.Style()
 		if item.index == m.calendarCursor {
-			line = m.theme.Focus.SelectionActive.Style().Render(calendarFit("> "+line, width))
-		} else {
-			line = "  " + line
+			cue = "> "
+			style = m.calendarMainSelectionStyle()
 		}
+		marker := dynamicForegroundStyle(m.calendarEventColor(item.event)).Render("│")
+		line := style.Render(cue) + marker + style.Render(" "+text)
+
 		lines = append(lines, line)
 	}
 	return fitPanelContentHeight(strings.Join(lines, "\n"), height)
@@ -3292,7 +3294,7 @@ func (m *Model) renderCalendarSearchResults(width, height int) string {
 		event := m.calendarSearchResults[i]
 		line := calendarSearchLine(event, m.calendarSearchQuery, width)
 		if i == m.calendarSearchCursor {
-			line = m.theme.Focus.SelectionActive.Style().Render(calendarFit("> "+line, width))
+			line = m.calendarMainSelectionStyle().Render(calendarFit("> "+line, width))
 		} else {
 			line = "  " + line
 		}
@@ -3343,7 +3345,7 @@ func (m *Model) renderCrossSourceSearchResults(width, height int) string {
 		result := m.crossSourceSearchResults[i]
 		line := m.crossSourceSearchLine(result, width)
 		if i == m.crossSourceSearchCursor {
-			line = m.theme.Focus.SelectionActive.Style().Render(calendarFit("> "+line, width))
+			line = m.calendarMainSelectionStyle().Render(calendarFit("> "+line, width))
 		} else {
 			line = "  " + line
 		}
@@ -4187,7 +4189,7 @@ func (m *Model) calendarTimeGridRows(cfg calendarTimeGridConfig, width, maxRows 
 		day := cfg.Start.AddDate(0, 0, i)
 		label := m.calendarTimeGridDayLabel(day, dayW, cfg.DayCount)
 		if sameCalendarDate(day, m.selectedCalendarDay()) {
-			header.WriteString(m.theme.Focus.VisualSelection.Style().Render(calendarFit(label, dayW)))
+			header.WriteString(m.theme.Metadata.Label.Style().Bold(true).Underline(true).Render(calendarFit(label, dayW)))
 		} else {
 			header.WriteString(m.theme.Metadata.Label.Style().Render(calendarFit(label, dayW)))
 		}
@@ -4273,10 +4275,13 @@ func calendarWeekGridShouldShowHalfHours(maxRows, startHour, endHour int) bool {
 }
 
 func (m *Model) calendarWeekEventSummary(start time.Time, width int) string {
+	return calendarGridEventSummary(m.calendarEventsForWeek(start), width)
+}
+
+func calendarGridEventSummary(events []indexedCalendarEvent, width int) string {
 	if width >= 86 {
 		return ""
 	}
-	events := m.calendarEventsForWeek(start)
 	if len(events) == 0 {
 		return ""
 	}
@@ -4450,10 +4455,10 @@ func (m *Model) renderCalendarWeekInspector(width, height int) string {
 
 func (m *Model) renderCalendarThreeDayLanes(width, height int) string {
 	start := m.selectedCalendarThreeDayStart()
+	events := m.calendarEventsForThreeDay(start)
 	return m.renderCalendarTimeGrid(width, height, calendarTimeGridConfig{
-		Start:    start,
-		DayCount: 3,
-		Events:   m.calendarEventsForThreeDay(start),
+		Start: start, DayCount: 3, Events: events,
+		CompactSummary: calendarGridEventSummary(events, width),
 	})
 }
 
@@ -4878,7 +4883,10 @@ func (m *Model) renderCalendarMiniMonthDayCell(day, month, start, end time.Time)
 	_, hasEvent := m.calendarMiniMonthEventForDay(day)
 	switch {
 	case selected:
-		style := m.theme.Focus.SelectionActive.Style()
+		style := m.theme.Focus.SelectionInactive.Style()
+		if m.calendarFocus == calendarFocusRail {
+			style = m.theme.Focus.SelectionActive.Style()
+		}
 		if hasEvent {
 			style = style.Bold(true)
 		}
@@ -4986,47 +4994,54 @@ func (m *Model) calendarAgendaLine(event models.CalendarEvent, width int) string
 	timeText := calendarShortTime(event)
 	source := calendarSourceLabel(event)
 	marker := calendarRSVPMarker(event)
-	sourceMarker := dynamicCalendarBlockStyle("#181819", m.calendarEventColor(event)).Render(" ")
 	prefixW := 18
 	if width < 48 {
 		prefixW = 12
 	}
-	titleW := width - prefixW - 4
+	titleW := width - prefixW - 6
 	if titleW < 8 {
 		titleW = 8
 	}
 	prefix := calendarFit(timeText, prefixW)
-	return calendarFit(sourceMarker+" "+prefix+"  "+ansi.Truncate(marker+event.Title+" - "+source, titleW, "..."), width-2)
+	return calendarFit(prefix+"  "+ansi.Truncate(marker+event.Title+" - "+source, titleW, "..."), width-4)
+}
+
+func (m *Model) calendarMainSelectionStyle() lipgloss.Style {
+	if m.calendarFocus == calendarFocusMain {
+		return m.theme.Focus.SelectionActive.Style()
+	}
+	return m.theme.Focus.SelectionInactive.Style()
 }
 
 func (m *Model) calendarGridCell(event *models.CalendarEvent, width int) string {
-	if width < 4 {
-		width = 4
-	}
-	if event == nil {
-		return m.theme.Text.Dim.Style().Render(calendarFit(" ", width))
-	}
-	ref := event.Ref.WithDefaults()
-	selected := m.calendarDetail != nil && m.calendarDetail.Ref.WithDefaults().LocalID == ref.LocalID
-	text := calendarRSVPMarker(*event) + event.Title
-	if width > 18 {
-		text += " " + calendarDayTime(*event)
-	}
-	text = calendarFit(text, width)
-	if selected {
-		return m.theme.Focus.SelectionActive.Style().Render(text)
-	}
-	return dynamicCalendarBlockStyle("#181819", m.calendarEventColor(*event)).Render(text)
+	return m.calendarEventCell(event, width, false)
 }
 
 func (m *Model) calendarGridContinuationCell(event *models.CalendarEvent, width int) string {
-	if width < 4 {
-		width = 4
-	}
+	return m.calendarEventCell(event, width, true)
+}
+
+func (m *Model) calendarEventCell(event *models.CalendarEvent, width int, continuation bool) string {
+	width = max(4, width)
 	if event == nil {
 		return m.theme.Text.Dim.Style().Render(calendarFit(" ", width))
 	}
-	return dynamicCalendarBlockStyle("#181819", m.calendarEventColor(*event)).Render(strings.Repeat(" ", width))
+	selected := m.calendarDetail != nil && m.calendarDetail.Ref.WithDefaults().LocalID == event.Ref.WithDefaults().LocalID
+	cue := " "
+	style := m.theme.Text.Primary.Style()
+	if selected {
+		cue = ">"
+		style = m.calendarMainSelectionStyle()
+	}
+	marker := dynamicForegroundStyle(m.calendarEventColor(*event)).Render("│")
+	text := ""
+	if !continuation {
+		text = calendarRSVPMarker(*event) + event.Title
+		if width > 18 {
+			text += " " + calendarDayTime(*event)
+		}
+	}
+	return style.Render(cue) + marker + style.Render(calendarFit(text, width-2))
 }
 
 func (m *Model) calendarEventColor(event models.CalendarEvent) string {
@@ -5271,7 +5286,7 @@ func (m *Model) calendarDetailTitleLine(event models.CalendarEvent, width int) s
 	if titleW < 8 {
 		titleW = 8
 	}
-	title := dynamicForegroundStyle(color).Bold(true).Render(calendarFit(event.Title, titleW))
+	title := m.theme.Text.Primary.Style().Bold(true).Render(calendarFit(event.Title, titleW))
 	return swatch + " " + title
 }
 
@@ -6425,7 +6440,9 @@ func (m *Model) calendarTimeGridPreamble(cfg calendarTimeGridConfig, width int) 
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit(summary, width)))
 	}
 	if cfg.CompactSummary != "" {
-		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(cfg.CompactSummary, width)))
+		for _, line := range wrapText(cfg.CompactSummary, width) {
+			lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(line, width)))
+		}
 	}
 	if status := m.visibleCalendarStatus(); status != "" {
 		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(status, width)))

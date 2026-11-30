@@ -1057,3 +1057,10 @@ Calendar creation should explain when an event occurs without adding unrelated w
 
 - [x] Use the selected calendar timezone, with a named local fallback, and preserve explicit per-event start/end zones.
 - [x] Start without alternate zones and show one primary time range with opt-in comparisons.
+
+## Calendar selection and focus — UI review #93
+
+Calendar colors identify calendars while selection and focus identify the user's current target. Separate these signals so a lone event is understandable and focus changes remain clear.
+
+- [x] Keep a small calendar-color marker and textual selected-event cue in grids; use subdued selection outside the focused event pane.
+- [x] Give the focused pane a distinct border shape and apply focus-aware selection consistently across agenda/search and date navigation.

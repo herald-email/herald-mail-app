@@ -3043,3 +3043,12 @@ New events must follow the selected calendar's timezone without unsolicited comp
 - [ ] New events start with no alternate comparison zones; the editor presents one primary range and offers optional comparisons.
 - [ ] Editing preserves explicit start/end zones and user-selected comparison zones, all-day dates, recurrence and DST behavior.
 - [ ] Verify editor/detail at 220×50, 80×24 and 50×15 through demo tmux and SSH; run MCP and default/Jade image gates.
+
+## TC-UI-93 — Calendar selection and keyboard focus
+
+Calendar category color, selected event and keyboard focus must remain distinguishable even with one event and without color. Moving focus must not change the selected event or hide its category marker.
+
+- [ ] A single selected event has a textual cue in day/week/3-day grids; unselected events retain a narrow calendar-color marker rather than a full category-color background.
+- [ ] Selected event and continuation styling becomes subdued when focus moves to rail/detail, preserving event identity and category marker.
+- [ ] Exactly one pane has the distinct focused-border shape; agenda/search selection follows focus and mini-month date selection does not appear as a second active pane.
+- [ ] Preserve grid geometry, overlap placement, keyboard/mouse navigation and provider operations; check one/multiple events through focus and resize at 220×50, 80×24, 50×15 in TUI/SSH and required image gates.
