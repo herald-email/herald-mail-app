@@ -2599,6 +2599,10 @@ func TestCalendarEventEditOpensFromDetailAndRendersTimezonePreview(t *testing.T)
 		t.Fatal("expected e from Event Detail to open Event Edit")
 	}
 	rendered := stripANSI(m.renderMainView())
+	for _, field := range []calendarEditField{calendarEditFieldStartTimeZone, calendarEditFieldAttendees} {
+		m.focusCalendarEditField(field)
+		rendered += "\n" + stripANSI(m.renderMainView())
+	}
 	for _, want := range []string{
 		"Event Edit",
 		"Title",

@@ -1078,3 +1078,10 @@ Calendar controls should describe actions a person can take and their effects. K
 
 - [x] Hide unavailable calendar edit/delete actions and explain direct attempts; preserve writable calendar operations.
 - [x] Replace save/delete storage jargon with plain results and explicit guest notification behavior beside Save.
+
+## Calendar editor and theme readability — UI review #98
+
+The editor should prioritize essentials and keep the active control visible instead of clipping lower fields. Herald Dark and Light need complete contrasting surfaces; inherited should remain terminal-adaptive while gaining clear semantic accents in the form.
+
+- [x] Group essentials before optional sections, reveal optional fields on focus and scroll the form to keep every control visible at 80×24.
+- [x] Use consistent colored section headings, field boundaries and focus cues in inherited/dark/light; give the standard dark/light pair explicit screen backgrounds.
