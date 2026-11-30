@@ -638,39 +638,7 @@ func (m *Model) handleContactsMouse(msg tea.Mouse, plan LayoutPlan, top int) (te
 }
 
 func (m *Model) calendarMousePanelWidths(plan LayoutPlan) (int, int, int) {
-	contentW := m.windowWidth
-	if contentW <= 0 {
-		contentW = 80
-	}
-	if plan.ChatVisible {
-		contentW -= m.chatLayoutDeduction(m.windowWidth)
-	}
-	railW := 32
-	if contentW < 118 {
-		railW = 28
-	}
-	if contentW < 76 {
-		railW = 0
-	}
-	gaps := panelGapWidth
-	if railW > 0 {
-		gaps += panelGapWidth
-	}
-	available := clamp(contentW-gaps, 40)
-	remaining := available - railW
-	mainMin := 26
-	switch m.calendarView {
-	case calendarViewWeek:
-		mainMin = 28
-	case calendarViewSearch, calendarViewCrossSearch:
-		mainMin = 28
-	}
-	if remaining < mainMin+24 {
-		remaining = available
-		railW = 0
-	}
-	mainW, detailW := splitWidth(remaining, 0, mainMin, 24, remaining*56/100)
-	return railW, mainW, detailW
+	return m.calendarPanelWidths(plan)
 }
 
 func (m *Model) handleCalendarMouse(msg tea.Mouse, plan LayoutPlan, top int) (tea.Model, tea.Cmd, bool) {
@@ -692,7 +660,9 @@ func (m *Model) handleCalendarMouse(msg tea.Mouse, plan LayoutPlan, top int) (te
 	if mainRect.contains(msg.X, msg.Y) {
 		return m.handleCalendarMainMouse(msg, mainRect)
 	}
-	x += mainW + panelGapWidth
+	if mainW > 0 {
+		x += mainW + panelGapWidth
+	}
 	detailRect := mouseRect{x: x, y: top, w: detailW, h: contentH}
 	if detailRect.contains(msg.X, msg.Y) {
 		m.calendarFocus = calendarFocusDetail

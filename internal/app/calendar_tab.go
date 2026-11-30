@@ -2518,6 +2518,7 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.calendarDetailOpen = false
 				m.calendarDetailLoading = false
 			}
+			m.calendarFocus = calendarFocusMain
 			return m, nil
 		case CommandAppRefresh:
 			return m, m.refreshActiveBrowseSurface()
@@ -2728,7 +2729,6 @@ func (m *Model) renderCalendarView() string {
 	return m.renderCalendarSplitView(
 		func(width, height int) string { return m.renderCalendarAgendaList(width, height) },
 		func(width, height int) string { return m.renderCalendarEventDetail(width, height, false) },
-		26,
 		"Event Detail",
 	)
 }
@@ -2739,7 +2739,6 @@ func (m *Model) renderCalendarSearchView() string {
 		func(width, height int) string {
 			return m.renderCalendarEventDetailWithHeader(width, height, false, "Search Detail")
 		},
-		28,
 		"Search Detail",
 	)
 }
@@ -2748,7 +2747,6 @@ func (m *Model) renderCrossSourceSearchView() string {
 	return m.renderCalendarSplitView(
 		func(width, height int) string { return m.renderCrossSourceSearchResults(width, height) },
 		func(width, height int) string { return m.renderCrossSourceSearchDetail(width, height) },
-		30,
 		m.crossSourceSearchDetailFrameTitle(),
 	)
 }
@@ -2757,7 +2755,6 @@ func (m *Model) renderCalendarDayView() string {
 	return m.renderCalendarSplitView(
 		func(width, height int) string { return m.renderCalendarDayAgenda(width, height) },
 		func(width, height int) string { return m.renderCalendarDayDrawer(width, height) },
-		26,
 		"Day Drawer",
 	)
 }
@@ -2766,7 +2763,6 @@ func (m *Model) renderCalendarWeekView() string {
 	return m.renderCalendarSplitView(
 		func(width, height int) string { return m.renderCalendarWeekGrid(width, height) },
 		func(width, height int) string { return m.renderCalendarWeekInspector(width, height) },
-		28,
 		"Week Inspector",
 	)
 }
@@ -2775,58 +2771,39 @@ func (m *Model) renderCalendarThreeDayView() string {
 	return m.renderCalendarSplitView(
 		func(width, height int) string { return m.renderCalendarThreeDayLanes(width, height) },
 		func(width, height int) string { return m.renderCalendarThreeDayCommandPanel(width, height) },
-		30,
 		"Command Panel",
 	)
 }
 
-func (m *Model) renderCalendarSplitView(mainFn, detailFn func(int, int) string, mainMin int, detailTitle string) string {
+func (m *Model) renderCalendarSplitView(mainFn, detailFn func(int, int) string, detailTitle string) string {
 	plan := m.buildLayoutPlan(m.windowWidth, m.windowHeight)
-	contentW := m.windowWidth
-	if contentW <= 0 {
-		contentW = 80
-	}
-	if plan.ChatVisible {
-		contentW -= m.chatLayoutDeduction(m.windowWidth)
-	}
-	contentH := calendarPanelOuterHeight(plan)
-	if contentH < 4 {
-		contentH = 4
-	}
-
-	railW := 32
-	if contentW < 118 {
-		railW = 28
-	}
-	if contentW < 76 {
-		railW = 0
-	}
-	gaps := panelGapWidth
+	railW, mainW, detailW := m.calendarPanelWidths(plan)
+	contentH := max(4, calendarPanelOuterHeight(plan))
+	innerH := max(1, contentH-2)
+	var panels []string
 	if railW > 0 {
-		gaps += panelGapWidth
+		innerW := max(1, railW-4)
+		panel := m.calendarPanel(railW, contentH, m.calendarFocus == calendarFocusRail).Render(fitCalendarPanelContent(m.renderCalendarLeftPanel(innerW, innerH), innerW, innerH))
+		panels = append(panels, m.renderCalendarPanelFrameChrome(panel, m.calendarRailPanelFrameChrome()))
 	}
-	available := clamp(contentW-gaps, 40)
-	remaining := available - railW
-	if remaining < mainMin+24 {
-		remaining = available
-		railW = 0
+	if mainW > 0 {
+		innerW := max(1, mainW-4)
+		panel := m.calendarPanel(mainW, contentH, m.calendarFocus == calendarFocusMain).Render(fitCalendarPanelContent(mainFn(innerW, innerH), innerW, innerH))
+		panels = append(panels, m.renderCalendarPanelFrameChrome(panel, m.calendarMainPanelFrameChrome()))
 	}
-	mainW, detailW := splitWidth(remaining, 0, mainMin, 24, remaining*56/100)
-	mainInnerW, detailInnerW, innerH := clamp(mainW-4, 1), clamp(detailW-4, 1), clamp(contentH-2, 1)
-	mainPanel := m.calendarPanel(mainW, contentH, m.calendarFocus == calendarFocusMain).
-		Render(fitCalendarPanelContent(mainFn(mainInnerW, innerH), mainInnerW, innerH))
-	mainPanel = m.renderCalendarPanelFrameChrome(mainPanel, m.calendarMainPanelFrameChrome())
-	detailPanel := m.calendarPanel(detailW, contentH, m.calendarFocus == calendarFocusDetail).
-		Render(fitCalendarPanelContent(detailFn(detailInnerW, innerH), detailInnerW, innerH))
-	detailPanel = m.renderCalendarPanelFrameChrome(detailPanel, calendarPanelFrameChrome{LeftTitle: detailTitle})
-	if railW <= 0 {
-		return lipgloss.JoinHorizontal(lipgloss.Top, mainPanel, panelGap, detailPanel)
+	if detailW > 0 {
+		innerW := max(1, detailW-4)
+		panel := m.calendarPanel(detailW, contentH, m.calendarFocus == calendarFocusDetail).Render(fitCalendarPanelContent(detailFn(innerW, innerH), innerW, innerH))
+		panels = append(panels, m.renderCalendarPanelFrameChrome(panel, calendarPanelFrameChrome{LeftTitle: detailTitle}))
 	}
-	railInnerW := clamp(railW-4, 1)
-	railPanel := m.calendarPanel(railW, contentH, m.calendarFocus == calendarFocusRail).
-		Render(fitCalendarPanelContent(m.renderCalendarLeftPanel(railInnerW, innerH), railInnerW, innerH))
-	railPanel = m.renderCalendarPanelFrameChrome(railPanel, m.calendarRailPanelFrameChrome())
-	return lipgloss.JoinHorizontal(lipgloss.Top, railPanel, panelGap, mainPanel, panelGap, detailPanel)
+	var joined []string
+	for i, panel := range panels {
+		if i > 0 {
+			joined = append(joined, panelGap)
+		}
+		joined = append(joined, panel)
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, joined...)
 }
 
 func calendarPanelOuterHeight(plan LayoutPlan) int {
@@ -4526,18 +4503,18 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 		lines = append(lines, "")
 	}
 	lines = append(lines, m.calendarDetailTitleLine(*event, width))
-	lines = append(lines, calendarTimeDetailRow(m, "Time", calendarPrimaryTimeRange(*event), width))
+	lines = append(lines, calendarWrappedDetailRow(m, "Time", calendarPrimaryTimeRange(*event), width))
 	if !event.AllDay && !event.Start.IsZero() {
 		for _, timezone := range calendarAlternateTimeZones(*event) {
-			lines = append(lines, calendarTimeDetailRow(m, "Compare", calendarTimeRangeInNamedLocation(*event, timezone), width))
+			lines = append(lines, calendarWrappedDetailRow(m, "Compare", calendarTimeRangeInNamedLocation(*event, timezone), width))
 		}
 	}
 
 	if strings.TrimSpace(event.Location) != "" {
-		lines = append(lines, calendarDetailRow(m, "Location", event.Location, width))
+		lines = append(lines, calendarWrappedDetailRow(m, "Location", event.Location, width))
 	}
 	if organizer := calendarOrganizerLabel(*event); organizer != "" {
-		lines = append(lines, calendarDetailRow(m, "Organizer", organizer, width))
+		lines = append(lines, calendarWrappedDetailRow(m, "Organizer", organizer, width))
 	}
 	if len(event.Attendees) > 0 {
 		lines = append(lines, calendarDetailRow(m, "Attendees", fmt.Sprintf("%d", len(event.Attendees)), width))
@@ -4567,7 +4544,7 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 		}
 	}
 	lines = append(lines, calendarDetailRow(m, "Status", calendarStatusLabel(*event), width))
-	lines = append(lines, calendarDetailRow(m, "Calendar", calendarSourceLabel(*event), width))
+	lines = append(lines, calendarWrappedDetailRow(m, "Calendar", m.calendarEventCollectionLabel(*event), width))
 	lines = append(lines, calendarDetailRow(m, "Scope", "this event", width))
 	lines = append(lines, calendarDetailRow(m, "Mode", "read-only list / provider-backed edit", width))
 	lines = append(lines, "")
@@ -5280,14 +5257,27 @@ func calendarDetailRow(m *Model, label, value string, width int) string {
 }
 
 func (m *Model) calendarDetailTitleLine(event models.CalendarEvent, width int) string {
-	color := m.calendarEventColor(event)
-	swatch := dynamicCalendarBlockStyle("#181819", color).Render("  ")
-	titleW := width - ansi.StringWidth(swatch) - 1
-	if titleW < 8 {
-		titleW = 8
+	swatch := dynamicCalendarBlockStyle("#181819", m.calendarEventColor(event)).Render("  ")
+	titleW := max(1, width-3)
+	var lines []string
+	for i, line := range wrapText(event.Title, titleW) {
+		prefix := "   "
+		if i == 0 {
+			prefix = swatch + " "
+		}
+		lines = append(lines, prefix+m.theme.Text.Primary.Style().Bold(true).Render(calendarFit(line, titleW)))
 	}
-	title := m.theme.Text.Primary.Style().Bold(true).Render(calendarFit(event.Title, titleW))
-	return swatch + " " + title
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) calendarEventCollectionLabel(event models.CalendarEvent) string {
+	key := calendarEventCollectionKey(event)
+	for _, collection := range m.calendarCollections {
+		if calendarCollectionRefKey(collection.Ref) == key {
+			return calendarCollectionDisplayName(collection)
+		}
+	}
+	return calendarSourceLabel(event)
 }
 
 func calendarOrganizerLabel(event models.CalendarEvent) string {
@@ -6519,11 +6509,11 @@ func calendarEditorZoneLabel(zone, wallTime string) string {
 	return "Local (" + value.Format("MST") + ", UTC" + value.Format("-07:00") + ")"
 }
 
-func calendarTimeDetailRow(m *Model, label, value string, width int) string {
+func calendarWrappedDetailRow(m *Model, label, value string, width int) string {
 	labelWidth := min(10, max(1, width/3))
 	valueWidth := max(1, width-labelWidth-1)
 	var lines []string
-	for i, line := range wrapText(value, valueWidth) {
+	for i, line := range wrapText(linkifyURLs(value), valueWidth) {
 		prefix := strings.Repeat(" ", labelWidth)
 		if i == 0 {
 			prefix = calendarFit(label+":", labelWidth)

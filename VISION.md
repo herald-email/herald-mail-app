@@ -1064,3 +1064,10 @@ Calendar colors identify calendars while selection and focus identify the user's
 
 - [x] Keep a small calendar-color marker and textual selected-event cue in grids; use subdued selection outside the focused event pane.
 - [x] Give the focused pane a distinct border shape and apply focus-aware selection consistently across agenda/search and date navigation.
+
+## Calendar window use — UI review #91
+
+Calendar layout should prioritize the schedule while keeping contextual panes explicitly reachable. Wider panes and wrapped details should reduce truncation without filling sparse calendars with decoration.
+
+- [x] Give the schedule most width by bounding or collapsing contextual panes; reveal focused panes at compact sizes.
+- [x] Share pane geometry with mouse routing and retain readable event/calendar details through wrapping and explicit detail access.

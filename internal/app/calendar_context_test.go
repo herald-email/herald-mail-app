@@ -129,7 +129,7 @@ func TestCalendarSyncTimestampRequiresSuccessfulFreshResult(t *testing.T) {
 func TestCalendarDrawerCannotRetainHiddenPastEvent(t *testing.T) {
 	m := New(&calendarAgendaStubBackend{available: true}, nil, "", nil, false)
 	m.theme = defaultTheme
-	m.calendarNow = time.Now()
+	m.calendarNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.Local)
 	event := testCalendarEvents()[0]
 	event.Start = m.calendarNow.AddDate(0, 0, -1)
 	event.End = event.Start.Add(time.Hour)

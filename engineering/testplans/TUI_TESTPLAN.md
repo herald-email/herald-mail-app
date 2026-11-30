@@ -3052,3 +3052,13 @@ Calendar category color, selected event and keyboard focus must remain distingui
 - [ ] Selected event and continuation styling becomes subdued when focus moves to rail/detail, preserving event identity and category marker.
 - [ ] Exactly one pane has the distinct focused-border shape; agenda/search selection follows focus and mini-month date selection does not appear as a second active pane.
 - [ ] Preserve grid geometry, overlap placement, keyboard/mouse navigation and provider operations; check one/multiple events through focus and resize at 220×50, 80×24, 50×15 in TUI/SSH and required image gates.
+
+## TC-UI-91 — Calendar window use and hierarchy
+
+The schedule should receive the majority of available width instead of competing with a permanently oversized detail pane. Calendar and detail panes must remain reachable through existing keyboard commands when compact layouts collapse them.
+
+- [ ] At 220×50 and 140×42, the default schedule occupies at least 60% of the window; inline detail is bounded or collapsed.
+- [ ] At 80×24, the main schedule is readable without an obligatory three-pane split. F6/Shift+F6 can reveal rail and detail, with one visible focused pane after each resize; Enter/full-screen detail and Back preserve navigation.
+- [ ] Long event titles, calendar identities and time ranges use available height for wrapping in detail instead of being silently truncated.
+- [ ] Rendering and mouse hit testing share one pane-width calculation; verify grid targets after panel changes and resize.
+- [ ] Preserve calendar filtering, search, command-panel information, provider actions and sparse empty states; verify TUI/SSH/MCP and image gates at 220×50, 80×24 and the 50×15 guard.
