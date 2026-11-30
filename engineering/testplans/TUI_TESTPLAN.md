@@ -2994,3 +2994,14 @@ Calendar navigation needs an explicit way back to the current local date. Today 
 - [ ] Today uses the current local date across midnight/timezone boundaries and clears stale event detail when the new range is empty.
 - [ ] Refresh preserves a deliberately browsed date; editing and confirmation modals do not respond to Today.
 - [ ] Check 220×50, 80×24, 50×15, SSH, MCP and both theme/image gates.
+
+### TC-UI-96 — Trustworthy calendar context
+
+The calendar must distinguish its visible range, selected event/date and today. Synchronization feedback must describe a real refresh, and navigation must follow visible events.
+
+- [ ] Agenda Up/Down skips hidden and out-of-range events; empty ranges never expose an unrelated detail or mutation target.
+- [ ] One primary view/range heading replaces repeated grid titles; today and selected date remain explicitly labelled.
+- [ ] Agenda arrows say month, Week arrows say week and Day/3-Day arrows say day; event navigation is distinct.
+- [ ] Empty Day, Week, 3-Day and Agenda views visibly explain date range, calendar filters and last successful refresh, even at narrow sizes.
+- [ ] Cache loads and failed/stale refreshes cannot advance the successful refresh time; event UpdatedAt is never presented as sync time.
+- [ ] Mouse hit targets remain aligned with rendered grid rows, including status, all-day summary and now-marker rows.

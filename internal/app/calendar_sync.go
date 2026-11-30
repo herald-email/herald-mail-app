@@ -16,6 +16,7 @@ type calendarBackgroundRefreshedMsg struct {
 	collections []models.CalendarCollection
 	err         error
 	generation  uint64
+	syncedAt    time.Time
 }
 
 func (m *Model) invalidateCalendarBackgroundRefresh() {
@@ -41,7 +42,7 @@ func (m *Model) startCalendarBackgroundRefresh() tea.Cmd {
 	generation := m.calendarRefreshGeneration
 	return func() tea.Msg {
 		events, collections, err := cached.RefreshCalendarAgenda(time.Time{}, time.Time{})
-		return calendarBackgroundRefreshedMsg{events: events, collections: collections, err: err, generation: generation}
+		return calendarBackgroundRefreshedMsg{events: events, collections: collections, err: err, generation: generation, syncedAt: time.Now()}
 	}
 }
 
@@ -57,6 +58,9 @@ func (m *Model) applyCalendarBackgroundRefresh(msg calendarBackgroundRefreshedMs
 	if msg.err != nil {
 		m.calendarStatus = "Calendar refresh failed; showing cached events: " + msg.err.Error()
 		return nil
+	}
+	if !msg.syncedAt.IsZero() {
+		m.calendarLastSuccessfulSync = msg.syncedAt
 	}
 	selected := m.selectedCalendarEvent()
 	m.setCalendarEventsForDisplay(msg.events)

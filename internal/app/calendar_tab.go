@@ -40,8 +40,6 @@ const (
 	calendarFocusDetail
 )
 
-const calendarFrameSwitchHint = "(<-/->/h/l to switch)"
-
 type calendarPanelFrameChrome struct {
 	LeftTitle string
 	RightHint string
@@ -186,6 +184,7 @@ func (m *Model) refreshCalendarAvailability() {
 		m.calendarAgendaShowPast = false
 		m.calendarDetailOpen = false
 		m.calendarLoading = false
+		m.calendarLastSuccessfulSync = time.Time{}
 		m.calendarDetailLoading = false
 		m.calendarMeetingPrepOpen = false
 		m.calendarMeetingPrepLoading = false
@@ -338,7 +337,7 @@ func (m *Model) loadCachedCalendarAgenda(cacheBackend backend.CalendarAgendaCach
 func (m *Model) refreshCalendarAgenda(cacheBackend backend.CalendarAgendaCacheBackend) tea.Cmd {
 	return func() tea.Msg {
 		events, collections, err := cacheBackend.RefreshCalendarAgenda(time.Time{}, time.Time{})
-		return CalendarAgendaLoadedMsg{Events: events, Collections: collections, Err: err}
+		return CalendarAgendaLoadedMsg{Events: events, Collections: collections, Err: err, SyncedAt: time.Now()}
 	}
 }
 
@@ -976,10 +975,7 @@ func (m *Model) handleCrossSourceSearchKey(msg tea.KeyPressMsg) (tea.Model, tea.
 }
 
 func (m *Model) openCalendarEdit() {
-	event := m.calendarDetail
-	if event == nil {
-		event = m.selectedCalendarEvent()
-	}
+	event := m.calendarContextEvent()
 	if event == nil {
 		return
 	}
@@ -1485,10 +1481,7 @@ func (m *Model) calendarEditGoogleSource() *config.SourceConfig {
 }
 
 func (m *Model) openCalendarDelete() {
-	event := m.calendarDetail
-	if event == nil {
-		event = m.selectedCalendarEvent()
-	}
+	event := m.calendarContextEvent()
 	if event == nil {
 		m.calendarStatus = "No calendar event selected to delete"
 		return
@@ -2509,9 +2502,8 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					m.moveCalendarWeekSelection(1)
 				} else if m.calendarView == calendarViewThreeDay {
 					m.moveCalendarThreeDaySelection(1)
-				} else if m.calendarCursor < len(m.calendarEvents)-1 {
-					m.calendarCursor++
-					m.calendarDetail = m.selectedCalendarEvent()
+				} else {
+					m.moveCalendarAgendaSelection(1)
 				}
 			}
 			return m, nil
@@ -2525,9 +2517,8 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					m.moveCalendarWeekSelection(-1)
 				} else if m.calendarView == calendarViewThreeDay {
 					m.moveCalendarThreeDaySelection(-1)
-				} else if m.calendarCursor > 0 {
-					m.calendarCursor--
-					m.calendarDetail = m.selectedCalendarEvent()
+				} else {
+					m.moveCalendarAgendaSelection(-1)
 				}
 			}
 			return m, nil
@@ -2590,9 +2581,8 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.moveCalendarWeekSelection(1)
 			} else if m.calendarView == calendarViewThreeDay {
 				m.moveCalendarThreeDaySelection(1)
-			} else if m.calendarCursor < len(m.calendarEvents)-1 {
-				m.calendarCursor++
-				m.calendarDetail = m.selectedCalendarEvent()
+			} else {
+				m.moveCalendarAgendaSelection(1)
 			}
 		}
 		return m, nil
@@ -2606,9 +2596,8 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.moveCalendarWeekSelection(-1)
 			} else if m.calendarView == calendarViewThreeDay {
 				m.moveCalendarThreeDaySelection(-1)
-			} else if m.calendarCursor > 0 {
-				m.calendarCursor--
-				m.calendarDetail = m.selectedCalendarEvent()
+			} else {
+				m.moveCalendarAgendaSelection(-1)
 			}
 		}
 		return m, nil
@@ -2846,7 +2835,7 @@ func (m *Model) calendarMainPanelFrameChrome() calendarPanelFrameChrome {
 	}
 	return calendarPanelFrameChrome{
 		LeftTitle: title,
-		RightHint: m.commandHint("calendar", CommandCalendarToday, "Today") + "  " + calendarFrameSwitchHint,
+		RightHint: m.commandHint("calendar", CommandCalendarToday, "Today"),
 	}
 }
 
@@ -2859,16 +2848,16 @@ func (m *Model) calendarMainPanelFrameTitle() string {
 			count = "loading"
 		}
 		start, end := m.calendarAgendaDisplayRange()
-		return fmt.Sprintf("Agenda (%s) for %s", count, calendarFrameDateRange(start, end))
+		return fmt.Sprintf("Agenda (%s) · %s", count, calendarCompactDateRange(start, end))
 	case calendarViewDay:
 		day := m.selectedCalendarDay()
-		return fmt.Sprintf("Day Agenda for %s", calendarFrameDateRange(day, day))
+		return "Day · " + day.Local().Format("Jan 2, 2006")
 	case calendarViewWeek:
 		start := m.selectedCalendarWeekStart()
-		return fmt.Sprintf("Week Agenda for %s", calendarFrameDateRange(start, start.AddDate(0, 0, 6)))
+		return "Week · " + calendarCompactDateRange(start, start.AddDate(0, 0, 6))
 	case calendarViewThreeDay:
 		start := m.selectedCalendarThreeDayStart()
-		return fmt.Sprintf("3-Day Window for %s", calendarFrameDateRange(start, start.AddDate(0, 0, 2)))
+		return "3-Day · " + calendarCompactDateRange(start, start.AddDate(0, 0, 2))
 	case calendarViewSearch, calendarViewCrossSearch:
 		return "Search"
 	default:
@@ -2877,8 +2866,7 @@ func (m *Model) calendarMainPanelFrameTitle() string {
 }
 
 func (m *Model) calendarRailPanelFrameChrome() calendarPanelFrameChrome {
-	_, _, rangeLabel := m.calendarActiveRange()
-	return calendarPanelFrameChrome{LeftTitle: rangeLabel}
+	return calendarPanelFrameChrome{LeftTitle: "Calendars"}
 }
 
 func (m *Model) crossSourceSearchDetailFrameTitle() string {
@@ -2906,6 +2894,10 @@ func (m *Model) renderCalendarPanelFrameChrome(view string, chrome calendarPanel
 		return view
 	}
 	lineWidth := ansi.StringWidth(lines[0])
+	// Keep the date readable in narrow panels; Today remains in the rail/footer.
+	if lineWidth < 48 && rightHint == m.commandHint("calendar", CommandCalendarToday, "Today") {
+		rightHint = ""
+	}
 	if lineWidth < 8 {
 		return view
 	}
@@ -3204,12 +3196,7 @@ func (m *Model) renderCalendarAgendaList(width, height int) string {
 		}
 	}
 	if len(visibleEvents) == 0 {
-		lines = append(lines, "")
-		empty := "No cached calendar events"
-		if hiddenPast > 0 && !m.calendarAgendaShowPast {
-			empty = "No upcoming calendar events"
-		}
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(empty, width)))
+		lines = append(lines, m.calendarEmptyContextLines(width)...)
 		return fitPanelContentHeight(strings.Join(lines, "\n"), height)
 	}
 
@@ -4120,13 +4107,9 @@ func calendarMutationErrorStatus(prefix string, err error) string {
 func (m *Model) renderCalendarDayAgenda(width, height int) string {
 	day := m.selectedCalendarDay()
 	return m.renderCalendarTimeGrid(width, height, calendarTimeGridConfig{
-		Title:        "Day Agenda",
-		RangeLabel:   day.Local().Format("Mon Jan 2, 2006"),
-		Start:        day,
-		DayCount:     1,
-		Events:       m.calendarEventsForDay(day),
-		EmptyMessage: "No events on this day",
-		EmptyHint:    "←/→: previous/next day",
+		Start:    day,
+		DayCount: 1,
+		Events:   m.calendarEventsForDay(day),
 	})
 }
 
@@ -4137,9 +4120,6 @@ func (m *Model) renderCalendarDayDrawer(width, height int) string {
 func (m *Model) renderCalendarWeekGrid(width, height int) string {
 	start := m.selectedCalendarWeekStart()
 	return m.renderCalendarTimeGrid(width, height, calendarTimeGridConfig{
-		Title:          "Week Time-Grid",
-		RangeLabel:     m.calendarWeekRange(start),
-		DaySummary:     m.calendarWeekDaySummary(start),
 		Start:          start,
 		DayCount:       7,
 		Events:         m.calendarEventsForWeek(start),
@@ -4153,15 +4133,10 @@ func (m *Model) calendarWeekGridRows(start time.Time, width, maxRows int) []stri
 }
 
 type calendarTimeGridConfig struct {
-	Title          string
-	RangeLabel     string
-	DaySummary     string
 	Start          time.Time
 	DayCount       int
 	Events         []indexedCalendarEvent
 	CompactSummary string
-	EmptyMessage   string
-	EmptyHint      string
 	ShowNowMarker  bool
 }
 
@@ -4173,35 +4148,15 @@ func (m *Model) renderCalendarTimeGrid(width, height int, cfg calendarTimeGridCo
 		cfg.DayCount = 1
 	}
 	var lines []string
-	lines = append(lines, m.theme.Text.Primary.Style().Bold(true).Render(calendarFit(cfg.Title, width)))
-	if cfg.RangeLabel != "" {
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(cfg.RangeLabel, width)))
+	if len(cfg.Events) == 0 {
+		lines = append(lines, m.calendarEmptyContextLines(width)...)
 	}
-	if cfg.DaySummary != "" {
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(cfg.DaySummary, width)))
-	}
-	if summary := calendarAllDayAndSpanningSummary(cfg.Events, width); summary != "" {
-		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit(summary, width)))
-	}
-	if cfg.CompactSummary != "" {
-		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(cfg.CompactSummary, width)))
-	}
-	if status := m.visibleCalendarStatus(); status != "" {
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(status, width)))
-	}
+	lines = append(lines, m.calendarTimeGridPreamble(cfg, width)...)
 	maxRows := height - len(lines)
 	if maxRows < 1 {
 		maxRows = 1
 	}
 	rows := m.calendarTimeGridRows(cfg, width, maxRows)
-	if len(cfg.Events) == 0 {
-		if cfg.EmptyMessage != "" {
-			rows = append(rows, m.theme.Text.Dim.Style().Render(calendarFit(cfg.EmptyMessage, width)))
-		}
-		if cfg.EmptyHint != "" {
-			rows = append(rows, m.theme.Text.Dim.Style().Render(calendarFit(cfg.EmptyHint, width)))
-		}
-	}
 	if len(rows) > maxRows {
 		rows = rows[:maxRows]
 	}
@@ -4223,7 +4178,7 @@ func (m *Model) calendarTimeGridRows(cfg calendarTimeGridConfig, width, maxRows 
 	header.WriteString(calendarFit("", timeW))
 	for i := 0; i < cfg.DayCount; i++ {
 		day := cfg.Start.AddDate(0, 0, i)
-		label := calendarTimeGridDayLabel(day, dayW, i, cfg.DayCount)
+		label := m.calendarTimeGridDayLabel(day, dayW, cfg.DayCount)
 		if sameCalendarDate(day, m.selectedCalendarDay()) {
 			header.WriteString(m.theme.Focus.VisualSelection.Style().Render(calendarFit(label, dayW)))
 		} else {
@@ -4235,43 +4190,25 @@ func (m *Model) calendarTimeGridRows(cfg calendarTimeGridConfig, width, maxRows 
 	}
 	rows = append(rows, calendarFit(header.String(), width))
 	rows = append(rows, m.theme.Text.Dim.Style().Render(calendarFit(strings.Repeat("─", width), width)))
-	startHour, endHour := calendarVisibleHourRange(cfg.Events)
-	markerTime, showMarker := m.calendarTimeGridCurrentTimeMarker(cfg.Start, cfg.DayCount, cfg.ShowNowMarker)
-	if showMarker {
-		if hour := markerTime.Hour(); hour < startHour {
-			startHour = hour
-		} else if hour > endHour {
-			endHour = hour
-		}
-	}
-	showHalfHours := calendarWeekGridShouldShowHalfHours(maxRows, startHour, endHour)
-	for hour := startHour; hour <= endHour; hour++ {
-		rows = append(rows, m.calendarTimeGridSlotRow(cfg.Start, cfg.DayCount, hour, 0, timeW, dayW, width))
-		if showMarker && markerTime.Hour() == hour {
-			rows = append(rows, m.calendarWeekCurrentTimeMarkerRow(markerTime, width))
-			if showHalfHours && hour < endHour {
-				rows = append(rows, m.calendarTimeGridSlotRow(cfg.Start, cfg.DayCount, hour, 30, timeW, dayW, width))
-			}
-			continue
-		}
-		if hour >= endHour {
-			continue
-		}
-		if showHalfHours {
-			rows = append(rows, m.calendarTimeGridSlotRow(cfg.Start, cfg.DayCount, hour, 30, timeW, dayW, width))
-		} else {
-			rows = append(rows, m.calendarTimeGridGuideRow(cfg.Start, cfg.DayCount, hour, timeW, dayW, width))
+	for _, slot := range m.calendarTimeGridSlots(cfg, maxRows) {
+		switch {
+		case slot.marker:
+			rows = append(rows, m.calendarWeekCurrentTimeMarkerRow(m.calendarCurrentTime().Local(), width))
+		case slot.guide:
+			rows = append(rows, m.calendarTimeGridGuideRow(cfg.Start, cfg.DayCount, slot.hour, timeW, dayW, width))
+		default:
+			rows = append(rows, m.calendarTimeGridSlotRow(cfg.Start, cfg.DayCount, slot.hour, slot.minute, timeW, dayW, width))
 		}
 	}
 	return rows
 }
 
-func calendarTimeGridDayLabel(day time.Time, width, offset, dayCount int) string {
+func (m *Model) calendarTimeGridDayLabel(day time.Time, width, dayCount int) string {
 	if dayCount == 3 {
 		label := day.Local().Format("Mon Jan 2")
-		if offset == 0 {
+		if sameCalendarDate(day, m.calendarCurrentTime().Local()) {
 			label += " today"
-		} else if offset == 1 {
+		} else if sameCalendarDate(day, m.calendarCurrentTime().Local().AddDate(0, 0, 1)) {
 			label += " tomorrow"
 		}
 		return label
@@ -4507,13 +4444,9 @@ func (m *Model) renderCalendarWeekInspector(width, height int) string {
 func (m *Model) renderCalendarThreeDayLanes(width, height int) string {
 	start := m.selectedCalendarThreeDayStart()
 	return m.renderCalendarTimeGrid(width, height, calendarTimeGridConfig{
-		Title:        "3-Day Command",
-		RangeLabel:   calendarThreeDayRange(start),
-		Start:        start,
-		DayCount:     3,
-		Events:       m.calendarEventsForThreeDay(start),
-		EmptyMessage: "No events in this 3-day window",
-		EmptyHint:    "←/→: slide 3-day window",
+		Start:    start,
+		DayCount: 3,
+		Events:   m.calendarEventsForThreeDay(start),
 	})
 }
 
@@ -4523,10 +4456,7 @@ func (m *Model) renderCalendarThreeDayCommandPanel(width, height int) string {
 	}
 	start := m.selectedCalendarThreeDayStart()
 	events := m.calendarEventsForThreeDay(start)
-	event := m.calendarDetail
-	if event == nil {
-		event = m.selectedCalendarEvent()
-	}
+	event := m.calendarContextEvent()
 
 	var lines []string
 	lines = append(lines, m.theme.Text.Primary.Style().Bold(true).Render(calendarFit("Command Panel", width)))
@@ -4571,10 +4501,7 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 	if width < 12 {
 		width = 12
 	}
-	event := m.calendarDetail
-	if event == nil {
-		event = m.selectedCalendarEvent()
-	}
+	event := m.calendarContextEvent()
 	if event == nil {
 		return fitPanelContentHeight(m.theme.Text.Dim.Style().Render("No event selected"), height)
 	}
@@ -4983,39 +4910,75 @@ func (m *Model) calendarMiniMonthEventForDay(day time.Time) (*models.CalendarEve
 }
 
 func (m *Model) calendarStatusLine() string {
-	start, end, rangeLabel := m.calendarActiveRange()
-	mode := m.calendarViewTitle()
-	if mode == "3-Day" {
-		mode = "3-Day"
-	}
+	now := m.calendarCurrentTime().Local()
 	zone := time.Local.String()
 	if zone == "Local" || zone == "" {
-		zone = start.Local().Format("MST")
+		zone = "Local time"
 	}
-	visible := len(m.indexedCalendarEventsForActiveAnchorRange())
-	today := m.selectedCalendarDay()
-	if today.IsZero() {
-		today = start
+	selected := "Selected: none"
+	if event := m.selectedCalendarEvent(); event != nil {
+		selected = "Selected: " + event.Start.Local().Format("Jan 2")
 	}
-	week := ""
-	if !start.IsZero() {
-		_, w := start.ISOWeek()
-		week = fmt.Sprintf("Week %d", w)
+	return strings.Join([]string{"Today: " + now.Format("Jan 2"), selected, zone, m.calendarSyncLabel(), fmt.Sprintf("%d events", len(m.indexedCalendarEventsForActiveAnchorRange()))}, "  │  ")
+}
+
+func (m *Model) calendarSyncLabel() string {
+	if m.calendarLastSuccessfulSync.IsZero() {
+		return "Not synced (session)"
 	}
-	updated := "Updated: cached"
-	if len(m.calendarEvents) > 0 && !m.calendarEvents[0].UpdatedAt.IsZero() {
-		updated = "Updated: " + m.calendarEvents[0].UpdatedAt.Local().Format("15:04")
+	return "Synced: " + m.calendarLastSuccessfulSync.Local().Format("Jan 2 15:04")
+}
+
+func (m *Model) calendarEmptyContextLines(width int) []string {
+	start, end, _ := m.calendarActiveRange()
+	label := "No events"
+	if (m.calendarView == calendarViewAgenda || m.calendarView == "") && !m.calendarAgendaShowPast && m.calendarAgendaHiddenPastCount() > 0 {
+		label = "No upcoming events"
 	}
-	dayCount := 0
-	for _, item := range m.indexedCalendarEventsForActiveAnchorRange() {
-		if eventOccursOnCalendarDate(item.event, today) {
-			dayCount++
+	hidden := 0
+	for _, value := range m.calendarHiddenCollections {
+		if value {
+			hidden++
 		}
 	}
-	if sameCalendarDate(start, end) {
-		return strings.Join([]string{mode, today.Local().Format("Jan 2, 2006"), zone, updated, fmt.Sprintf("%d events", dayCount)}, "  │  ")
+	filters := "Calendars: all shown"
+	if hidden > 0 {
+		filters = fmt.Sprintf("Calendars: %d hidden", hidden)
 	}
-	return strings.Join([]string{week, rangeLabel, zone, updated, fmt.Sprintf("%d events visible", visible)}, "  │  ")
+	lines := []string{label, calendarFrameDateRange(start, end), filters, m.calendarSyncLabel()}
+	for i, line := range lines {
+		lines[i] = m.theme.Text.Dim.Style().Render(calendarFit(line, width))
+	}
+	return lines
+}
+
+func (m *Model) moveCalendarAgendaSelection(delta int) {
+	events := m.indexedVisibleCalendarEvents()
+	if len(events) == 0 {
+		m.calendarDetail = nil
+		return
+	}
+	offset := -1
+	for i, item := range events {
+		if item.index == m.calendarCursor {
+			offset = i
+			break
+		}
+	}
+	if offset < 0 {
+		offset = 0
+	} else {
+		offset += delta
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(events) {
+		offset = len(events) - 1
+	}
+	m.calendarCursor = events[offset].index
+	event := events[offset].event
+	m.calendarDetail = &event
 }
 
 func (m *Model) calendarAgendaLine(event models.CalendarEvent, width int) string {
@@ -6417,4 +6380,82 @@ func (m *Model) returnCalendarToToday() {
 		}
 	}
 	m.invalidateSettingsBackdrop()
+}
+
+// Rendering and hit testing share timed rows and the non-selectable clock marker.
+type calendarGridSlot struct {
+	hour, minute  int
+	guide, marker bool
+}
+
+func (m *Model) calendarTimeGridSlots(cfg calendarTimeGridConfig, maxRows int) []calendarGridSlot {
+	startHour, endHour := calendarVisibleHourRange(cfg.Events)
+	markerTime, showMarker := m.calendarTimeGridCurrentTimeMarker(cfg.Start, cfg.DayCount, cfg.ShowNowMarker)
+	if showMarker {
+		if markerTime.Hour() < startHour {
+			startHour = markerTime.Hour()
+		}
+		if markerTime.Hour() > endHour {
+			endHour = markerTime.Hour()
+		}
+	}
+	half := calendarWeekGridShouldShowHalfHours(maxRows, startHour, endHour)
+	var rows []calendarGridSlot
+	for hour := startHour; hour <= endHour; hour++ {
+		rows = append(rows, calendarGridSlot{hour: hour})
+		if showMarker && markerTime.Hour() == hour {
+			rows = append(rows, calendarGridSlot{hour: hour, marker: true})
+		}
+		if hour == endHour {
+			continue
+		}
+		if half {
+			rows = append(rows, calendarGridSlot{hour: hour, minute: 30})
+		} else if !showMarker || markerTime.Hour() != hour {
+			rows = append(rows, calendarGridSlot{hour: hour, minute: 30, guide: true})
+		}
+	}
+	return rows
+}
+
+func (m *Model) calendarTimeGridPreamble(cfg calendarTimeGridConfig, width int) []string {
+	var lines []string
+	if summary := calendarAllDayAndSpanningSummary(cfg.Events, width); summary != "" {
+		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit(summary, width)))
+	}
+	if cfg.CompactSummary != "" {
+		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(cfg.CompactSummary, width)))
+	}
+	if status := m.visibleCalendarStatus(); status != "" {
+		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(status, width)))
+	}
+	return lines
+}
+
+func (m *Model) calendarContextEvent() *models.CalendarEvent {
+	if m.calendarEdit.Active && !m.calendarEdit.Create {
+		return &m.calendarEdit.Base
+	}
+	if m.calendarDetailOpen && m.calendarDetail != nil {
+		return m.calendarDetail
+	}
+	selected := m.selectedCalendarEvent()
+	if selected == nil {
+		return nil
+	}
+	if m.calendarDetail != nil && calendarMouseEventKey(*m.calendarDetail) == calendarMouseEventKey(*selected) {
+		return m.calendarDetail
+	}
+	return selected
+}
+
+func (m *Model) calendarRangeNavigationHint() string {
+	unit := "month"
+	switch m.calendarView {
+	case calendarViewDay, calendarViewThreeDay:
+		unit = "day"
+	case calendarViewWeek:
+		unit = "week"
+	}
+	return fmt.Sprintf("%s/%s: %s", displayShortcutKey(m.commandKey("calendar", CommandPaneLeft), keyDisplayHint), displayShortcutKey(m.commandKey("calendar", CommandPaneRight), keyDisplayHint), unit)
 }

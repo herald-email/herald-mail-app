@@ -1270,7 +1270,7 @@ func TestCalendarAgendaEmptyUpcomingStateShowsHiddenPastAffordance(t *testing.T)
 	m.ensureCalendarSelectionVisible()
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"1 past event hidden before", "[p] Show past", "No upcoming calendar events"} {
+	for _, want := range []string{"1 past event hidden before", "[p] Show past", "No upcoming events"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("empty upcoming agenda missing %q:\n%s", want, rendered)
 		}
@@ -1699,7 +1699,7 @@ func TestCalendarDayAgendaSwitchesFromAgendaAndRendersDrawer(t *testing.T) {
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Day Agenda", "Sun May 24", "Design review", "Daily standup", "Day Drawer", "Herald planning room", "Local", "Event TZ", "←/→: day", "a: Agenda"} {
+	for _, want := range []string{"Day ·", "Sun May 24", "Design review", "Daily standup", "Day Drawer", "Herald planning room", "Local", "Event TZ", "left/right: day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("day agenda missing %q:\n%s", want, rendered)
 		}
@@ -1791,7 +1791,7 @@ func TestCalendarWeekGridSwitchesFromAgendaAndRendersInspector(t *testing.T) {
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Week Time-Grid", "Mon May 18", "Sun May 24", "Design review", "Daily standup", "Week Inspector", "Herald planning room", "Local", "Event TZ", "←/→: week", "d: Day", "a: Agenda"} {
+	for _, want := range []string{"Week ·", "May 18-24, 2026", "Mon 18", "Sun 24", "Design review", "Daily standup", "Week Inspector", "Herald planning room", "Local", "Event TZ", "left/right: week", "d: Day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("week grid missing %q:\n%s", want, rendered)
 		}
@@ -2153,7 +2153,7 @@ func TestCalendarWeekStartCanUseSundayFromConfig(t *testing.T) {
 		t.Fatalf("Sunday week start = %s, want 2026-05-24", got)
 	}
 	rendered := stripANSI(m.renderMainView())
-	if !strings.Contains(rendered, "Sun May 24") || !strings.Contains(rendered, "Sat May 30") {
+	if !strings.Contains(m.calendarMainPanelFrameTitle(), "May 24-30, 2026") {
 		t.Fatalf("Sunday-start week range missing from render:\n%s", rendered)
 	}
 }
@@ -2387,7 +2387,7 @@ func TestCalendarThreeDayCommandSwitchesFromAgendaAndRendersPanel(t *testing.T) 
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"3-Day Command", "Sun May 24", "Mon May 25", "Tue May 26", "Design review", "Weekly planning", "Command Panel", "Next Up", "Open Slots", "Conflicts", "Mode", "read-only", "←/→: 3-Day", "w: Week", "d: Day", "a: Agenda"} {
+	for _, want := range []string{"3-Day ·", "Sun May 24", "Mon May 25", "Tue May 26", "Design review", "Weekly planning", "Command Panel", "Next Up", "Open Slots", "Conflicts", "Mode", "read-only", "left/right: day", "w: Week", "d: Day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("3-day command missing %q:\n%s", want, rendered)
 		}
@@ -4051,7 +4051,7 @@ func TestCalendarRailRangeHeaderAndRenderedNotes(t *testing.T) {
 	m.ensureCalendarSelectionVisible()
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Calendars", "[x] Work", "Agenda (1) for", "<-/->/h/l to switch", "! Timezone planning"} {
+	for _, want := range []string{"Calendars", "[x] Work", "Agenda (1) ·", "alt+t: Today", "! Timezone planning"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("calendar render missing %q:\n%s", want, rendered)
 		}
@@ -4107,7 +4107,7 @@ func TestCalendarAgendaRangeTitleLivesOnPanelFrame(t *testing.T) {
 	rendered := stripANSI(m.renderMainView())
 	var titleLine string
 	for _, line := range strings.Split(rendered, "\n") {
-		if strings.Contains(line, "Agenda (1) for") {
+		if strings.Contains(line, "Agenda (1) ·") {
 			titleLine = line
 			break
 		}
@@ -4138,7 +4138,7 @@ func TestCalendarAgendaFrameChromePromotesCountAndRemovesLoadedStatus(t *testing
 
 	rendered := stripANSI(m.renderMainView())
 	titleLine := calendarFirstFrameLineForTest(rendered)
-	for _, want := range []string{"Agenda (1) for Fri May 1 - Sun May 31, 2026", "(<-/->/h/l to switch)"} {
+	for _, want := range []string{"Agenda (1) · May 1-31, 2026", "alt+t: Today"} {
 		if !strings.Contains(titleLine, want) {
 			t.Fatalf("calendar agenda frame missing %q in:\n%s\n\nrendered:\n%s", want, titleLine, rendered)
 		}

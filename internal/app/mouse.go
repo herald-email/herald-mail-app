@@ -911,18 +911,22 @@ func (m *Model) calendarTimeGridEventAtContentPoint(contentX, contentY, width in
 	if dayIdx < 0 || dayIdx >= dayCount {
 		return indexedCalendarEvent{}, false
 	}
-	row := contentY - 2
-	startHour, endHour := calendarVisibleHourRange(events)
-	showHalfHours := calendarWeekGridShouldShowHalfHours(m.calendarPanelInnerHeight(), startHour, endHour)
-	rowsPerHour := 1
-	if showHalfHours {
-		rowsPerHour = 2
+	cfg := calendarTimeGridConfig{Start: start, DayCount: dayCount, Events: events, ShowNowMarker: dayCount == 7}
+	if dayCount == 7 {
+		cfg.CompactSummary = m.calendarWeekEventSummary(start, width)
 	}
-	hour := startHour + row/rowsPerHour
-	minute := 0
-	if showHalfHours && row%2 == 1 {
-		minute = 30
+	preamble := len(m.calendarTimeGridPreamble(cfg, width))
+	maxRows := clamp(m.calendarPanelInnerHeight()-preamble, 1)
+	row := contentY - preamble - 2
+	slots := m.calendarTimeGridSlots(cfg, maxRows)
+	if row < 0 || row >= len(slots) || contentY >= m.calendarPanelInnerHeight() {
+		return indexedCalendarEvent{}, false
 	}
+	slot := slots[row]
+	if slot.marker {
+		return indexedCalendarEvent{}, false
+	}
+	hour, minute := slot.hour, slot.minute
 	day := start.AddDate(0, 0, dayIdx)
 	event, _ := m.calendarEventInSlot(day, hour, minute)
 	if event == nil {

@@ -376,6 +376,8 @@ bindings:
 		m.activeTab = tabCalendar
 		m.calendarAvailable = true
 		m.calendarEvents = testCalendarEvents()
+		m.calendarAgendaShowPast = true
+		m.calendarAgendaStart, m.calendarAgendaEnd = calendarAgendaWindowFor(m.calendarEvents[0].Start)
 		m.calendarView = calendarViewAgenda
 		m.calendarDetail = m.selectedCalendarEvent()
 
