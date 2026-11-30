@@ -3072,3 +3072,13 @@ Calendar actions must reflect known access permissions and explain save/delete e
 - [ ] Save/delete recheck known permissions if access changes while a form is open; retain unsaved contents on failure.
 - [ ] Editor and confirmation show plain save/delete labels; Google guest email updates are described as disabled beside Save, while other calendar servers own notification behavior.
 - [ ] Save success identifies Google when configured; failure remains actionable. Verify TUI/SSH/MCP and rendering gates with synthetic data.
+
+## TC-UI-98 — Readable calendar forms and theme surfaces
+
+Calendar essentials should be prominent and optional groups should reveal their fields as focus reaches them. Every editor field and picker must remain visible at standard terminal sizes, with consistent semantic focus across inherited, Herald Dark and Herald Light.
+
+- [ ] At 80×24, Tab/Shift+Tab reaches every field with its label and editable value visible; focused picker options remain visible, including timezone and recurrence controls.
+- [ ] Calendar/title/date/time/all-day are grouped first; optional timezone, people/rules and notes groups disclose on focus without discarding hidden values.
+- [ ] Field boundaries and colored bold section headings distinguish inputs and hierarchy in all three themes; selection remains identifiable without relying only on color.
+- [ ] Herald Dark/Light paint their own contrasting screen surfaces; inherited preserves terminal foreground/background and uses semantic accents in the editor. Compare colored tmux/browser screenshots before changing defaults.
+- [ ] Preserve Save effects, draft contents, provider operations and literal text entry; verify repeated resize recovery, TUI/SSH/MCP and image gates.

@@ -142,19 +142,10 @@ type calendarEventDeleteState struct {
 }
 
 var calendarEditFields = []calendarEditField{
-	calendarEditFieldCalendar,
-	calendarEditFieldTitle,
-	calendarEditFieldLocation,
-	calendarEditFieldStart,
-	calendarEditFieldStartTimeZone,
-	calendarEditFieldEnd,
-	calendarEditFieldEndTimeZone,
-	calendarEditFieldAlternateTimeZones,
-	calendarEditFieldAllDay,
-	calendarEditFieldAttendees,
-	calendarEditFieldRecurrence,
-	calendarEditFieldReminders,
-	calendarEditFieldDescription,
+	calendarEditFieldCalendar, calendarEditFieldTitle, calendarEditFieldLocation,
+	calendarEditFieldStart, calendarEditFieldEnd, calendarEditFieldAllDay,
+	calendarEditFieldStartTimeZone, calendarEditFieldEndTimeZone, calendarEditFieldAlternateTimeZones,
+	calendarEditFieldAttendees, calendarEditFieldRecurrence, calendarEditFieldReminders, calendarEditFieldDescription,
 }
 
 func (m *Model) refreshCalendarAvailability() {
@@ -3399,109 +3390,13 @@ func (m *Model) renderCalendarEventDetail(width, height int, full bool) string {
 	return m.renderCalendarEventDetailWithHeader(width, height, full, "Event Detail")
 }
 
-func (m *Model) renderCalendarEventEdit(width, height int) string {
-	if width < 12 {
-		width = 12
-	}
-	state := m.calendarEdit
-	title := "Event Edit"
-	if state.Create {
-		title = "Create Event"
-	}
-	subtitle := "Save to " + m.calendarSaveDestination(state.Draft.Ref)
-	if state.Dirty {
-		subtitle += " - unsaved"
-	}
-	if state.Saving {
-		subtitle = "saving calendar event..."
-	}
-	header := []string{
-		m.theme.Text.Primary.Style().Bold(true).Render(calendarFit(title, width)),
-		m.theme.Text.Dim.Style().Render(calendarFit(subtitle, width)),
-		m.theme.Text.Dim.Style().Render(calendarFit("Ctrl+S: Save · "+m.calendarGuestUpdateHint(state.Draft.Ref), width)),
-	}
-	if hint := m.calendarEditFocusedFieldHint(); hint != "" {
-		header = append(header, m.theme.Severity.Info.Style().Render(calendarFit(hint, width)))
-	}
-	header = append(header, "")
-
-	leftW := width
-	rightW := 0
-	if width >= 96 {
-		leftW = width*58/100 - 1
-		rightW = width - leftW - panelGapWidth
-	}
-	var fields []string
-	fields = append(fields, m.renderCalendarEditSectionTitle("Event", leftW))
-	fields = append(fields, m.renderCalendarEditField("Calendar", calendarEditFieldCalendar, m.calendarEditCalendarLabel(), leftW))
-	if state.PickerMode == calendarEditPickerCalendar {
-		if picker := m.renderCalendarEditPicker(leftW); picker != "" {
-			fields = append(fields, "")
-			fields = append(fields, picker)
-		}
-	}
-	fields = append(fields, m.renderCalendarEditField("Title", calendarEditFieldTitle, state.Draft.Title, leftW))
-	fields = append(fields, m.renderCalendarEditField("Location", calendarEditFieldLocation, state.Draft.Location, leftW))
-	fields = append(fields, "")
-	fields = append(fields, m.renderCalendarEditSectionTitle("Timing", leftW))
-	fields = append(fields, m.renderCalendarEditField("Start", calendarEditFieldStart, state.Draft.StartText, leftW))
-	fields = append(fields, m.renderCalendarEditField("Start TZ", calendarEditFieldStartTimeZone, calendarEditorZoneLabel(state.Draft.StartTimeZone, state.Draft.StartText), leftW))
-	fields = append(fields, m.renderCalendarEditField("End", calendarEditFieldEnd, state.Draft.EndText, leftW))
-	fields = append(fields, m.renderCalendarEditField("End TZ", calendarEditFieldEndTimeZone, calendarEditorZoneLabel(state.Draft.EndTimeZone, state.Draft.EndText), leftW))
-	fields = append(fields, m.renderCalendarEditField("Compare TZs", calendarEditFieldAlternateTimeZones, firstNonEmptyString(strings.Join(state.Draft.AlternateTimeZones, ", "), "None (Enter to add)"), leftW))
-	fields = append(fields, m.renderCalendarEditField("All day", calendarEditFieldAllDay, m.calendarEditAllDayLabel(), leftW))
-	fields = append(fields, "")
-	fields = append(fields, m.renderCalendarEditSectionTitle("People & Rules", leftW))
-	fields = append(fields, m.renderCalendarEditField("Attendees", calendarEditFieldAttendees, state.Draft.AttendeesText, leftW))
-	fields = append(fields, m.renderCalendarEditField("Recurrence", calendarEditFieldRecurrence, state.Draft.RecurrenceText, leftW))
-	fields = append(fields, m.renderCalendarEditField("Reminders", calendarEditFieldReminders, state.Draft.RemindersText, leftW))
-	if suggestions := m.renderCalendarEditContactSuggestions(leftW); suggestions != "" {
-		fields = append(fields, "")
-		fields = append(fields, suggestions)
-	}
-	if picker := m.renderCalendarEditPicker(leftW); picker != "" && state.PickerMode != calendarEditPickerCalendar {
-		fields = append(fields, "")
-		fields = append(fields, picker)
-	}
-	fields = append(fields, "")
-	fields = append(fields, m.renderCalendarEditSectionTitle("Description", leftW))
-	fields = append(fields, m.renderCalendarEditField("Notes", calendarEditFieldDescription, calendarEditSingleLine(calendarRenderedNotes(state.Draft.Description)), leftW))
-	if strings.TrimSpace(state.Error) != "" {
-		fields = append(fields, "")
-		fields = append(fields, m.theme.Metadata.Label.Style().Render(calendarFit("Validation", leftW)))
-		fields = append(fields, m.theme.Text.Primary.Style().Render(calendarFit(state.Error, leftW)))
-	}
-
-	previewW := width
-	if rightW > 0 {
-		previewW = max(12, rightW-2)
-	}
-	preview := m.renderCalendarEditPreview(previewW)
-	var body string
-	if rightW > 0 {
-		preview = m.renderCalendarEditPreviewBox(preview, rightW)
-		body = lipgloss.JoinHorizontal(lipgloss.Top, strings.Join(fields, "\n"), panelGap, preview)
-	} else {
-		body = strings.Join(fields, "\n") + "\n\n" + preview
-	}
-	lines := append(header, strings.Split(body, "\n")...)
-	lines = append(lines, "")
-	lines = append(lines, m.renderCalendarEditValidationStatus(width))
-	hint := m.calendarEditFooterHint(state)
-	lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit(hint, width)))
-	return fitPanelContentHeight(strings.Join(lines, "\n"), height)
-}
-
 func (m *Model) calendarEditFooterHint(state calendarEventEditState) string {
-	hint := "tab: next field  space: toggle all day  ctrl+s: save  esc: cancel"
+	hint := "tab/shift+tab: fields & sections · ctrl+s: save · esc: cancel"
 	if !state.Create {
-		hint = "tab: next field  space: toggle all day  ctrl+s: save  ctrl+d: delete  esc: cancel"
-	}
-	if action := m.calendarEditFocusedFieldHint(); action != "" {
-		hint = action + "  |  " + hint
+		hint += " · ctrl+d: delete"
 	}
 	if state.ReconnectAvailable {
-		hint += "  r: reconnect"
+		hint = "r: reconnect · " + hint
 	}
 	return hint
 }
@@ -3855,6 +3750,9 @@ func (m *Model) renderCalendarEditField(label string, field calendarEditField, v
 		if field == calendarEditFieldDescription {
 			value = calendarEditSingleLine(m.calendarEdit.DescriptionInput.Value())
 		} else if input, ok := m.calendarEdit.Inputs[field]; ok {
+			input.Prompt = ""
+			input.SetWidth(max(1, width-21))
+			input.SetCursor(input.Position())
 			value = input.View()
 		} else {
 			value = calendarEditSingleLine(value)
@@ -3866,17 +3764,6 @@ func (m *Model) renderCalendarEditField(label string, field calendarEditField, v
 		value = "--"
 	}
 	labelText := calendarFit(label+":", 13)
-	if width < 96 {
-		valueW := width - ansi.StringWidth(prefix) - ansi.StringWidth(labelText) - 1
-		if valueW < 4 {
-			valueW = 4
-		}
-		line := prefix + labelText + " " + calendarFit(value, valueW)
-		if m.calendarEdit.Field == field {
-			return m.theme.Focus.SelectionActive.Style().Render(calendarFit(line, width))
-		}
-		return m.theme.Text.Primary.Style().Render(calendarFit(line, width))
-	}
 	cellW := width - ansi.StringWidth(prefix) - ansi.StringWidth(labelText) - 3
 	if cellW < 8 {
 		line := prefix + labelText + " " + calendarFit(value, 4)
@@ -4019,7 +3906,7 @@ func (m *Model) renderCalendarEditContactSuggestions(width int) string {
 }
 
 func (m *Model) renderCalendarEditSectionTitle(label string, width int) string {
-	return m.theme.Metadata.Label.Style().Render(calendarFit(label, width))
+	return m.theme.Severity.Info.Style().Bold(true).Render(calendarFit(label, width))
 }
 
 func (m *Model) renderCalendarEditValidationStatus(width int) string {

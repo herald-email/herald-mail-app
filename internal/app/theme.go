@@ -224,7 +224,7 @@ var inheritedTheme = Theme{
 	},
 	Chrome: ThemeChromeRoles{
 		TitleBar:     ThemeStyle{Bold: true, Reverse: true},
-		TabActive:    ThemeStyle{Bold: true, Reverse: true},
+		TabActive:    ThemeStyle{Foreground: lipgloss.Color("0"), Background: lipgloss.Color("6"), Bold: true},
 		TabInactive:  ThemeStyle{},
 		StatusBar:    ThemeStyle{Reverse: true},
 		HintBar:      ThemeStyle{},
@@ -322,9 +322,9 @@ var inheritedTheme = Theme{
 var heraldDarkTheme = Theme{
 	Name: "herald-dark",
 	Text: ThemeTextRoles{
-		Primary:  ThemeStyle{Foreground: lipgloss.Color("252")},
-		Muted:    ThemeStyle{Foreground: lipgloss.Color("244")},
-		Dim:      ThemeStyle{Foreground: lipgloss.Color("241")},
+		Primary:  ThemeStyle{Foreground: lipgloss.Color("252"), Background: lipgloss.Color("234")},
+		Muted:    ThemeStyle{Foreground: lipgloss.Color("245")},
+		Dim:      ThemeStyle{Foreground: lipgloss.Color("245")},
 		Disabled: ThemeStyle{Foreground: lipgloss.Color("241"), Faint: true},
 	},
 	Chrome: ThemeChromeRoles{
@@ -332,7 +332,7 @@ var heraldDarkTheme = Theme{
 		TabActive:    ThemeStyle{Foreground: lipgloss.Color("229"), Background: lipgloss.Color("57"), Bold: true},
 		TabInactive:  ThemeStyle{Foreground: lipgloss.Color("245")},
 		StatusBar:    ThemeStyle{Foreground: lipgloss.Color("252"), Background: lipgloss.Color("0")},
-		HintBar:      ThemeStyle{Foreground: lipgloss.Color("243"), Background: lipgloss.Color("235")},
+		HintBar:      ThemeStyle{Foreground: lipgloss.Color("250"), Background: lipgloss.Color("235")},
 		FormHelp:     ThemeStyle{Foreground: lipgloss.Color("252")},
 		TopSyncStrip: ThemeStyle{Foreground: lipgloss.Color("214"), Background: lipgloss.Color("0")},
 		TableHeader:  ThemeStyle{Foreground: lipgloss.Color("205"), Background: lipgloss.Color("235"), Bold: true},
@@ -347,7 +347,7 @@ var heraldDarkTheme = Theme{
 		VisualSelection:    ThemeStyle{Foreground: lipgloss.Color("229"), Background: lipgloss.Color("57")},
 	},
 	Metadata: ThemeMetadataRoles{
-		Label:   ThemeStyle{Foreground: lipgloss.Color("244")},
+		Label:   ThemeStyle{Foreground: lipgloss.Color("245")},
 		Sender:  ThemeStyle{Foreground: lipgloss.Color("86"), Bold: true},
 		Date:    ThemeStyle{Foreground: lipgloss.Color("245")},
 		Subject: ThemeStyle{Foreground: lipgloss.Color("214"), Bold: true},
@@ -427,9 +427,9 @@ var heraldDarkTheme = Theme{
 var heraldLightTheme = Theme{
 	Name: "herald-light",
 	Text: ThemeTextRoles{
-		Primary:  ThemeStyle{Foreground: lipgloss.Color("235")},
-		Muted:    ThemeStyle{Foreground: lipgloss.Color("244")},
-		Dim:      ThemeStyle{Foreground: lipgloss.Color("246")},
+		Primary:  ThemeStyle{Foreground: lipgloss.Color("235"), Background: lipgloss.Color("255")},
+		Muted:    ThemeStyle{Foreground: lipgloss.Color("240")},
+		Dim:      ThemeStyle{Foreground: lipgloss.Color("241")},
 		Disabled: ThemeStyle{Foreground: lipgloss.Color("250"), Faint: true},
 	},
 	Chrome: ThemeChromeRoles{
@@ -452,9 +452,9 @@ var heraldLightTheme = Theme{
 		VisualSelection:    ThemeStyle{Foreground: lipgloss.Color("255"), Background: lipgloss.Color("31")},
 	},
 	Metadata: ThemeMetadataRoles{
-		Label:   ThemeStyle{Foreground: lipgloss.Color("244")},
+		Label:   ThemeStyle{Foreground: lipgloss.Color("240")},
 		Sender:  ThemeStyle{Foreground: lipgloss.Color("25"), Bold: true},
-		Date:    ThemeStyle{Foreground: lipgloss.Color("244")},
+		Date:    ThemeStyle{Foreground: lipgloss.Color("240")},
 		Subject: ThemeStyle{Foreground: lipgloss.Color("235"), Bold: true},
 		Tag:     ThemeStyle{Foreground: lipgloss.Color("90"), Bold: true},
 		Action:  ThemeStyle{Foreground: lipgloss.Color("130"), Bold: true},
@@ -499,9 +499,9 @@ var heraldLightTheme = Theme{
 		StatusWarning:    ThemeStyle{Foreground: lipgloss.Color("130")},
 		StatusError:      ThemeStyle{Foreground: lipgloss.Color("160")},
 		AITitle:          ThemeStyle{Foreground: lipgloss.Color("29"), Bold: true},
-		AILabel:          ThemeStyle{Foreground: lipgloss.Color("244")},
+		AILabel:          ThemeStyle{Foreground: lipgloss.Color("240")},
 		AIToggleActive:   ThemeStyle{Foreground: lipgloss.Color("255"), Background: lipgloss.Color("25")},
-		AIToggleInactive: ThemeStyle{Foreground: lipgloss.Color("244")},
+		AIToggleInactive: ThemeStyle{Foreground: lipgloss.Color("240")},
 		AIAction:         ThemeStyle{Foreground: lipgloss.Color("235"), Background: lipgloss.Color("253")},
 		AIAccept:         ThemeStyle{Foreground: lipgloss.Color("255"), Background: lipgloss.Color("28")},
 		AIDiscard:        ThemeStyle{Foreground: lipgloss.Color("240"), Background: lipgloss.Color("253")},
@@ -520,7 +520,7 @@ var heraldLightTheme = Theme{
 	},
 	Rules: ThemeRuleRoles{
 		Title:      ThemeStyle{Foreground: lipgloss.Color("25"), Bold: true},
-		Note:       ThemeStyle{Foreground: lipgloss.Color("244")},
+		Note:       ThemeStyle{Foreground: lipgloss.Color("240")},
 		Selected:   ThemeStyle{Foreground: lipgloss.Color("255"), Background: lipgloss.Color("25")},
 		DryRun:     ThemeStyle{Foreground: lipgloss.Color("255"), Background: lipgloss.Color("25")},
 		Row:        ThemeStyle{Foreground: lipgloss.Color("235")},
