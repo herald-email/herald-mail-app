@@ -476,7 +476,7 @@ func TestTimelineReadingFirstColumnsPrioritizeSenderAndSubject(t *testing.T) {
 			t.Fatalf("Timeline columns should not include %q: %#v", removed, tableColumnTitles(m.timelineTable.Columns()))
 		}
 	}
-	for _, want := range []string{"✓", "Sender", "Subject", "When", "Tag"} {
+	for _, want := range []string{"✓", "Sender", "Subject", "When", "AI tag"} {
 		if !hasColumnTitle(m.timelineTable.Columns(), want) {
 			t.Fatalf("wide Timeline columns should include %q: %#v", want, tableColumnTitles(m.timelineTable.Columns()))
 		}

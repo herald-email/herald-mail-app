@@ -867,6 +867,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete immediately"),
 			m.commandHelpEntry("timeline", CommandMailArchiveCurrent, "archive immediately"),
 			m.commandHelpEntry("timeline", CommandMailMove, "move to a folder"),
+			m.commandHelpEntry("timeline", CommandMailLabels, "edit provider labels on highlighted mail"),
 			{"* / " + m.commandHelpKey("timeline", CommandMailReclassify), "star or re-classify"},
 		}
 		if hasUnsub {
@@ -906,6 +907,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete highlighted or selected mail immediately"),
 		m.commandHelpEntry("timeline", CommandMailArchiveCurrent, "archive highlighted or selected mail immediately"),
 		m.commandHelpEntry("timeline", CommandMailMove, "move highlighted or selected mail to a folder"),
+		m.commandHelpEntry("timeline", CommandMailLabels, "edit provider labels; keep Inbox unchanged"),
 		{"Enter", "expand a thread or open an email preview"},
 		{"Space", "select highlighted messages"},
 		{"Shift+Up / Shift+Down", "toggle Timeline selection when supported"},

@@ -645,3 +645,9 @@ Calendar collection metadata will carry the provider's timezone through source d
 - [x] Add `CalendarCollection.TimeZone` and a backward-compatible `calendar_collections.timezone` column with an empty default for existing collections.
 - [x] Populate Google calendar-list `timeZone` and CalDAV calendar timezone metadata; retain account/source scoping in cache queries.
 - [x] Use valid selected-calendar metadata for creation, falling back to local time when unavailable; preserve saved event zones on edits.
+
+## Provider mail labels — UI review #90
+An optional MailLabelBackend capability retrieves current user-label memberships and applies explicit label ID deltas to a scoped MessageRef. Gmail owns label identity and current state; the UI does not infer membership from cached folders or overwrite unrelated labels.
+
+- [x] Route label reads and mutations through LocalBackend and MultiBackend to the owning source; the synthetic demo implements the same contract.
+- [x] Keep user-label changes separate from MoveEmail, AI classifications and system labels such as INBOX, UNREAD and STARRED. Unsupported transports expose a bounded explanation; label creation/rename/deletion controls are not advertised.

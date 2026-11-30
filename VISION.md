@@ -1092,3 +1092,9 @@ Starred state should stand out without shifting sender alignment or relying sole
 
 - [x] Reserve stable read/star marker cells and show a textual Starred cue in message details.
 - [x] Add a saved Mail symbols and emoji toggle with ASCII marker/attachment/thread fallbacks and grapheme-aware subject truncation.
+
+## Provider labels — UI review #90
+Mail provider labels represent multiple mailbox memberships independently of AI tags. The label picker preserves Inbox membership and changes only labels explicitly toggled by the user.
+
+- [x] Show provider label memberships in a dedicated picker with filtering and multiple toggles, distinct from AI tags.
+- [x] Apply user-label deltas through scoped Gmail/local/multi-account backends, with unsupported-provider feedback and no implicit move.

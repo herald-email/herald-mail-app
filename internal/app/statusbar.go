@@ -516,6 +516,9 @@ func (m *Model) rawKeyHints(chrome ChromeState) string {
 }
 
 func (m *Model) keyHintRows(width int, chrome ChromeState) []string {
+	if m.mailLabels != nil {
+		return wrapChromeSegments(m.mailLabels.hints(), max(1, width-2), 2)
+	}
 	if width <= 0 {
 		width = 80
 	}

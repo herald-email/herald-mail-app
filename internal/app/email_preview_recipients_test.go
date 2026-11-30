@@ -55,7 +55,7 @@ func TestTimelineSplitPreviewShowsLoadedToAndCcHeaders(t *testing.T) {
 
 	rendered := stripANSI(m.renderEmailPreview())
 
-	requireHeaderOrder(t, rendered, "From:", "To:", "Cc:", "Date:", "Subj:", "Tags:", "Actions:")
+	requireHeaderOrder(t, rendered, "From:", "To:", "Cc:", "Date:", "Subj:", "AI tags:", "Actions:")
 	for _, want := range []string{
 		"To: Rowan Finch <demo@demo.local>, Rae Stone <rae@cobalt-works.example>",
 		"Cc: Hiring Panel <panel@cobalt-works.example>",
@@ -162,7 +162,7 @@ func TestTimelineFullScreenPreviewShowsLoadedToAndCcHeaders(t *testing.T) {
 
 	rendered := stripANSI(m.renderFullScreenEmail())
 
-	requireHeaderOrder(t, rendered, "From:", "To:", "Cc:", "Date:", "Subj:", "Tags:", "Actions:")
+	requireHeaderOrder(t, rendered, "From:", "To:", "Cc:", "Date:", "Subj:", "AI tags:", "Actions:")
 	if !strings.Contains(rendered, "To: Rowan Finch <demo@demo.local>, Rae Stone <rae@cobalt-works.example>") {
 		t.Fatalf("expected full-screen preview To header, got:\n%s", rendered)
 	}

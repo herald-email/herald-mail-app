@@ -3091,3 +3091,12 @@ Starred state needs a stable marker and a textual cue even when decorative glyph
 - [ ] Theme Selection offers a default-on Mail symbols and emoji toggle; off persists through reload and palette changes and replaces decorative mail markers with ASCII text.
 - [ ] Attachment/thread markers and subject truncation honor terminal-cell width and grapheme boundaries; verify both modes at narrow widths with selection and starring unchanged.
 - [ ] Verify TUI/SSH/MCP, repeated resize recovery and image gates. Do not claim font support based on an unreliable automatic guess; the user's toggle is authoritative.
+
+## TC-UI-90 — Provider labels without moving mail
+Provider labels must be distinct from AI classification and support multiple memberships without changing Inbox state. Unsupported backends must explain the limitation instead of offering a misleading move operation.
+
+- [x] Open Labels for a Gmail message; show existing user labels and checked memberships, separately from AI tags.
+- [x] Toggle multiple user labels, save once, and verify only the selected label additions/removals reach Gmail; Inbox, read/star state and unrelated labels stay unchanged.
+- [x] Cancel without mutations; show loading, empty, error and retry states; reject system-label mutation and mixed-account ambiguity.
+- [x] Use stable mail.labels command routing and help in every keyboard profile; label-filter text remains literal.
+- [x] Verify demo at 220×50, 80×24 and 50×15 with resize recovery, plus provider HTTP fixtures and SSH/MCP regression checks.

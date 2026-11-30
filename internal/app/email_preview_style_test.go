@@ -29,7 +29,7 @@ func TestRenderPreviewHeaderLines_StylesMetadataWithoutChangingText(t *testing.T
 		"From: Tech Weekly <newsletter@techweekly.example>",
 		"Date: Wed, Apr 22, 2026 at 11:39 AM",
 		"Subj: This Week in Tech",
-		"Tags: news",
+		"AI tags: news",
 		"Actions: u unsubscribe  U now  H hide future mail",
 	} {
 		if !strings.Contains(stripped, want) {

@@ -174,7 +174,7 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 		renderPreviewHeaderLine("Date:", formatPreviewHeaderDate(email.Date), innerW, styles, styles.date),
 		renderPreviewHeaderLine("Subj:", email.Subject, innerW, styles, styles.subj),
 	)
-	lines = append(lines, renderPreviewHeaderWrapped("Tags:", previewTagText(category), innerW, styles, styles.tag)...)
+	lines = append(lines, renderPreviewHeaderWrapped("AI tags:", previewTagText(category), innerW, styles, styles.tag)...)
 	lines = append(lines, renderPreviewHeaderWrapped("Actions:", previewActionText(hasUnsubscribe, calendarBodyHasInvitation(body)), innerW, styles, styles.action)...)
 	if strings.TrimSpace(loadTag) != "" {
 		lines = append(lines, renderPreviewHeaderLine("Load:", loadTag, innerW, styles, styles.date))
