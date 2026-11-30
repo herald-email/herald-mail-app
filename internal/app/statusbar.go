@@ -531,6 +531,7 @@ func (m *Model) keyHintRows(width int, chrome ChromeState) []string {
 	}
 	if layer := m.activeModifierHintLayer(); layer != modifierHintNone {
 		hints = m.modifierHintText(layer, chrome, hints)
+		return wrapModifierSegments(hints, width-2, 2)
 	}
 	return wrapChromeSegments(hints, width-2, 2)
 }

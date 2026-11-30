@@ -21,6 +21,7 @@ func modifierHintTimelineModel(t *testing.T) *Model {
 
 func TestModifierHintPressReleaseSwitchesShiftLayer(t *testing.T) {
 	m := modifierHintTimelineModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 220, Height: 50})
 
 	model, _ := m.Update(tea.KeyboardEnhancementsMsg{Flags: ansi.KittyReportEventTypes})
 	m = model.(*Model)
@@ -73,7 +74,7 @@ func TestModifierHintAltLayerKeepsDefaultHintsWithNotice(t *testing.T) {
 	m = model.(*Model)
 
 	hints := stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "Alt+1/2/3/4: tabs", "?: help", "Ctrl+N: new")
+	requireHintSegments(t, hints, "[Alt]", "Alt+1: Timeline", "Alt+R: refresh", "?: help", "Esc: back")
 }
 
 func TestModifierHintAltLayerDoesNotAdvertiseAltLForLogs(t *testing.T) {
@@ -84,32 +85,22 @@ func TestModifierHintAltLayerDoesNotAdvertiseAltLForLogs(t *testing.T) {
 	m = model.(*Model)
 
 	hints := stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "L: close logs", "esc: close logs")
+	requireHintSegments(t, hints, "[Alt]", "Esc: back", "?: help")
 	if strings.Contains(hints, "alt+l") {
 		t.Fatalf("alt layer should not advertise removed alt+l log shortcut, got:\n%s", hints)
 	}
 }
 
-func TestModifierHintLayerPrecedenceIsDeterministic(t *testing.T) {
+func TestModifierHintCombinationsKeepEveryHeldModifier(t *testing.T) {
 	m := modifierHintTimelineModel(t)
-
-	model, _ := m.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModShift | tea.ModAlt | tea.ModCtrl})
-	m = model.(*Model)
-
+	m.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl | tea.ModAlt | tea.ModShift})
 	hints := stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "Ctrl+N: new", "Ctrl+R: reply")
-	if strings.Contains(hints, "Alt+1/2/3/4: tabs") || strings.Contains(hints, "Shift+Del: delete now") {
-		t.Fatalf("ctrl should win over alt and shift layers, got:\n%s", hints)
+	requireHintSegments(t, hints, "[Ctrl+Alt+Shift]", "No matching actions", "?: help", "Esc: back")
+	if strings.Contains(hints, "Ctrl+N: new") {
+		t.Fatal("combined layer advertised a Ctrl-only action")
 	}
-
-	model, _ = m.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModShift | tea.ModAlt})
-	m = model.(*Model)
-
-	hints = stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "Alt+1/2/3/4: tabs")
-	if strings.Contains(hints, "Shift+Del: delete now") {
-		t.Fatalf("alt should win over shift layer, got:\n%s", hints)
-	}
+	m.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl | tea.ModShift})
+	requireHintSegments(t, stripANSI(m.renderKeyHints()), "[Ctrl+Shift]", "Ctrl+Shift+R: reply all")
 }
 
 func TestModifierHintCtrlSearchLayerShowsOnlyExistingActions(t *testing.T) {
@@ -121,7 +112,7 @@ func TestModifierHintCtrlSearchLayerShowsOnlyExistingActions(t *testing.T) {
 	m = model.(*Model)
 
 	hints := stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "ctrl+i: server search", "ctrl+c: quit")
+	requireHintSegments(t, hints, "Ctrl+I: server search", "Ctrl+C: quit", "F12: help", "Esc: back")
 	if strings.Contains(hints, "ctrl+s") || strings.Contains(hints, "no-op") {
 		t.Fatalf("ctrl search layer should only show existing actions, got:\n%s", hints)
 	}
@@ -143,7 +134,7 @@ func TestModifierHintCtrlCalendarLayerShowsCalendarActions(t *testing.T) {
 	m = model.(*Model)
 
 	hints := stripANSI(m.renderKeyHints())
-	requireHintSegments(t, hints, "ctrl+c: quit", "ctrl+r: refresh", "ctrl+u/d: page")
+	requireHintSegments(t, hints, "Ctrl+C: quit", "Ctrl+R: refresh", "Ctrl+N: new", "Ctrl+U: page up", "Ctrl+D: page down")
 	if strings.TrimSpace(hints) == "ctrl+c: quit" {
 		t.Fatalf("calendar ctrl layer should not collapse to quit only, got:\n%s", hints)
 	}

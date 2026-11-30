@@ -1044,3 +1044,9 @@ Saved drafts should be easy to resume while retaining a separate preview path. P
 Mail and Calendar use shared command identities and profile-aware primary shortcuts so moving between them does not require relearning common actions. Existing navigation and editor input remain intact.
 
 - [x] Share New, Edit, confirmed Delete, Refresh, Next panel and Back routing with resolver-generated hints and help across Mail and Calendar.
+
+## Modifier footer completeness
+
+Holding modifiers should reveal relevant available actions while keeping navigation and help visible. The footer should explain combined modifiers and overflow instead of looking incomplete.
+
+- [x] Derive browse modifier hints from active resolver bindings, retain Help/Back, show combined modifiers and hidden-action counts, and verify protocol press/release/timeout recovery.

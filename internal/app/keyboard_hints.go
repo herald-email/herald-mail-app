@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 type keyDisplayStyle int
@@ -258,7 +257,7 @@ func displayHelpKeyPart(part string) string {
 	case "right":
 		return "Right"
 	}
-	if len(part) == 2 && (part[0] == 'f' || part[0] == 'F') && unicode.IsDigit(rune(part[1])) {
+	if isFunctionHelpKey(strings.ToLower(part)) {
 		return strings.ToUpper(part)
 	}
 	return part

@@ -737,6 +737,7 @@ type Model struct {
 	helpSearch                string
 	keyEventTypes             bool
 	activeHintMods            tea.KeyMod
+	heldHintKeys              map[rune]tea.KeyMod
 	modifierHintMods          tea.KeyMod
 	modifierHintFallbackToken int
 	windowWidth               int
@@ -2528,6 +2529,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyboardEnhancementsMsg:
 		m.keyEventTypes = msg.SupportsEventTypes()
+		return m, nil
+
+	case tea.BlurMsg:
+		m.clearModifierHints()
 		return m, nil
 
 	case tea.KeyReleaseMsg:
