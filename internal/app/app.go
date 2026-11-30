@@ -495,6 +495,7 @@ type ContactMemoryDossierMsg struct {
 
 // ThreadMemoryDossierMsg carries a read-only Herald Memories dossier for a timeline preview thread.
 type ThreadMemoryDossierMsg struct {
+	Ref       models.MessageRef
 	Token     int
 	MessageID string
 	Subject   string
@@ -930,6 +931,7 @@ type Model struct {
 	previewPrewarmWarmed     int
 	previewPrewarmSkipped    int
 	threadMemoryDossier      memory.Dossier
+	threadMemoryExpanded     bool
 	threadMemoryLoading      bool
 	threadMemoryError        string
 	threadMemoryToken        int
@@ -1026,8 +1028,10 @@ type Model struct {
 	imagePreviewLinks           *imagePreviewServer
 
 	// General status message (shown briefly after actions like settings save)
-	statusMessage string
-	quitDeadline  time.Time
+	statusMessage   string
+	statusObserved  string
+	statusExpiresAt time.Time
+	quitDeadline    time.Time
 
 	pendingPreviewCacheReclaim  bool
 	previewCacheReclaimPolicy   string
@@ -1932,6 +1936,7 @@ func (m *Model) Init() tea.Cmd {
 			m.listenForRuleResult(),
 			m.importAppleContacts(),
 			draftSaveTick(),
+			transientStatusTick(),
 			m.calendarClockTick(),
 			startupAIWarning,
 		)
@@ -1945,6 +1950,7 @@ func (m *Model) Init() tea.Cmd {
 		m.listenForRuleResult(),
 		m.importAppleContacts(),
 		draftSaveTick(),
+		transientStatusTick(),
 		m.calendarClockTick(),
 		startupAIWarning,
 	)
@@ -2075,6 +2081,9 @@ func purgeAccountCacheFromBackend(b backend.Backend, accountID models.AccountID,
 
 // update handles app events; Update also schedules background image styling.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(transientStatusTickMsg); ok {
+		return m, transientStatusTick()
+	}
 	if expired, ok := msg.(quitConfirmationExpiredMsg); ok {
 		if m.quitDeadline.Equal(expired.deadline) {
 			m.quitDeadline = time.Time{}

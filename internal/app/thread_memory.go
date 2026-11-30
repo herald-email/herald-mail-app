@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 )
 
 func (m *Model) resetTimelineThreadMemoryDossier() {
+	m.threadMemoryExpanded = false
 	m.threadMemoryToken++
 	m.threadMemoryDossier = memory.Dossier{}
 	m.threadMemoryLoading = false
@@ -44,6 +46,7 @@ func (m *Model) loadTimelineThreadMemoryDossier(email *models.EmailData) tea.Cmd
 		m.resetTimelineThreadMemoryDossier()
 		return nil
 	}
+	m.threadMemoryExpanded = false
 	m.threadMemoryToken++
 	token := m.threadMemoryToken
 	m.threadMemoryDossier = memory.Dossier{}
@@ -51,13 +54,34 @@ func (m *Model) loadTimelineThreadMemoryDossier(email *models.EmailData) tea.Cmd
 	m.threadMemoryError = ""
 	m.threadMemoryMessageID = email.MessageID
 	m.threadMemorySubject = subject
+	selected := *email
+	threadIDs := map[string]bool{}
+	addIDs := func(value string) {
+		for _, id := range strings.Fields(value) {
+			threadIDs[strings.Trim(id, "<>")] = true
+		}
+	}
+	addIDs(selected.MessageID)
+	addIDs(selected.InReplyTo)
+	addIDs(selected.References)
+	selectedRef := selected.MessageRef().WithDefaults()
+	for _, candidate := range m.timeline.emails {
+		if candidate != nil && selected.ProviderThreadID != "" && candidate.ProviderThreadID == selected.ProviderThreadID && candidate.MessageRef().WithDefaults().SourceID == selectedRef.SourceID && candidate.MessageRef().WithDefaults().AccountID == selectedRef.AccountID {
+			addIDs(candidate.MessageID)
+		}
+	}
 	return func() tea.Msg {
 		ctx := context.Background()
-		memories, err := searchThreadDossierMemories(ctx, source, subject, settings)
+		memories, err := searchThreadDossierMemories(ctx, source, subject, settings, threadIDs)
+		memories = filterPreviewThreadMemories(memories, selectedRef, threadIDs)
+		if len(memories) > 12 {
+			memories = memories[:12]
+		}
 		dossier := memory.BuildThreadDossier(subject, memories, settings, time.Now())
 		return ThreadMemoryDossierMsg{
 			Token:     token,
-			MessageID: email.MessageID,
+			MessageID: selected.MessageID,
+			Ref:       selectedRef,
 			Subject:   subject,
 			Dossier:   dossier,
 			Err:       err,
@@ -65,7 +89,7 @@ func (m *Model) loadTimelineThreadMemoryDossier(email *models.EmailData) tea.Cmd
 	}
 }
 
-func searchThreadDossierMemories(ctx context.Context, source contactMemorySource, subject string, settings memory.Settings) ([]memory.Memory, error) {
+func searchThreadDossierMemories(ctx context.Context, source contactMemorySource, subject string, settings memory.Settings, threadIDs map[string]bool) ([]memory.Memory, error) {
 	subject = threadDossierSubject(subject)
 	if source == nil || subject == "" {
 		return nil, nil
@@ -75,6 +99,19 @@ func searchThreadDossierMemories(ctx context.Context, source contactMemorySource
 	queries := []memory.Query{
 		{Topic: subject, MinConfidence: minConfidence, Limit: limit},
 		{Text: subject, MinConfidence: minConfidence, Limit: limit},
+	}
+	ids := make([]string, 0, len(threadIDs))
+	for id := range threadIDs {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) > 32 {
+		ids = ids[:32]
+	}
+	for _, id := range ids {
+		queries = append(queries, memory.Query{Text: id, MinConfidence: minConfidence, Limit: limit})
 	}
 	seen := make(map[string]bool)
 	out := make([]memory.Memory, 0)
@@ -99,9 +136,6 @@ func searchThreadDossierMemories(ctx context.Context, source contactMemorySource
 		}
 	}
 	memory.SortMemoriesNewestFirst(out)
-	if len(out) > limit {
-		out = out[:limit]
-	}
 	return out, nil
 }
 
@@ -132,22 +166,22 @@ func (m *Model) timelineThreadMemoryDossierLines(width, maxLines int) []string {
 	dimStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
 	normalStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Primary.ForegroundColor())
 	if m.threadMemoryLoading {
-		return []string{
-			boldStyle.Render(truncateVisual("Herald Memories", width)),
-			dimStyle.Render(truncateVisual("  Loading thread memory...", width)),
-		}
+		return []string{dimStyle.Render(truncateVisual("Memories: loading...", width))}
 	}
 	if m.threadMemoryError != "" {
 		return []string{
-			boldStyle.Render(truncateVisual("Herald Memories", width)),
-			dimStyle.Render(truncateVisual("  Memories unavailable: "+m.threadMemoryError, width)),
+			dimStyle.Render(truncateVisual("Memories unavailable: "+m.threadMemoryError, width)),
 		}
 	}
 	dossier := m.threadMemoryDossier
 	if !contactMemoryDossierHasContent(dossier) {
 		return nil
 	}
-	lines := []string{boldStyle.Render(truncateVisual("Herald Memories", width))}
+	hint := m.commandHint("timeline", CommandPreviewMemoryToggle, "expand")
+	if !m.threadMemoryExpanded {
+		return []string{dimStyle.Render(truncateVisual("Memories · "+hint, width))}
+	}
+	lines := []string{boldStyle.Render(truncateVisual("Herald Memories · "+m.commandHint("timeline", CommandPreviewMemoryToggle, "collapse"), width))}
 	if dossier.Subject != "" {
 		lines = append(lines, normalStyle.Render(truncateVisual("  Thread: "+dossier.Subject, width)))
 	}
@@ -167,4 +201,32 @@ func (m *Model) timelineThreadMemoryDossierLines(width, maxLines int) []string {
 		return lines[:maxLines]
 	}
 	return lines
+}
+
+// Preview context needs concrete thread evidence; similar subjects are not
+// proof that two messages (or their accounts) belong together.
+func filterPreviewThreadMemories(items []memory.Memory, selected models.MessageRef, threadIDs map[string]bool) []memory.Memory {
+	var out []memory.Memory
+	for _, item := range items {
+		var evidence []memory.Evidence
+		foreignAccount := false
+		for _, e := range item.Evidence {
+			if e.SourceType != memory.SourceEmail && e.SourceType != memory.SourceSentEmail {
+				continue
+			}
+			ref := (models.MessageRef{SourceID: models.SourceID(e.SourceID), AccountID: models.AccountID(e.AccountID)}).WithDefaults()
+			if ref.SourceID != selected.SourceID || ref.AccountID != selected.AccountID {
+				foreignAccount = true
+				continue
+			}
+			if (e.LocalID != "" && e.LocalID == selected.LocalID) || (strings.TrimSpace(e.MessageID) != "" && threadIDs[strings.Trim(strings.TrimSpace(e.MessageID), "<>")]) {
+				evidence = append(evidence, e)
+			}
+		}
+		if len(evidence) > 0 && !foreignAccount {
+			item.Evidence = evidence
+			out = append(out, item)
+		}
+	}
+	return out
 }

@@ -71,6 +71,7 @@ const (
 
 	CommandPreviewRevealRemoteImages = "preview.reveal_remote_images"
 	CommandPreviewPrint              = "preview.print"
+	CommandPreviewMemoryToggle       = "preview.memory_toggle"
 
 	CommandFieldInsert        = "field.insert"
 	CommandFieldAppend        = "field.append"
@@ -145,6 +146,7 @@ var commandCatalog = map[string]struct{}{
 	CommandTimelineSortCycle:         {},
 	CommandPreviewRevealRemoteImages: {},
 	CommandPreviewPrint:              {},
+	CommandPreviewMemoryToggle:       {},
 
 	CommandFieldInsert:        {},
 	CommandFieldAppend:        {},
@@ -390,6 +392,7 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add("timeline", keyboardModeNormal, "O", CommandTimelineSortCycle)
 	add("timeline", keyboardModeNormal, "o", CommandPreviewRevealRemoteImages)
 	add("timeline", keyboardModeNormal, "p", CommandPreviewPrint)
+	add("timeline", keyboardModeNormal, "alt+m", CommandPreviewMemoryToggle)
 	add("timeline", keyboardModeNormal, "/", CommandHelpSearch)
 	add("timeline", keyboardModeNormal, "ctrl+k", CommandHelpSearch)
 
@@ -558,6 +561,8 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "O"
 	case CommandPreviewRevealRemoteImages:
 		return remoteImageRevealCommandKey
+	case CommandPreviewMemoryToggle:
+		return "alt+m"
 	case CommandPreviewPrint:
 		return "p"
 	case CommandLogsToggle:

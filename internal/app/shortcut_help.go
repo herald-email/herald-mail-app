@@ -822,6 +822,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		entries = append(entries, m.commandHelpEntry("timeline", CommandMailHideFuture, "hide future mail"))
 		entries = append(entries,
 			m.commandHelpEntry("timeline", CommandPreviewRevealRemoteImages, "reveal linked remote images in this message"),
+			m.commandHelpEntry("timeline", CommandPreviewMemoryToggle, "expand or collapse related memory context"),
 			shortcutHelpEntry{"z", "toggle full-screen preview"},
 			shortcutHelpEntry{"v / y / Y", "visual selection and copy"},
 			shortcutHelpEntry{"Esc", "close preview"},
