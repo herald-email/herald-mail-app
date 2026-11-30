@@ -2243,6 +2243,16 @@ This case covers the provider-backed event creation and deletion slice plus the 
 - Daemon and MCP create/update/delete tools route through the same scoped mutation semantics as the TUI.
 - At `50x15`, the minimum-size guard appears instead of clipped create/edit/delete chrome, and resizing larger restores the same modal state.
 
+### TC-38U.1 — Selection after calendar deletion (#99)
+
+Deletion must leave the visible schedule, drawer and next mutation target on the same event. This guards against a hidden event elsewhere in the loaded date range becoming the next edit/delete target.
+
+- [ ] In Day, Week and 3-Day, delete the second of two visible events with an unrelated later event also loaded; confirm the remaining visible event owns the drawer and next Edit/Delete.
+- [ ] Delete the last visible event; confirm the drawer clears and Enter/Edit/Delete do not target the unrelated event.
+- [ ] Delete an earlier event while another event is selected; preserve the selected identity despite list index shifts.
+- [ ] Preserve search-result selection, read-only checks, provider-failure behavior and confirmation requirements.
+- [ ] Verify demo TUI and SSH at 220×50, 80×24 and 50×15; verify MCP mutation regression coverage.
+
 ### TC-38M — Calendar mutation conflict and recurrence-scope safety
 
 This case covers the next provider-backed mutation hardening slice. It proves stale provider revisions and unsupported recurrence scopes fail visibly without rewriting cached calendar state or silently applying a broader recurrence edit than the user requested.
