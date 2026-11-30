@@ -21,31 +21,61 @@ const (
 	modifierHintAlt
 )
 
+func (m *Model) clearModifierHints() {
+	m.activeHintMods = 0
+	m.modifierHintMods = 0
+	m.heldHintKeys = nil
+	m.modifierHintFallbackToken++
+}
+
 func (m *Model) handleModifierHintPress(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if mod, ok := modifierKeyMod(msg.Code); ok {
+		if m.heldHintKeys == nil {
+			m.heldHintKeys = map[rune]tea.KeyMod{}
+		}
+		m.heldHintKeys[msg.Code] = mod
 		m.activeHintMods |= mod
 		m.modifierHintMods = 0
+		m.modifierHintFallbackToken++
 		return nil, true
 	}
-
 	mods := hintRelevantMods(msg.Mod)
-	if mods == 0 {
-		m.modifierHintMods = 0
-		return nil, false
+	// A subsequent key's reported modifiers repair a missed release event.
+	for code, mod := range m.heldHintKeys {
+		if !mods.Contains(mod) {
+			delete(m.heldHintKeys, code)
+		}
 	}
-
+	m.activeHintMods = 0
+	for _, mod := range m.heldHintKeys {
+		m.activeHintMods |= mod
+	}
 	m.modifierHintMods = mods
 	m.modifierHintFallbackToken++
+	if mods == 0 {
+		return nil, false
+	}
 	token := m.modifierHintFallbackToken
-	return tea.Tick(modifierHintFallbackDuration, func(time.Time) tea.Msg {
-		return modifierHintExpiredMsg{Token: token}
-	}), false
+	return tea.Tick(modifierHintFallbackDuration, func(time.Time) tea.Msg { return modifierHintExpiredMsg{Token: token} }), false
 }
 
 func (m *Model) handleModifierHintRelease(msg tea.KeyReleaseMsg) {
-	if mod, ok := modifierKeyMod(msg.Key().Code); ok {
-		m.activeHintMods &^= mod
+	if _, ok := modifierKeyMod(msg.Key().Code); ok {
+		delete(m.heldHintKeys, msg.Key().Code)
+		m.activeHintMods = 0
+		for _, mod := range m.heldHintKeys {
+			m.activeHintMods |= mod
+		}
+		m.modifierHintMods = 0
+		m.modifierHintFallbackToken++
 	}
+}
+
+func (m *Model) activeModifierMods() tea.KeyMod {
+	if mods := hintRelevantMods(m.activeHintMods); mods != 0 {
+		return mods
+	}
+	return hintRelevantMods(m.modifierHintMods)
 }
 
 func (m *Model) activeModifierHintLayer() modifierHintLayer {
@@ -92,76 +122,37 @@ func modifierKeyMod(code rune) (tea.KeyMod, bool) {
 	}
 }
 
-func (m *Model) modifierHintText(layer modifierHintLayer, chrome ChromeState, defaultHints string) string {
-	if m.pendingDeleteConfirm || m.pendingUnsubscribe {
-		return defaultHints
+func (m *Model) modifierHintText(_ modifierHintLayer, chrome ChromeState, defaultHints string) string {
+	mods := m.activeModifierMods()
+	prefix := []string{"[" + modifierNames(mods) + "]", m.modifierHelpHint(), m.modifierBackHint()}
+	if m.pendingDeleteConfirm || m.pendingUnsubscribe || m.calendarDelete.Active || m.pendingComposeExitPrompt {
+		return joinHintSegments(append(prefix, defaultHints)...)
 	}
-	var segments []string
-	switch layer {
-	case modifierHintCtrl:
-		segments = m.ctrlModifierHintSegments(chrome)
-	case modifierHintAlt:
-		segments = m.altModifierHintSegments(chrome, defaultHints)
-	case modifierHintShift:
-		segments = m.shiftModifierHintSegments(chrome)
-	}
-	if len(segments) == 0 {
-		return defaultHints
-	}
-	return joinHintSegments(segments...)
-}
-
-func (m *Model) shiftModifierHintSegments(chrome ChromeState) []string {
-	if m.activeTab == tabCompose {
-		return []string{m.primaryTabShortcutHint(), "shift+tab: prev field", "esc: back"}
-	}
-	if m.showLogs {
-		return []string{"L: close logs", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit")}
-	}
-	if m.activeTab == tabContacts {
-		return []string{m.primaryTabShortcutHint(), "shift+tab: prev panel", "?: semantic", "esc: clear"}
-	}
-	if m.activeTab == tabMemories {
-		return []string{m.primaryTabShortcutHint(), "shift+tab: prev pane", "esc: clear/close"}
-	}
-	if m.activeTab == tabTimeline {
-		hasUnsubPreview := chrome.FocusedPanel == panelPreview &&
-			m.timeline.selectedEmail != nil &&
-			m.timeline.bodyMessageID == m.timeline.selectedEmail.MessageID &&
-			previewHasUnsubscribe(m.timeline.body)
-		if m.usesDefaultKeyboardProfile() {
-			segments := []string{"Shift+F6: previous panel", "Shift+Del: delete now", "Ctrl+Shift+R: reply all", "S: settings"}
-			if chrome.FocusedPanel == panelPreview {
-				segments = append(segments, "Y: copy all")
-				if hasUnsubPreview {
-					segments = append(segments, "U: unsubscribe now")
-				}
-				segments = append(segments, "H: hide future mail")
-			}
-			return segments
+	actions := m.activeModifierActions(chrome, defaultHints)
+	var matching []string
+	seen := map[string]bool{}
+	for _, action := range actions {
+		if keyModifierMask(action.Key)&mods != mods || mods == 0 {
+			continue
 		}
-		segments := []string{"shift+tab: prev panel", "shift+↑/↓: toggle", m.commandHint("timeline", CommandTimelineGroupCycle, "group"), m.commandHint("timeline", CommandTimelineSortCycle, "sort"), m.commandHint("timeline", CommandComposeNew, "compose"), "S: settings"}
-		if m.currentTimelineRowEmail() != nil || m.timeline.selectedEmail != nil {
-			unreadOrUnsub := "U: unread"
-			if hasUnsubPreview {
-				unreadOrUnsub = "U: unsubscribe now"
-			}
-			segments = append(segments, "R: reply all", "D: delete now", unreadOrUnsub, "F: forward", "T/A: re-classify")
+		text := displayShortcutKey(action.Key, keyDisplayHelp) + ": " + action.Desc
+		if !seen[text] {
+			matching = append(matching, text)
+			seen[text] = true
 		}
-		if chrome.FocusedPanel == panelPreview {
-			segments = append(segments, "Y: copy all", "H: hide future mail")
-		}
-		return segments
 	}
-	return nil
+	if len(matching) == 0 {
+		matching = append(matching, "No matching actions")
+	}
+	return joinHintSegments(append(prefix, matching...)...)
 }
 
 func (m *Model) ctrlModifierHintSegments(chrome ChromeState) []string {
 	if m.activeTab == tabCompose {
 		if m.composeAIReviewActive() {
-			return []string{"ctrl+enter: accept", "esc: discard", "tab: original/suggestion", "ctrl+z: undo", "ctrl+alt+c/b: CC/BCC", "ctrl+c: quit"}
+			return []string{"ctrl+enter: accept", "esc: discard", "tab: original/suggestion", "ctrl+z: undo", "ctrl+alt+c: show CC", "ctrl+alt+b: show BCC", "ctrl+c: quit"}
 		}
-		segments := []string{"Ctrl+Enter: send", "ctrl+s: send fallback", "ctrl+p: preview", "ctrl+x: editor", "ctrl+a: attach", "ctrl+alt+c/b: CC/BCC", "ctrl+k: AI prompt", "ctrl+j: subject", "ctrl+c: quit"}
+		segments := []string{"Ctrl+Enter: send", "ctrl+s: send fallback", "ctrl+p: preview", "ctrl+x: editor", "ctrl+a: attach", "ctrl+alt+c: show CC", "ctrl+alt+b: show BCC", "ctrl+k: AI prompt", "ctrl+j: subject", "ctrl+c: quit"}
 		if m.composeAIPanel && m.classifier == nil {
 			segments = append([]string{"AI disabled"}, segments...)
 		} else if m.composeAIPanel {
@@ -175,60 +166,11 @@ func (m *Model) ctrlModifierHintSegments(chrome ChromeState) []string {
 	if m.timeline.searchMode && m.activeTab == tabTimeline && m.timeline.searchFocus == timelineSearchFocusInput {
 		return []string{"ctrl+i: server search", "ctrl+c: quit"}
 	}
-	if m.activeTab == tabTimeline {
-		if m.usesDefaultKeyboardProfile() {
-			segments := []string{"Ctrl+N: new", "Ctrl+R: reply", "Ctrl+Shift+R: reply all", "Ctrl+F: forward", "Ctrl+K: search", "ctrl+c: quit", "ctrl+d/u: half-page"}
-			if m.timeline.quickRepliesReady || m.timeline.quickReplyOpen || chrome.FocusedPanel == panelPreview {
-				segments = append(segments, "ctrl+q: quick reply")
-			}
-			if m.currentTimelineDraftEmail() != nil {
-				segments = append(segments, "ctrl+s: send draft")
-			}
-			return segments
-		}
-		segments := []string{"ctrl+c: quit", "ctrl+r: refresh", "ctrl+d/u: half-page"}
-		if m.timeline.quickRepliesReady || m.timeline.quickReplyOpen || chrome.FocusedPanel == panelPreview {
-			segments = append(segments, "ctrl+q: quick reply")
-		}
-		if m.currentTimelineDraftEmail() != nil {
-			segments = append(segments, "ctrl+s: send draft")
-		}
-		return segments
-	}
-	if m.activeTab == tabContacts {
-		return []string{"ctrl+c: quit", "ctrl+r: refresh"}
-	}
-	if m.activeTab == tabMemories {
-		return []string{"ctrl+c: quit", "ctrl+r: refresh"}
-	}
 	if m.activeTab == tabCalendar {
-		if m.calendarEdit.Active {
-			return []string{"ctrl+c: quit", "ctrl+s: save", "ctrl+u: clear"}
-		}
 		if (m.calendarView == calendarViewSearch || m.calendarView == calendarViewCrossSearch) && !m.calendarDetailOpen {
 			return []string{"ctrl+c: quit", "ctrl+r: search", "ctrl+u: clear"}
 		}
-		if m.calendarDetailOpen || m.calendarMeetingPrepOpen || m.calendarTravelBufferOpen || m.calendarAISummaryOpen {
-			return []string{"ctrl+c: quit", "ctrl+r: refresh"}
-		}
-		return []string{"ctrl+c: quit", "ctrl+r: refresh", "ctrl+u/d: page"}
+
 	}
 	return []string{"ctrl+c: quit"}
-}
-
-func (m *Model) altModifierHintSegments(chrome ChromeState, defaultHints string) []string {
-	if m.showLogs {
-		return []string{"L: close logs", "esc: close logs"}
-	}
-	if m.showSettings {
-		return []string{"alt+enter: newline in text fields", defaultHints}
-	}
-	if m.usesDefaultKeyboardProfile() {
-		segments := []string{"Alt+1/2/3/4: tabs"}
-		if m.hasMultipleAccounts() {
-			segments = append(segments, "Alt+A: accounts")
-		}
-		return append(segments, defaultHints)
-	}
-	return []string{"alt: no actions here", defaultHints}
 }

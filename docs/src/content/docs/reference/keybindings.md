@@ -255,3 +255,12 @@ These IDs route to the active workspace. The historical serialized names remain 
 | Back in browse views | `browse.back` | `Esc` | `Esc` |
 
 Mail's `d` delete alias and Calendar's `d` Day action remain distinct. Bind shared IDs under `timeline` and `calendar` to customize each workspace; a global Refresh or panel binding also supplies the shared primary unless overridden locally. Enter resumes a focused draft, while Right previews it.
+
+## Modifier hints and editor Help
+
+The footer labels held Ctrl, Alt and Shift combinations and shows matching active bindings, including custom keys. Help and Back stay visible; `+N more` means additional actions do not fit in the two-row footer.
+
+- [x] Press `F12` for Help inside an editor or search field; `?` remains typed text there. Browse views retain `?` Help.
+- [x] Kitty event reporting supports modifier-only press/release. Terminals that report only modified keystrokes show a short-lived hint layer that expires after 1.2 seconds.
+- [x] Release restores the ordinary footer; focus loss or the next unmodified key clears stale modifier state after a missed release.
+- [x] Calendar Ctrl hints follow the selected profile: Ctrl+N creates in Default and navigates in Emacs. Existing-event editors show Ctrl+D delete; creation does not.

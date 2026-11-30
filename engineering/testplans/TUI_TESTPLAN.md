@@ -3023,3 +3023,13 @@ Mail and Calendar should expose the same primary New, Edit, Delete, Refresh, Nex
 - [ ] Enter/Right draft activation remains intact; Calendar n/e/D, Day d, and Emacs Ctrl+N navigation remain available without conflicts.
 - [ ] Footer, detail action labels and shortcut help use resolver keys; old custom command IDs continue to work.
 - [ ] Editor text, modal confirmation and search input are not intercepted by browse actions.
+
+### TC-UI-95 — Complete modifier footer
+
+Modifier hints must expose the active commands without losing navigation or silently hiding overflow. Protocol-aware modifier state must recover after release or legacy timeout without invoking actions.
+
+- [ ] Ctrl Calendar advertises the active profile's New binding; existing-event editor advertises Ctrl+D and Create omits it.
+- [ ] Ctrl/Alt/Shift combinations are labelled together and filtered against active bindings, including custom keys and profile conflicts.
+- [ ] Help and Back remain accessible; editor Help uses a non-text key and preserves typed question marks.
+- [ ] Two-row footer explicitly counts hidden actions at 80×24; 220×50 and minimum-size guard/recovery remain correct.
+- [ ] Kitty press/release and legacy modified-key timeout recover correctly; stale tokens and left/right modifier releases cannot clear newer/remaining state.

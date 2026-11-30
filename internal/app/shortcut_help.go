@@ -106,7 +106,10 @@ func (m *Model) handleShortcutHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 	if rawKey != key && key == "?" && m.shortcutAliasBelongsToTextInput() {
 		return m, nil, false
 	}
-	if key == "?" && !m.questionMarkBelongsToTextInput() {
+	// Function-key Help remains available in editors without stealing printable text.
+	command, boundHelp := m.scopedCommand(keyboardScopeGlobal, key)
+	functionHelp := boundHelp && command == CommandHelpOpen && isFunctionHelpKey(key)
+	if functionHelp || (key == "?" && !m.questionMarkBelongsToTextInput()) {
 		m.showHelp = true
 		m.helpScrollOffset = 0
 		m.helpSearchActive = false
@@ -503,6 +506,20 @@ func (m *Model) shortcutHelpContextTitle() string {
 		return "Logs"
 	case m.focusedPanel == panelChat && m.showChat:
 		return "Chat"
+	case m.activeTab == tabCalendar:
+		if m.calendarDelete.Active {
+			return "Calendar Delete Confirmation"
+		}
+		if m.calendarEdit.Active {
+			return "Calendar Editor"
+		}
+		if m.calendarDetailOpen {
+			return "Calendar Event Detail"
+		}
+		if m.calendarView == calendarViewSearch || m.calendarView == calendarViewCrossSearch {
+			return "Calendar Search"
+		}
+		return "Calendar"
 	case m.activeTab == tabCompose:
 		return "Compose"
 	case m.activeTab == tabContacts:
@@ -659,6 +676,15 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		sections = append(sections, m.composeShortcutHelpSection())
 	case m.activeTab == tabContacts:
 		sections = append(sections, m.contactsShortcutHelpSection())
+	case m.activeTab == tabCalendar && m.calendarEdit.Active:
+		entries := []shortcutHelpEntry{{"Ctrl+S", "save event"}, {"Ctrl+U", "clear field"}, {"Tab / Shift+Tab", "next or previous field"}, {"Enter", "open field picker"}, {"Esc", "cancel edit"}}
+		if !m.calendarEdit.Create {
+			entries = append([]shortcutHelpEntry{{"Ctrl+D", "delete event after confirmation"}}, entries...)
+		}
+		if m.calendarEdit.PickerMode != calendarEditPickerNone {
+			entries = []shortcutHelpEntry{{"Up / Down", "choose option"}, {"Enter", "apply option"}, {"Esc", "close picker"}}
+		}
+		sections = append(sections, shortcutHelpSection{"Event Editor", entries})
 	case m.activeTab == tabCalendar:
 		sections = append(sections, shortcutHelpSection{"Calendar", []shortcutHelpEntry{
 			m.commandHelpEntry("calendar", CommandCalendarToday, "return to the current local date (browse views)"),

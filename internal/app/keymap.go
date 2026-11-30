@@ -350,6 +350,7 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add(keyboardScopeGlobal, keyboardModeNormal, "ctrl+c", CommandAppQuit)
 	prefer(keyboardScopeGlobal, keyboardModeNormal, "q", CommandAppQuit)
 	add(keyboardScopeGlobal, keyboardModeNormal, "?", CommandHelpOpen)
+	add(keyboardScopeGlobal, keyboardModeNormal, "f12", CommandHelpOpen)
 	add(keyboardScopeGlobal, keyboardModeNormal, "S", CommandAppSettings)
 	prefer(keyboardScopeGlobal, keyboardModeNormal, "alt+r", CommandAppRefresh)
 	add(keyboardScopeGlobal, keyboardModeNormal, "ctrl+r", CommandAppRefresh)
