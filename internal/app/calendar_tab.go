@@ -980,6 +980,10 @@ func (m *Model) openCalendarEdit() {
 	if event == nil {
 		return
 	}
+	if reason := m.calendarMutationRestriction(event.Ref); reason != "" {
+		m.calendarStatus = reason
+		return
+	}
 	draft := models.NewCalendarEventEditDraft(*event)
 	m.calendarEdit = calendarEventEditState{
 		Active: true,
@@ -1000,7 +1004,7 @@ func (m *Model) openCalendarEdit() {
 	m.calendarAISummary = nil
 	m.calendarDetailOpen = true
 	m.calendarDetailLoading = false
-	m.calendarStatus = "Editing cached calendar event"
+	m.calendarStatus = "Editing event"
 }
 
 func (m *Model) openCalendarCreate() {
@@ -1400,6 +1404,11 @@ func (m *Model) saveCalendarEdit() tea.Cmd {
 	if !m.calendarEdit.Active || m.calendarEdit.Saving {
 		return nil
 	}
+	if reason := m.calendarMutationRestriction(m.calendarEdit.Draft.Ref); reason != "" {
+		m.calendarEdit.Error = reason
+		m.calendarStatus = reason
+		return nil
+	}
 	updated, err := m.calendarEdit.Draft.Apply(m.calendarEdit.Base)
 	if err != nil {
 		m.calendarEdit.Error = "Validation: " + err.Error()
@@ -1408,7 +1417,7 @@ func (m *Model) saveCalendarEdit() tea.Cmd {
 	}
 	mutation, ok := m.calendarMutationBackend()
 	if !ok {
-		m.calendarEdit.Error = "Save failed: calendar edit backend unavailable"
+		m.calendarEdit.Error = "Could not save: calendar editing is unavailable"
 		m.calendarStatus = m.calendarEdit.Error
 		return nil
 	}
@@ -1490,6 +1499,10 @@ func (m *Model) openCalendarDelete() {
 		m.calendarStatus = "No calendar event selected to delete"
 		return
 	}
+	if reason := m.calendarMutationRestriction(event.Ref); reason != "" {
+		m.calendarStatus = reason
+		return
+	}
 	ref := event.Ref.WithDefaults()
 	selected := *event
 	selected.Ref = ref
@@ -1517,9 +1530,14 @@ func (m *Model) deleteCalendarEvent() tea.Cmd {
 	if !m.calendarDelete.Active || m.calendarDelete.Deleting {
 		return nil
 	}
+	if reason := m.calendarMutationRestriction(m.calendarDelete.Ref); reason != "" {
+		m.calendarDelete.Error = reason
+		m.calendarStatus = reason
+		return nil
+	}
 	mutation, ok := m.calendarMutationBackend()
 	if !ok {
-		m.calendarDelete.Error = "Delete failed: calendar mutation backend unavailable"
+		m.calendarDelete.Error = "Could not delete: calendar editing is unavailable"
 		m.calendarStatus = m.calendarDelete.Error
 		return nil
 	}
@@ -3390,7 +3408,7 @@ func (m *Model) renderCalendarEventEdit(width, height int) string {
 	if state.Create {
 		title = "Create Event"
 	}
-	subtitle := "provider save-through when available"
+	subtitle := "Save to " + m.calendarSaveDestination(state.Draft.Ref)
 	if state.Dirty {
 		subtitle += " - unsaved"
 	}
@@ -3400,6 +3418,7 @@ func (m *Model) renderCalendarEventEdit(width, height int) string {
 	header := []string{
 		m.theme.Text.Primary.Style().Bold(true).Render(calendarFit(title, width)),
 		m.theme.Text.Dim.Style().Render(calendarFit(subtitle, width)),
+		m.theme.Text.Dim.Style().Render(calendarFit("Ctrl+S: Save · "+m.calendarGuestUpdateHint(state.Draft.Ref), width)),
 	}
 	if hint := m.calendarEditFocusedFieldHint(); hint != "" {
 		header = append(header, m.theme.Severity.Info.Style().Render(calendarFit(hint, width)))
@@ -3528,7 +3547,6 @@ func (m *Model) renderCalendarEditPreview(width int) string {
 	lines = append(lines, m.theme.Metadata.Subject.Style().Render(calendarFit(title, width)))
 	lines = append(lines, calendarDetailRow(m, "Calendar", m.calendarEditCalendarLabel(), width))
 	lines = append(lines, calendarDetailRow(m, "Scope", models.CalendarMutationScopeLabel(state.Draft.RecurrenceScope), width))
-	lines = append(lines, calendarDetailRow(m, "Mode", "provider save-through, cache after success", width))
 	lines = append(lines, "")
 	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("When", width)))
 	preview, err := state.Draft.TimezonePreview(state.Base)
@@ -3581,7 +3599,7 @@ func (m *Model) renderCalendarEventDelete(width, height int) string {
 	event := state.Event
 	var lines []string
 	lines = append(lines, m.theme.Text.Primary.Style().Bold(true).Render(calendarFit("Delete Event", width)))
-	subtitle := "provider delete-through, cache after success"
+	subtitle := "Delete from " + m.calendarSaveDestination(event.Ref)
 	if state.Deleting {
 		subtitle = "deleting calendar event..."
 	}
@@ -3600,7 +3618,7 @@ func (m *Model) renderCalendarEventDelete(width, height int) string {
 	}
 	lines = append(lines, "")
 	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Confirm", width)))
-	lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit("Delete this event from the calendar provider and local cache?", width)))
+	lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit("Delete this event from your calendar?", width)))
 	lines = append(lines, "")
 	lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("y: delete  n: keep  esc: cancel", width)))
 	return fitPanelContentHeight(strings.Join(lines, "\n"), height)
@@ -4073,7 +4091,7 @@ func calendarMutationErrorStatus(prefix string, err error) string {
 		return prefix
 	}
 	if errors.Is(err, models.ErrCalendarMutationConflict) {
-		return prefix + ": provider conflict; refresh calendar and try again"
+		return prefix + ": event changed elsewhere; refresh calendar and try again"
 	}
 	if errors.Is(err, models.ErrCalendarRecurrenceScopeUnsupported) {
 		return prefix + ": recurrence scope unsupported"
@@ -4085,7 +4103,7 @@ func calendarMutationErrorStatus(prefix string, err error) string {
 		return prefix + ": calendar write permission missing; reconnect Google Calendar in Settings"
 	}
 	if errors.Is(err, models.ErrCalendarProviderUnavailable) {
-		return prefix + ": selected calendar is not connected to a writable provider; refresh calendars or reconnect in Settings"
+		return prefix + ": reconnect this calendar in Settings and try again"
 	}
 	return prefix + ": " + err.Error()
 }
@@ -4449,7 +4467,7 @@ func (m *Model) renderCalendarThreeDayCommandPanel(width, height int) string {
 
 	var lines []string
 	lines = append(lines, m.theme.Text.Primary.Style().Bold(true).Render(calendarFit("Command Panel", width)))
-	lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("read-only 3-day planning", width)))
+	lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Plan the next three days", width)))
 	lines = append(lines, "")
 	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Selected", width)))
 	if event == nil {
@@ -4458,7 +4476,6 @@ func (m *Model) renderCalendarThreeDayCommandPanel(width, height int) string {
 		lines = append(lines, m.theme.Metadata.Subject.Style().Render(calendarFit(event.Title, width)))
 		lines = append(lines, calendarDetailRow(m, "Time", calendarTimeRange(*event), width))
 		lines = append(lines, calendarDetailRow(m, "Calendar", calendarSourceLabel(*event), width))
-		lines = append(lines, calendarDetailRow(m, "Mode", "read-only", width))
 	}
 
 	lines = append(lines, "")
@@ -4497,7 +4514,7 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 
 	var lines []string
 	if m.calendarDetailLoading {
-		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Loading latest cached detail...", width)))
+		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Loading event details...", width)))
 	}
 	if len(lines) > 0 {
 		lines = append(lines, "")
@@ -4546,10 +4563,14 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 	lines = append(lines, calendarDetailRow(m, "Status", calendarStatusLabel(*event), width))
 	lines = append(lines, calendarWrappedDetailRow(m, "Calendar", m.calendarEventCollectionLabel(*event), width))
 	lines = append(lines, calendarDetailRow(m, "Scope", "this event", width))
-	lines = append(lines, calendarDetailRow(m, "Mode", "read-only list / provider-backed edit", width))
+	if reason := m.calendarMutationRestriction(event.Ref); reason != "" {
+		lines = append(lines, m.theme.Text.Dim.Style().Render(reason))
+	}
 	lines = append(lines, "")
-	lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Actions", width)))
-	lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(m.commandHint("calendar", CommandBrowseEdit, "edit event"), width)))
+	if m.calendarSelectedEventEditable() {
+		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Actions", width)))
+		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(m.calendarMutationHint(CommandBrowseEdit, "edit event"), width)))
+	}
 	if strings.TrimSpace(calendarRenderedNotes(event.Description)) != "" {
 		lines = append(lines, "")
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Notes", width)))

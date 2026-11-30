@@ -2855,7 +2855,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.Err != nil {
 			m.calendarEdit.Saving = false
-			m.calendarEdit.Error = calendarMutationErrorStatus("Save failed", msg.Err)
+			m.calendarEdit.Error = calendarMutationErrorStatus("Could not save", msg.Err)
 			m.calendarEdit.ReconnectAvailable = m.calendarEditReconnectAvailable(msg.Err)
 			m.calendarStatus = m.calendarEdit.Error
 			return m, nil
@@ -2867,7 +2867,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.calendarEdit = calendarEventEditState{}
 		m.calendarDetailOpen = true
 		m.calendarDetailLoading = false
-		m.calendarStatus = "Saved calendar event"
+		m.calendarStatus = "Saved to " + m.calendarSaveDestination(msg.Ref)
 		return m, nil
 
 	case CalendarEventDeletedMsg:
@@ -2876,7 +2876,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.Err != nil {
 			m.calendarDelete.Deleting = false
-			m.calendarDelete.Error = calendarMutationErrorStatus("Delete failed", msg.Err)
+			m.calendarDelete.Error = calendarMutationErrorStatus("Could not delete", msg.Err)
 			m.calendarStatus = m.calendarDelete.Error
 			return m, nil
 		}

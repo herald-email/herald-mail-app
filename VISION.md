@@ -1071,3 +1071,10 @@ Calendar layout should prioritize the schedule while keeping contextual panes ex
 
 - [x] Give the schedule most width by bounding or collapsing contextual panes; reveal focused panes at compact sizes.
 - [x] Share pane geometry with mouse routing and retain readable event/calendar details through wrapping and explicit detail access.
+
+## Calendar permissions and action language — UI review #102
+
+Calendar controls should describe actions a person can take and their effects. Known read-only permissions should be visible before editing, with server-side validation retained for unknown or changing permissions.
+
+- [x] Hide unavailable calendar edit/delete actions and explain direct attempts; preserve writable calendar operations.
+- [x] Replace save/delete storage jargon with plain results and explicit guest notification behavior beside Save.

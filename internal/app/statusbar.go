@@ -669,15 +669,15 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			if !m.calendarEdit.Create {
 				deleteHint = "ctrl+d: delete"
 			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "space: all day", "backspace: edit", "ctrl+u: clear", "ctrl+s: save", deleteHint, "esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "space: all day", "backspace: edit", "ctrl+u: clear", "ctrl+s: save", deleteHint, "esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarDelete.Active {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "y: delete", "n/esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), "y: delete", "n/esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarMeetingPrepOpen {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarTravelBufferOpen {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarAISummaryOpen {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only cached")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarDetailOpen {
 			backLabel := m.commandHint("calendar", CommandBrowseBack, "agenda")
 			if m.calendarView == calendarViewDay {
@@ -689,7 +689,7 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			} else if m.calendarView == calendarViewSearch {
 				backLabel = m.commandHint("calendar", CommandBrowseBack, "search")
 			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseEdit, "edit"), m.commandHint("calendar", CommandBrowseDelete, "delete"), backLabel, m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseEdit, "edit"), m.calendarMutationHint(CommandBrowseDelete, "delete"), backLabel, m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarView == calendarViewSearch {
 			query := strings.TrimSpace(m.calendarSearchQuery)
 			if query == "" {
@@ -707,13 +707,13 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			}
 			hints = joinHintSegments(m.primaryTabShortcutHint(), query, m.movementHint("calendar", "results"), "backspace: edit", "enter: event detail", "esc: clear search", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only")
 		} else if m.calendarView == calendarViewDay {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.commandHint("calendar", CommandBrowseEdit, "edit"), "t: 3-Day", "w: Week", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.calendarMutationHint(CommandBrowseEdit, "edit"), "t: 3-Day", "w: Week", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarView == calendarViewWeek {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.commandHint("calendar", CommandBrowseEdit, "edit"), "t: 3-Day", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.calendarMutationHint(CommandBrowseEdit, "edit"), "t: 3-Day", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarView == calendarViewThreeDay {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.commandHint("calendar", CommandBrowseEdit, "edit"), "w: Week", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.calendarMutationHint(CommandBrowseEdit, "edit"), "w: Week", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.commandHint("calendar", CommandBrowseDelete, "delete"), "ctrl+u/d: page", agendaPastHint, m.commandHint("calendar", CommandBrowseEdit, "edit"), "d: Day", "w: Week", "t: 3-Day", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "provider-backed")
+			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", agendaPastHint, m.calendarMutationHint(CommandBrowseEdit, "edit"), "d: Day", "w: Week", "t: 3-Day", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		}
 		if !m.calendarEdit.Active && !m.calendarDelete.Active && !m.calendarMeetingPrepOpen && !m.calendarTravelBufferOpen && !m.calendarAISummaryOpen {
 			if !m.calendarDetailOpen && m.calendarView != calendarViewSearch && m.calendarView != calendarViewCrossSearch {

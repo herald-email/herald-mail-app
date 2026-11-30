@@ -1085,7 +1085,7 @@ func TestCalendarAgendaTabLoadsAndRendersReadOnlyDetail(t *testing.T) {
 		t.Fatalf("calendar events = %d, want %d", len(m.calendarEvents), len(events))
 	}
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"Calendar", "Agenda", "Roadmap sync", "past events hidden", "[p] Show past", "Event Detail", "read-only"} {
+	for _, want := range []string{"Calendar", "Agenda", "Roadmap sync", "past events hidden", "[p] Show past", "Event Detail", "edit event"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("calendar view missing %q:\n%s", want, rendered)
 		}
@@ -2387,7 +2387,7 @@ func TestCalendarThreeDayCommandSwitchesFromAgendaAndRendersPanel(t *testing.T) 
 	}
 
 	rendered := stripANSI(m.renderMainView())
-	for _, want := range []string{"3-Day ·", "Sun May 24", "Mon May 25", "Tue May 26", "Design review", "Weekly planning", "Command Panel", "Next Up", "Open Slots", "Conflicts", "Mode", "read-only", "left/right: day", "w: Week", "d: Day", "a: Agenda"} {
+	for _, want := range []string{"3-Day ·", "Sun May 24", "Mon May 25", "Tue May 26", "Design review", "Weekly planning", "Command Panel", "Next Up", "Open Slots", "Conflicts", "Plan the next three days", "left/right: day", "w: Week", "d: Day", "a: Agenda"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("3-day command missing %q:\n%s", want, rendered)
 		}
@@ -2483,8 +2483,7 @@ func TestCalendarFullEventDetailRendersRichMetadataAndTimezones(t *testing.T) {
 		"Agenda (application/pdf)",
 		"Scope",
 		"this event",
-		"Mode",
-		"provider-backed edit",
+		"edit event",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rich event detail missing %q:\n%s", want, rendered)
@@ -2755,7 +2754,7 @@ func TestCalendarEventEditProviderFailureKeepsEditorOpen(t *testing.T) {
 	if m.calendarEvents[0].Title == "Unsaved provider title" {
 		t.Fatalf("calendar list updated after provider failure: %#v", m.calendarEvents[0])
 	}
-	if !strings.Contains(m.calendarEdit.Error, "Save failed") {
+	if !strings.Contains(m.calendarEdit.Error, "Could not save") {
 		t.Fatalf("calendar edit error = %q, want save failure", m.calendarEdit.Error)
 	}
 }
@@ -2791,7 +2790,7 @@ func TestCalendarEventEditProviderConflictNamesConflictAndKeepsEditorOpen(t *tes
 	if m.calendarEvents[0].Title == "Unsaved conflict title" {
 		t.Fatalf("calendar list updated after provider conflict: %#v", m.calendarEvents[0])
 	}
-	if !strings.Contains(strings.ToLower(m.calendarStatus), "conflict") {
+	if !strings.Contains(strings.ToLower(m.calendarStatus), "event changed elsewhere") {
 		t.Fatalf("calendar status = %q, want conflict", m.calendarStatus)
 	}
 }
