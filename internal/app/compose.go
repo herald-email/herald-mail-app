@@ -1387,6 +1387,26 @@ func firstNonEmptyString(values ...string) string {
 // Local inline images referenced as ![alt](~/path) or ![alt](/path) are
 // embedded as multipart/related parts with cid: references.
 func (m *Model) sendCompose() tea.Cmd {
+	if m.composeSending {
+		return nil
+	}
+	if m.draftSaving {
+		m.pendingComposeSend = true
+		m.composeStatus = "Saving draft before sending..."
+		return nil
+	}
+	m.composeSending = true
+	session := m.composeSession
+	draftRef := m.composeDraftRef
+	draftUID, draftFolder, draftSource := m.lastDraftUID, m.lastDraftFolder, m.lastDraftSourceID
+	if !m.lastDraftReplaceable {
+		draftUID = 0
+	}
+	result := func(msg ComposeStatusMsg) tea.Msg {
+		msg.Session, msg.SessionSet = session, true
+		msg.DraftRef, msg.DraftUID, msg.DraftFolder, msg.DraftSourceID = draftRef, draftUID, draftFolder, draftSource
+		return msg
+	}
 	mailer := m.mailer // snapshot before goroutine to avoid data races
 	b := m.backend
 	accountSender, accountSenderOK := b.(backend.AccountComposeBackend)
@@ -1421,45 +1441,45 @@ func (m *Model) sendCompose() tea.Cmd {
 	}
 	return func() tea.Msg {
 		if to == "" {
-			return ComposeStatusMsg{Message: "Error: To field is empty"}
+			return result(ComposeStatusMsg{Message: "Error: To field is empty", Err: fmt.Errorf("To field is empty")})
 		}
 		if subject == "" {
-			return ComposeStatusMsg{Message: "Error: Subject is empty"}
+			return result(ComposeStatusMsg{Message: "Error: Subject is empty", Err: fmt.Errorf("Subject is empty")})
 		}
 		if accountSenderOK {
 			if preserved != nil && preservedErr != nil {
-				return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", preservedErr), Err: preservedErr}
+				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", preservedErr), Err: preservedErr})
 			}
 			if err := hydratePreservedForwardAttachments(b, req.Preserved); err != nil {
-				return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err}
+				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 			}
 			if err := accountSender.SendCompose(req); err != nil {
-				return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err}
+				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 			}
-			return ComposeStatusMsg{Message: "Message sent!"}
+			return result(ComposeStatusMsg{Message: "Message sent!"})
 		}
 		if demoMode {
 			if b != nil {
 				if err := b.SendEmail(to, subject, markdownBody, from); err != nil {
-					return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err}
+					return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 				}
 			}
-			return ComposeStatusMsg{Message: "Message sent!"}
+			return result(ComposeStatusMsg{Message: "Message sent!"})
 		}
 		if mailer == nil {
-			return ComposeStatusMsg{Message: "Error: SMTP not configured", Err: fmt.Errorf("smtp not configured")}
+			return result(ComposeStatusMsg{Message: "Error: SMTP not configured", Err: fmt.Errorf("smtp not configured")})
 		}
 		if preserved != nil {
 			if preservedErr != nil {
-				return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", preservedErr), Err: preservedErr}
+				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", preservedErr), Err: preservedErr})
 			}
 			if err := hydratePreservedForwardAttachments(b, &preservedReq); err != nil {
-				return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err}
+				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 			}
 			if err := mailer.SendPreserved(preservedReq); err != nil {
-				return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err}
+				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 			}
-			return ComposeStatusMsg{Message: "Message sent!"}
+			return result(ComposeStatusMsg{Message: "Message sent!"})
 		}
 		htmlBody, inlines, inlineErr := appsmtp.BuildInlineImages(markdownBody)
 		if inlineErr != nil {
@@ -1471,9 +1491,9 @@ func (m *Model) sendCompose() tea.Cmd {
 		_, plainText := appsmtp.MarkdownToHTMLAndPlain(markdownBody)
 		err := mailer.SendWithInlineImages(from, to, subject, plainText, htmlBody, cc, bcc, attachments, inlines)
 		if err != nil {
-			return ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err}
+			return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 		}
-		return ComposeStatusMsg{Message: "Message sent!"}
+		return result(ComposeStatusMsg{Message: "Message sent!"})
 	}
 }
 

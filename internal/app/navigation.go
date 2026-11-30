@@ -3,7 +3,7 @@ package app
 import tea "charm.land/bubbletea/v2"
 
 func (m *Model) composeExitCmds() []tea.Cmd {
-	if m.activeTab != tabCompose || !composeHasContent(m) || m.draftSaving {
+	if m.activeTab != tabCompose || !composeHasContent(m) || m.draftSaving || m.composeSending {
 		return nil
 	}
 	m.draftSaving = true

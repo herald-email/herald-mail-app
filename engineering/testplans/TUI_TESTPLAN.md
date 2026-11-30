@@ -2966,3 +2966,12 @@ Draft autosave and resume must retain identity so revisions do not accumulate as
 - [ ] Generic replacement saves retain the old draft until save succeeds; failed cleanup is visible and retried without creating another version.
 - [ ] Account switching never updates/deletes a different account's draft; Inbox thread grafts are not used as destructive replacement targets.
 - [ ] Reopen after refresh/restart and verify recipients, Bcc and attachments survive revisions.
+
+### TC-DRAFT-100 — Sending retires the original draft
+
+A confirmed send must immediately remove the source draft's edit/send actions and leave a valid timeline selection. Saving, validation and sending must not race into duplicate delivery or discard an unsent message.
+
+- [ ] Send a reopened draft from Compose; remove the original timeline/search row and preview on success, retain unrelated drafts and reconcile cached source identity.
+- [ ] Send a draft directly from Timeline; repeated keys during the request dispatch only one provider send, and failure retains the draft.
+- [ ] Send while autosave is pending; wait for the save result, send once, and delete the newest saved identity afterward.
+- [ ] Missing To or Subject retains compose content and reports a validation failure.

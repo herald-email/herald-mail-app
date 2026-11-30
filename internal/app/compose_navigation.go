@@ -9,6 +9,9 @@ import (
 
 func (m *Model) rememberComposeReturn() {
 	m.composeSession++
+	m.composeDraftRef = models.MessageRef{}
+	m.composeSending = false
+	m.pendingComposeSend = false
 	m.draftSaving = false
 	if m.activeTab == tabCompose {
 		return
@@ -34,6 +37,9 @@ func (m *Model) clearComposeExitPrompt() {
 
 func (m *Model) clearComposeFieldsForBlankMessage() {
 	m.composeSession++
+	m.composeDraftRef = models.MessageRef{}
+	m.composeSending = false
+	m.pendingComposeSend = false
 	m.draftSaving = false
 	m.composeTo.SetValue("")
 	m.composeCC.SetValue("")

@@ -196,8 +196,14 @@ type TimelineLoadedMsg struct {
 
 // ComposeStatusMsg carries the result of a send attempt
 type ComposeStatusMsg struct {
-	Message string
-	Err     error
+	Session       uint64
+	SessionSet    bool
+	DraftRef      models.MessageRef
+	DraftUID      uint32
+	DraftFolder   string
+	DraftSourceID models.SourceID
+	Message       string
+	Err           error
 }
 
 // ComposeMemoryRadarMsg carries source-backed memory context for the active draft.
@@ -863,6 +869,10 @@ type Model struct {
 	lastDraftReplaceable bool // true when lastDraftUID points at a canonical Drafts-folder copy
 	pendingDraftDeletes  []DraftDeletedMsg
 	draftCleanupInFlight bool
+	timelineDraftSends   map[string]bool
+	composeDraftRef      models.MessageRef
+	composeSending       bool
+	pendingComposeSend   bool
 	composeSession       uint64 // isolates asynchronous draft saves from subsequent messages
 	draftSaving          bool   // true while a SaveDraft cmd is in flight (prevents concurrent saves)
 
@@ -2954,8 +2964,26 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case ComposeStatusMsg:
+		if msg.SessionSet && msg.Session != m.composeSession {
+			if msg.Err == nil && msg.Message != "" {
+				m.retireSavedDraftIdentity(msg.DraftSourceID, msg.DraftUID, msg.DraftFolder)
+				m.retireSentDraft(msg.DraftRef)
+				if msg.DraftUID != 0 {
+					return m, m.deleteDraftForSourceCmd(msg.DraftSourceID, msg.DraftUID, msg.DraftFolder)
+				}
+			}
+			return m, nil
+		}
+		m.composeSending = false
 		m.composeStatus = msg.Message
 		if msg.Err == nil && msg.Message != "" {
+			if m.lastDraftReplaceable {
+				m.retireSavedDraftIdentity(m.lastDraftSourceID, m.lastDraftUID, m.lastDraftFolder)
+			}
+			m.retireSentDraft(m.composeDraftRef)
+			m.composeDraftRef = models.MessageRef{}
+			m.pendingComposeSend = false
+			m.composeSession++
 			// Clear the compose fields on success
 			m.composeTo.SetValue("")
 			m.composeCC.SetValue("")
@@ -3120,7 +3148,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Batch(cmds...)
 		}
-		if m.activeTab == tabCompose && composeHasContent(m) && !m.draftSaving && !m.pendingComposeExitPrompt {
+		if m.activeTab == tabCompose && composeHasContent(m) && !m.draftSaving && !m.composeSending && !m.pendingComposeExitPrompt {
 			m.draftSaving = true
 			cmds = append(cmds, m.saveDraftCmd())
 		}
@@ -3136,6 +3164,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.draftSaving = false
+		sendPending := m.pendingComposeSend
+		m.pendingComposeSend = false
+		var draftCmds []tea.Cmd
 		if msg.Err != nil {
 			logger.Warn("auto-save draft failed: %v", msg.Err)
 			m.statusMessage = "Draft could not be saved: " + msg.Err.Error()
@@ -3147,10 +3178,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statusMessage = "Draft saved"
 			if msg.ReplaceUID != 0 && (msg.ReplaceUID != msg.UID || msg.ReplaceFolder != msg.Folder || msg.ReplaceSourceID != msg.SourceID) {
 				m.draftCleanupInFlight = true
-				return m, m.deleteDraftForSourceCmd(msg.ReplaceSourceID, msg.ReplaceUID, msg.ReplaceFolder)
+				draftCmds = append(draftCmds, m.deleteDraftForSourceCmd(msg.ReplaceSourceID, msg.ReplaceUID, msg.ReplaceFolder))
 			}
 		}
-		return m, nil
+		if sendPending && msg.Err == nil {
+			draftCmds = append(draftCmds, m.sendCompose())
+		}
+		return m, tea.Batch(draftCmds...)
 
 	case DraftDeletedMsg:
 		m.draftCleanupInFlight = false

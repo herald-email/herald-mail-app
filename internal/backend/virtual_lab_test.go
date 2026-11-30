@@ -453,3 +453,40 @@ func TestLocalBackendComposeIdentityInVirtualMailLab(t *testing.T) {
 	}
 	lab.WaitForSubject(alice.Address, "Drafts", "Alias draft")
 }
+
+func TestVirtualMailLabSentDraftIsRemovedAndCannotSendAgain(t *testing.T) {
+	lab := testmail.Start(t)
+	alice := lab.Account(testmail.DefaultAliceAddress)
+	bob := lab.Account(testmail.DefaultBobAddress)
+	b, err := NewLocal(alice.Config(filepath.Join(t.TempDir(), "draft-send.db")), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err = b.mailSource.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	uid, folder, err := b.SaveDraft(bob.Address, "", "", "Send once", "draft body")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = b.SendDraft(uid, folder); err != nil {
+		t.Fatal(err)
+	}
+	lab.WaitForSubject(bob.Address, "INBOX", "Send once")
+	drafts, err := b.ListDrafts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range drafts {
+		if d.UID == uid {
+			t.Fatal("sent provider draft remains")
+		}
+	}
+	if err = b.SendDraft(uid, folder); err == nil {
+		t.Fatal("deleted draft accepted another send")
+	}
+	if got := len(lab.CapturedSMTP()); got != 1 {
+		t.Fatalf("delivered %d messages, want one", got)
+	}
+}
