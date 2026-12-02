@@ -1178,7 +1178,8 @@ func TestCalendarAgendaFiltersZeroStartRowsAndUsesDefaultRange(t *testing.T) {
 			t.Fatalf("agenda missing %q:\n%s", want, rendered)
 		}
 	}
-	for _, forbidden := range []string{"Zero start should stay hidden", "Old event outside window", "Malformed historic span", "Dec 31", "1950"} {
+	// Match excluded events by title: Dec 31 is a valid date in a December agenda.
+	for _, forbidden := range []string{"Zero start should stay hidden", "Old event outside window", "Malformed historic span", "1950"} {
 		if strings.Contains(rendered, forbidden) {
 			t.Fatalf("agenda rendered forbidden %q:\n%s", forbidden, rendered)
 		}

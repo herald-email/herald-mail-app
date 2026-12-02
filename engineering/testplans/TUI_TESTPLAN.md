@@ -3100,3 +3100,11 @@ Provider labels must be distinct from AI classification and support multiple mem
 - [x] Cancel without mutations; show loading, empty, error and retry states; reject system-label mutation and mixed-account ambiguity.
 - [x] Use stable mail.labels command routing and help in every keyboard profile; label-filter text remains literal.
 - [x] Verify demo at 220×50, 80×24 and 50×15 with resize recovery, plus provider HTTP fixtures and SSH/MCP regression checks.
+
+## TC-UI-117 — Settings navigation after cancel
+Returning from a settings category or account must keep form bindings on the active Settings instance. Repeated cancellation must discard unsaved edits without changing which highlighted entry opens next.
+
+- [x] Cancel Theme Selection, choose Keyboard, and open Keyboard; repeat category changes without closing Settings.
+- [x] Cancel account editing, choose a different account or Add account, and open the highlighted entry.
+- [x] Confirm saved preferences survive cancellation and subsequent saves use the currently edited values.
+- [x] Verify at 220×50 and 80×24, through the 50×15 guard and recovery, with TUI/SSH/MCP checks.
