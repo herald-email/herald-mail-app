@@ -31,3 +31,7 @@ herald --version
 ## Previous Release
 
 For multi-account mail polling and sign-in recovery, see [What's New in v0.11](/whats-new-in-v0-11/).
+
+## Next Release
+
+The next minor release improves drafts, labels, calendar navigation, themes, and settings. See [What's New in v0.13](/whats-new-in-v0-13/).

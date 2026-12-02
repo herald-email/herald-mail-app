@@ -58,9 +58,9 @@ configure AI, and save the generated config.
 
 Nightly builds are available as short-lived GitHub Actions artifacts for testers who want the latest successful `main` build before the next beta tag. See [Nightly Builds](/nightly-builds/) for download steps and channel rules.
 
-## New in v0.12
+## New in v0.13
 
-Herald picks up changes made in Google Calendar while your session is open. See [What's New in v0.12](/whats-new-in-v0-12/) for timing and upgrade instructions.
+Resume drafts, edit Gmail labels, and navigate a clearer calendar. See [What's New in v0.13](/whats-new-in-v0-13/) for the fixes and upgrade instructions.
 
 ![Chat panel open beside Timeline](/screenshots/chat-panel-open.png)
 
