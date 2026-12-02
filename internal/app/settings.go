@@ -3512,8 +3512,9 @@ func (s *Settings) returnToPanelMenu() tea.Cmd {
 	next.height = s.height
 	next.panelMenuChoice = choice
 	next.panelStatus = ""
-	next.buildForm()
 	*s = *next
+	// Form fields and callbacks must bind to the active instance, not next.
+	s.buildForm()
 	return s.form.Init()
 }
 
@@ -3539,8 +3540,9 @@ func (s *Settings) returnToAccountsList() tea.Cmd {
 		}
 	}
 	next.panelStatus = s.panelStatus
-	next.buildForm()
 	*s = *next
+	// Form fields and callbacks must bind to the active instance, not next.
+	s.buildForm()
 	return s.form.Init()
 }
 
