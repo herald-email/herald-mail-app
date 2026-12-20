@@ -348,18 +348,8 @@ func (m *Model) renderStatusBar() string {
 	if hover := m.terminalLinkHoverStatus(); hover != "" {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(hover)))
 	}
-	// Keep the final filename visible when a numbered path is wider than
-	// the status bar. Recalculate on resize using the original destination.
-	if path, saved := strings.CutPrefix(msg, attachmentSavedPrefix); saved {
-		room := w - 2 - ansi.StringWidth(filterPrefix+attachmentSavedPrefix)
-		for _, part := range parts {
-			room -= ansi.StringWidth(part + "  │  ")
-		}
-		if excess := ansi.StringWidth(path) - room; excess > 0 && room > 1 {
-			// Reserve the ellipsis and a cell for a wide character at the cut.
-			msg = attachmentSavedPrefix + ansi.TruncateLeft(path, excess+2, "…")
-		}
-	}
+	messagePart := len(parts)
+	savedPath, saved := strings.CutPrefix(msg, attachmentSavedPrefix)
 	if msg != "" && !(m.demoMode && msg == "Demo data loaded") {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(msg)))
 	}
@@ -372,7 +362,7 @@ func (m *Model) renderStatusBar() string {
 	}
 	// Timeline badges must survive a narrow window even when the reader
 	// has room for expanded metadata. Fit optional details as whole items.
-	compact := m.activeTab == tabTimeline || m.compactLayout(m.windowHeight)
+	compact := m.activeTab == tabTimeline || m.compactLayout(m.windowHeight) || saved
 	if compact {
 		parts = append(parts, badges...)
 	}
@@ -465,8 +455,16 @@ func (m *Model) renderStatusBar() string {
 		// appendTimelineStatusParts prepends the mouse-mode notice.
 		if m.timeline.mouseMode {
 			primary++
+			messagePart++
 		}
 		line = filterPrefix + strings.Join(parts[:primary], " │ ")
+		// Shorten the directory first so the extension and mode badges stay
+		// visible. Allow a cell for the ellipsis and one for a wide glyph.
+		if excess := ansi.StringWidth(line) - (w - 2); saved && excess > 0 && excess+2 < ansi.StringWidth(savedPath) {
+			short := attachmentSavedPrefix + ansi.TruncateLeft(savedPath, excess+2, "…")
+			parts[messagePart] = chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(short))
+			line = filterPrefix + strings.Join(parts[:primary], " │ ")
+		}
 		for _, part := range parts[primary:] {
 			next := line
 			if line != "" && line != filterPrefix {

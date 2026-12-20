@@ -356,6 +356,7 @@ func TestAttachmentSaveLongCollisionKeepsExtension(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, dir := openSecondSave(t, tc.contacts, false)
+			m.demoMode = true
 			// Hit the former editor limit without exceeding any component limit.
 			for len([]rune(dir)) < 390 {
 				dir = filepath.Join(dir, strings.Repeat("d", 90))
@@ -397,8 +398,10 @@ func TestAttachmentSaveLongCollisionKeepsExtension(t *testing.T) {
 			m.Update(retry())
 			for _, width := range []int{80, 120, 220} {
 				m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
-				if bar := stripANSI(m.renderStatusBar()); !strings.Contains(bar, "Saved: ") || !strings.Contains(bar, " (1).csv") {
-					t.Errorf("at %d columns the save confirmation hid the extension: %q", width, bar)
+				bar := stripANSI(m.renderStatusBar())
+				requireHintSegments(t, bar, "Saved: ", " (1).csv", "[DEMO]")
+				if strings.Contains(bar, ".csv…") {
+					t.Errorf("at %d columns the filename still looks truncated: %q", width, bar)
 				}
 			}
 			for file, expected := range map[string]string{path: "original", want: "only second"} {
