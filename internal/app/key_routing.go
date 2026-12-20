@@ -128,8 +128,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		switch msg.String() {
 		case "esc":
 			m.clearTimelineSearch()
-			m.finishChatMatches()
-			return m, nil, true
+			return m, m.finishChatMatches(), true
 		case "enter":
 			query := strings.TrimSpace(m.timeline.searchInput.Value())
 			if query != "" && query == strings.TrimSpace(m.timeline.searchResultsQuery) && len(m.timeline.searchResults) > 0 {
@@ -563,19 +562,13 @@ func (m *Model) handleEscKey() (tea.Model, tea.Cmd) {
 		m.clearTimelineFullScreen()
 		return m, cmd
 	}
-	if m.activeTab == tabTimeline && m.timeline.chatFilterMode {
-		m.clearTimelineChatFilter()
-		m.finishChatMatches()
-		return m, nil
-	}
 	if m.activeTab == tabTimeline && m.timeline.selectedEmail != nil {
 		cmd := m.timelineNativeImageClearCmd()
-		if m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusResults {
-			m.clearTimelinePreview()
-			return m, cmd
-		}
 		m.clearTimelinePreview()
 		return m, cmd
+	}
+	if m.activeTab == tabTimeline && m.timeline.chatFilterMode {
+		return m, m.finishChatMatches()
 	}
 	if m.activeTab == tabTimeline && m.timeline.searchMode {
 		if m.timeline.searchFocus == timelineSearchFocusResults {
@@ -586,8 +579,7 @@ func (m *Model) handleEscKey() (tea.Model, tea.Cmd) {
 		}
 		cmd := m.timelineNativeImageClearCmd()
 		m.clearTimelineSearch()
-		m.finishChatMatches()
-		return m, cmd
+		return m, tea.Batch(cmd, m.finishChatMatches())
 	}
 	if m.activeTab == tabTimeline && m.timelineSelectedCount() > 0 {
 		m.clearTimelineSelection()

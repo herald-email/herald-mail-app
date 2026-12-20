@@ -99,59 +99,25 @@ func (m *Model) loadContactMemoryDossier(contact models.ContactData) tea.Cmd {
 }
 
 func searchContactDossierMemories(ctx context.Context, source contactMemorySource, contact models.ContactData, settings memory.Settings) ([]memory.Memory, error) {
-	minConfidence := settings.Thresholds.Dossier
-	limit := 12
-	queries := []memory.Query{}
-	people := memory.CompactStrings([]string{contact.Email, contact.DisplayName})
-	if len(people) > 0 {
-		queries = append(queries, memory.Query{
-			People:        people,
-			MinConfidence: minConfidence,
-			Limit:         limit,
-		})
-	}
-	if strings.TrimSpace(contact.Company) != "" {
-		queries = append(queries, memory.Query{
-			Company:       contact.Company,
-			MinConfidence: minConfidence,
-			Limit:         limit,
-		})
-	}
-	if domain := contactEmailDomain(contact.Email); domain != "" {
-		queries = append(queries, memory.Query{
-			Domain:        domain,
-			MinConfidence: minConfidence,
-			Limit:         limit,
-		})
-	}
-	if len(queries) == 0 {
+	email := strings.TrimSpace(contact.Email)
+	if email == "" {
 		return nil, nil
 	}
-	seen := make(map[string]bool)
-	out := make([]memory.Memory, 0)
-	for _, query := range queries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		results, err := source.SearchMemories(ctx, query)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range results {
-			key := strings.TrimSpace(item.ID)
-			if key == "" {
-				key = memory.DeterministicID(item)
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
+	query := memory.Query{
+		ParticipantEmail: email,
+		MinConfidence:    settings.Thresholds.Dossier,
+		Limit:            12,
+	}
+	results, err := source.SearchMemories(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	// Keep personal context scoped even if a source ignores the address filter.
+	out := make([]memory.Memory, 0, len(results))
+	for _, item := range results {
+		if memory.MemoryMatches(item, query) {
 			out = append(out, item)
 		}
-	}
-	memory.SortMemoriesNewestFirst(out)
-	if len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }
@@ -801,11 +767,15 @@ func (m *Model) contactMemoryDossierLines(width, maxLines int) []string {
 	}
 	dossier := m.contactMemoryDossier
 	companyDossier := m.contactCompanyMemoryDossier
-	if !contactMemoryDossierHasContent(dossier) && !contactMemoryDossierHasContent(companyDossier) {
+	hasPersonal := contactMemoryDossierHasContent(dossier)
+	hasCompany := contactMemoryDossierHasContent(companyDossier)
+	if !hasPersonal && !hasCompany {
 		return nil
 	}
 	lines := []string{boldStyle.Render(truncateVisual("Herald Memories", width))}
-	if dossier.RelationshipSummary != "" {
+	if !hasPersonal {
+		lines = append(lines, dimStyle.Render(truncateVisual("  No personal evidence", width)))
+	} else if dossier.RelationshipSummary != "" {
 		lines = append(lines, normalStyle.Render(truncateVisual("  "+dossier.RelationshipSummary, width)))
 	}
 	if len(dossier.ActiveTracks) > 0 {
@@ -820,7 +790,7 @@ func (m *Model) contactMemoryDossierLines(width, maxLines int) []string {
 	if len(dossier.Evidence) > 0 {
 		lines = append(lines, dimStyle.Render(truncateVisual("  Evidence: "+nudgeEvidenceLabel(dossier.Evidence[0]), width)))
 	}
-	if contactMemoryDossierHasContent(companyDossier) {
+	if hasCompany {
 		if companyDossier.Subject != "" {
 			lines = append(lines, normalStyle.Render(truncateVisual("  Company: "+companyDossier.Subject, width)))
 		}

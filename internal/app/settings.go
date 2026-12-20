@@ -196,6 +196,7 @@ type Settings struct {
 	panelTheme                    *Theme
 	panelLists                    []*huh.Select[string]
 	accountsMenuChoice            string
+	filteredAccounts              *huh.Form
 	identity                      settingsIdentityState
 	selectedAccountID             string
 	addAccountChoice              string
@@ -2143,27 +2144,6 @@ func (s *Settings) buildForm() {
 			Value(&s.saveButton),
 	).Title("Connect mail account")
 
-	accountDeleteConfirmGroup := huh.NewGroup(
-		&settingsTitleNote{
-			Note: huh.NewNote().Description("Provider mail and calendars are not deleted. Herald clears local cached mail/calendar data and generated memories. It retries unused Google access revocation at startup."),
-			title: func() string {
-				name := strings.TrimSpace(s.accountDisplayName)
-				if name == "" {
-					name = s.selectedAccountID
-				}
-				if name == "" {
-					name = "selected account"
-				}
-				return "Disconnect " + name + "?"
-			},
-		},
-		huh.NewConfirm().
-			Title("Disconnect account").
-			Affirmative("Disconnect").
-			Negative("Cancel").
-			Value(&s.deleteAccount),
-	).Title("Disconnect account")
-
 	existingAccountEditGroup := huh.NewGroup(
 		&settingsTitleNote{
 			Note: huh.NewNote().DescriptionFunc(s.formLabel(func() string {
@@ -2377,7 +2357,7 @@ func (s *Settings) buildForm() {
 		switch s.panelSection {
 		case settingsPanelSectionAccount:
 			if s.accountDeletePending {
-				groups = []*huh.Group{accountDeleteConfirmGroup}
+				groups = []*huh.Group{s.accountDisconnectGroup()}
 			} else if s.accountEditMode == settingsAccountEditAddMail {
 				groups = []*huh.Group{
 					accountGroup,
@@ -3429,6 +3409,83 @@ func (s *Settings) existingAccountCanToggleCalendarPairing() bool {
 	return strings.TrimSpace(s.provider) == "gmail-oauth"
 }
 
+// Keep the target and consequences in the fixed header. A separate note can
+// scroll out of view as soon as the buttons receive focus in a short window.
+func (s *Settings) accountDisconnectGroup() *huh.Group {
+	name := strings.TrimSpace(s.accountDisplayName)
+	if name == "" {
+		name = s.selectedAccountID
+	}
+	if name == "" {
+		name = "selected account"
+	}
+	description := "Clears local cached mail/calendar data and generated memories.\n" +
+		"Provider mail and calendars are not deleted.\n" +
+		"Retries unused Google access revocation at startup."
+	if group, ok := s.selectedAccountGroup(); ok && group.Address != "" && group.Address != name {
+		description = group.Address + "\n" + description
+	}
+	return huh.NewGroup(
+		huh.NewConfirm().
+			Affirmative("Disconnect").
+			Negative("Cancel").
+			Value(&s.deleteAccount),
+	).Title("Disconnect " + name + "?").Description(description)
+}
+
+// Huh's bound value can still be the pre-filter account even when another
+// option is highlighted. Only the visible option may receive an action.
+func (s *Settings) accountListAction(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	list, ok := s.form.GetFocusedField().(*huh.Select[string])
+	if !ok {
+		return nil, false
+	}
+	choice, visible := list.Hovered()
+	if !visible {
+		// Huh can leave the cursor at -1 if navigation occurs with no
+		// matches. Keep printable input and filter cancellation available.
+		switch msg.String() {
+		case "up", "down", "enter", "ctrl+k", "ctrl+p", "ctrl+d":
+			return nil, true
+		}
+		return nil, false
+	}
+	action := shortcutKey(msg)
+	if list.GetFiltering() && action != "enter" {
+		return nil, false
+	}
+	switch action {
+	case "enter", "e", "d", "\\", "D", "|":
+	default:
+		return nil, false
+	}
+	if list.GetFiltering() {
+		// Commit the query, but keep the list form live for the return trip.
+		// We open the account synchronously instead of advancing this form.
+		list.Update(msg)
+	}
+	filtered := s.focusedFieldHandlesKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	s.accountsMenuChoice = choice
+	s.filteredAccounts = nil
+	if filtered {
+		s.filteredAccounts = s.form
+	}
+	switch action {
+	case "enter", "e":
+		if s.openSelectedAccountFromList() {
+			return s.form.Init(), true
+		}
+	default:
+		if !filtered && (action == "D" || action == "|") {
+			return s.deleteSelectedAccountImmediately(), true
+		}
+		if s.openSelectedAccountDeleteConfirm() {
+			return s.form.Init(), true
+		}
+	}
+	return nil, true
+}
+
 func (s *Settings) openSelectedAccountFromList() bool {
 	if s == nil || s.mode != SettingsModePanel || s.panelSection != settingsPanelSectionAccounts {
 		return false
@@ -3611,19 +3668,33 @@ func (s *Settings) keyHints() string {
 			return "enter: open category  │  /: filter  │  esc: exit settings"
 		}
 	}
+	if s.panelSection == settingsPanelSectionAccounts {
+		if list, ok := s.form.GetFocusedField().(*huh.Select[string]); ok {
+			choice, visible := list.Hovered()
+			if !visible {
+				return "No matches  │  type: filter  │  esc: clear filter"
+			}
+			if escHelp == "clear filter" && strings.HasPrefix(choice, "account:") {
+				return "enter/e: edit │ d/D: confirm disconnect │ /: filter │ esc: clear filter"
+			}
+			if escHelp == "" {
+				if !strings.HasPrefix(choice, "account:") {
+					return "enter: add  │  /: filter  │  esc: back"
+				}
+				return "enter/e: edit │ /: filter │ d/\\: disconnect │ D/|: delete now │ esc: back"
+			}
+		}
+	}
 	if escHelp == "exit filter" {
 		return "type: filter  │  esc: exit filter  │  enter: select"
 	}
 	if escHelp == "clear filter" {
 		return "↑/↓: move  │  enter: select  │  /: filter  │  esc: clear filter"
 	}
-	if s.panelSection == settingsPanelSectionAccounts {
-		if !strings.HasPrefix(s.accountsMenuChoice, "account:") {
-			return "enter: add  │  /: filter  │  esc: back"
-		}
-		return "enter/e: edit │ /: filter │ d/\\: disconnect │ D/|: delete now │ esc: back"
-	}
 	if s.panelSection == settingsPanelSectionAccount {
+		if s.accountDeletePending {
+			return "←/→ choose │ Enter submit │ y disconnect │ Esc/n cancel"
+		}
 		return "tab: fields  │  enter: edit/select  │  esc: back to accounts"
 	}
 	if s.panelSection == settingsPanelSectionLayout {
@@ -3681,6 +3752,15 @@ func (s *Settings) returnToAccountsList() tea.Cmd {
 		}
 	}
 	next.panelStatus = s.panelStatus
+	if s.filteredAccounts != nil && next.accountsMenuChoice == s.accountsMenuChoice {
+		// This is the same live form bound to &s.accountsMenuChoice. Restoring
+		// it retains both the filter and cursor, including after a resize.
+		next.form = s.filteredAccounts
+		next.panelLists = []*huh.Select[string]{next.form.GetFocusedField().(*huh.Select[string])}
+		*s = *next
+		s.setSize(s.width, s.height)
+		return s.form.Init()
+	}
 	*s = *next
 	// Form fields and callbacks must bind to the active instance, not next.
 	s.buildForm()
@@ -3765,6 +3845,11 @@ func (s *Settings) formWidth() int {
 
 func (s *Settings) formHeight() int {
 	if s.mode == SettingsModePanel {
+		// Reserve a row for the buttons below the pinned target and impact.
+		// The outer panel trims the duplicate help at minimum height.
+		if s.accountDeletePending {
+			return max(8, s.panelLayout().formHeight)
+		}
 		return s.panelLayout().formHeight
 	}
 	h := s.height - 12
@@ -3850,25 +3935,9 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return s, s.form.Init()
 			}
 		}
-		// While filtering, printable shortcuts are part of the query. In
-		// particular, D and | must never remove the highlighted source.
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAccounts && s.form.State != huh.StateCompleted {
-			selectField, ok := s.form.GetFocusedField().(*huh.Select[string])
-			if ok && !selectField.GetFiltering() {
-				switch shortcutKey(msg) {
-				case "e":
-					if s.openSelectedAccountFromList() {
-						return s, s.form.Init()
-					}
-				case "d", "\\":
-					if s.openSelectedAccountDeleteConfirm() {
-						return s, s.form.Init()
-					}
-				case "D", "|":
-					if cmd := s.deleteSelectedAccountImmediately(); cmd != nil {
-						return s, cmd
-					}
-				}
+			if cmd, handled := s.accountListAction(msg); handled {
+				return s, cmd
 			}
 		}
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionSync {

@@ -31,18 +31,23 @@ const (
 )
 
 type timelineSearchOrigin struct {
-	cursor              int
-	expandedThreads     map[string]bool
-	focusedPanel        int
-	selectedEmail       *models.EmailData
-	body                *models.EmailBody
-	bodyMessageID       string
-	bodyLoading         bool
-	inlineImageDescs    map[string]string
-	remoteImageLoads    map[string]previewRemoteImageState
-	remoteImageRevision int
-	fullScreen          bool
-	bodyScrollOffset    int
+	previewLoad           previewLoadTelemetry
+	selectedAttachment    int
+	quickReplies          []string
+	quickRepliesReady     bool
+	quickRepliesAIFetched bool
+	cursor                int
+	expandedThreads       map[string]bool
+	focusedPanel          int
+	selectedEmail         *models.EmailData
+	body                  *models.EmailBody
+	bodyMessageID         string
+	bodyLoading           bool
+	inlineImageDescs      map[string]string
+	remoteImageLoads      map[string]previewRemoteImageState
+	remoteImageRevision   int
+	fullScreen            bool
+	bodyScrollOffset      int
 }
 
 type TimelineState struct {

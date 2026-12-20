@@ -249,10 +249,10 @@ func (m *Model) composeAIReviewExtraRows() int {
 	return 12
 }
 
-// Compact headers preserve the review and footer when optional sender or
-// recipient rows would otherwise exceed a standard 24-row terminal.
+// The full review needs at least 29 rows with bordered To and Subject
+// fields. Keep those fields on one line each until the footer fits.
 func (m *Model) compactComposeReviewHeaders() bool {
-	return m.windowHeight <= 24 && m.composeAIReviewActive() && (m.composeAccountPickerVisible() || m.composeCCVisible() || m.composeBCCVisible())
+	return m.windowHeight < 29 && m.composeAIReviewActive()
 }
 
 func (m *Model) composeFixedRows() int {
@@ -272,6 +272,10 @@ func (m *Model) composeFixedRows() int {
 	}
 	if m.composeOptionalRecipientHintVisible() {
 		fieldRows++
+	}
+	// In the shortest review the frame itself separates the toolbar.
+	if m.composeAIReviewActive() && m.windowHeight <= 18 {
+		return fieldRows + 2
 	}
 	return fieldRows + 1 + 2 // divider + main editor borders.
 }
@@ -364,13 +368,7 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.composeAIShowOriginal {
 			return m, nil
 		}
-		var cmd tea.Cmd
-		before := m.composeAIResponse.Value()
-		m.composeAIResponse, cmd = m.composeAIResponse.Update(msg)
-		if current := m.composeAIResponse.Value(); current != before {
-			m.composeAIDiff = wordDiffWithTheme(m.theme, m.composeAIOriginal, current)
-		}
-		return m, cmd
+		return m, m.updateComposeSuggestion(msg)
 	}
 
 	// Autocomplete dropdown interactions take priority over normal field navigation
@@ -729,6 +727,16 @@ func (m *Model) acceptComposeAIResponse() bool {
 	m.composeField = composeFieldBody
 	m.refreshComposeLayout()
 	return true
+}
+
+func (m *Model) updateComposeSuggestion(msg tea.Msg) tea.Cmd {
+	before := m.composeAIResponse.Value()
+	var cmd tea.Cmd
+	m.composeAIResponse, cmd = m.composeAIResponse.Update(msg)
+	if current := m.composeAIResponse.Value(); current != before {
+		m.composeAIDiff = wordDiffWithTheme(m.theme, m.composeAIOriginal, current)
+	}
+	return cmd
 }
 
 func (m *Model) dismissComposeAIReview() {
@@ -1515,7 +1523,13 @@ func (m *Model) renderComposeView() string {
 	renderField := func(style lipgloss.Style, view string) string {
 		if m.compactComposeReviewHeaders() {
 			style = style.Border(lipgloss.Border{})
-			view = truncateVisual(view, plan.Compose.FieldInnerWidth)
+			// The input pads its value to the field width before adding
+			// the prompt. Only signal truncation for actual content.
+			suffix := ""
+			if ansi.StringWidth(strings.TrimRight(ansi.Strip(view), " ")) > plan.Compose.FieldInnerWidth {
+				suffix = "…"
+			}
+			view = ansi.Truncate(view, plan.Compose.FieldInnerWidth, suffix)
 		}
 		return style.Width(plan.Compose.FieldInnerWidth).Render(view)
 	}
@@ -1611,7 +1625,9 @@ func (m *Model) renderComposeView() string {
 			}
 		} else {
 			sb.WriteString(aiBar + "\n")
-			sb.WriteString(divider + "\n")
+			if !m.composeAIReviewActive() || m.windowHeight > 18 {
+				sb.WriteString(divider + "\n")
+			}
 		}
 	} else {
 		sb.WriteString(divider + "\n")
@@ -2996,9 +3012,6 @@ func (m *Model) renderComposeAIReview(width int, activeFieldStyle, inactiveField
 		oldHeight := m.composeAIResponse.Height()
 		m.composeAIResponse.SetWidth(bodyWidth)
 		m.composeAIResponse.SetHeight(suggestionHeight)
-		if compact {
-			m.composeAIResponse.MoveToBegin()
-		}
 		bodyLines = strings.Split(m.composeAIResponse.View(), "\n")
 		m.composeAIResponse.SetHeight(oldHeight)
 	}
@@ -3044,10 +3057,7 @@ func (m *Model) composeAIReviewSuggestionHeight() int {
 	}
 	switch {
 	case m.windowHeight <= 24:
-		if m.compactComposeReviewHeaders() {
-			return height
-		}
-		return 1
+		return height
 	case m.windowHeight <= 40 && height > 8:
 		return 8
 	case height > 12:
@@ -3180,6 +3190,11 @@ func (m *Model) renderComposeAIActionRow(width int) string {
 		m.theme.Compose.AIDim.Style().Render("Edit in place"),
 		m.theme.Compose.AIDim.Style().Render("Undo ctrl+z"),
 		m.theme.Compose.AIDim.Style().Render("Tab original/suggestion"),
+	}
+	// Keep the two decision keys together. Secondary hints are also
+	// available in the section header and footer.
+	for len(segments) > 2 && ansi.StringWidth(strings.Join(segments, "  │  ")) > width {
+		segments = segments[:len(segments)-1]
 	}
 	return truncateVisual(strings.Join(segments, "  │  "), width)
 }

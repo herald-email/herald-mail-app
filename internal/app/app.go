@@ -2450,6 +2450,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch shortcutKey(key) {
 			case "enter", "esc", "q":
 				m.accountValidation = nil
+				// A failed disconnect leaves a submitted form underneath.
+				// Restore its list without reusing the affirmative choice.
+				if panel := m.settingsPanel; m.showSettings && panel != nil && panel.done && panel.deleteAccount {
+					return m, panel.returnToAccountsList()
+				}
 				return m, nil
 			}
 		}
@@ -3830,9 +3835,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.activeTab == tabCompose {
 			m.syncComposeBodyViewport()
 		}
-		if m.composeAIReviewActive() && msg.Height <= 24 {
-			m.composeAIResponse.MoveToBegin()
-		}
 		if m.statusMessage == chatHiddenWarning && m.canRenderChat(msg.Width) {
 			m.statusMessage = ""
 		}
@@ -3859,6 +3861,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Route all messages to compose inputs when on compose tab
 	if m.activeTab == tabCompose {
+		if _, pasted := msg.(tea.PasteMsg); pasted && m.composeAIReviewActive() {
+			if m.composeAIShowOriginal || m.showHelp || m.showSettings ||
+				m.showLogs || m.showProblemReport || m.showAccountSwitcher || m.pendingComposeExitPrompt {
+				return m, nil
+			}
+			if m.composeAIResponse.Focused() {
+				return m, m.updateComposeSuggestion(msg)
+			}
+		}
 		var cmd tea.Cmd
 		switch m.composeField {
 		case 0:

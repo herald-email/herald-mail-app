@@ -36,5 +36,5 @@ Subject:  [90m┌────────────────────�
 [38;5;86m└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘[m
 [7m [m[7mNew message  │  INBOX  │  AI idle   [m[7m [m[7m                                                                                  [m
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- 1-2,4: tabs  │  tab: original/suggestion  │  ctrl+enter: accept  │  esc: discard  │  ctrl+z: undo
+ F12: help  │  tab: original/suggestion  │  ctrl+enter: accept  │  esc: discard  │  ctrl+z: undo
  ctrl+alt+c/b: CC/BCC

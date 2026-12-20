@@ -780,3 +780,66 @@ func TestHandleTimelineRangeKeysIgnoredInReadOnlyDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineDeleteConfirmationMustKeepOriginalTargets(t *testing.T) {
+	for _, tc := range []string{"row", "bulk", "same subject, different account"} {
+		t.Run(tc, func(t *testing.T) {
+			m := makeSizedModel(t, 120, 40)
+			m.activeTab = tabTimeline
+			m.timeline.emails = mockEmails()
+			m.updateTimelineTable()
+			m.deletionRequestCh = make(chan models.DeletionRequest, 4)
+			m.deletionResultCh = make(chan models.DeletionResult, 4)
+			if tc == "bulk" {
+				m.Update(keyCode(tea.KeySpace))
+			}
+			m.Update(keyCode(tea.KeyDelete))
+			if !m.pendingDeleteConfirm || m.timeline.selectedEmail != nil {
+				t.Fatal("expected a list-only deletion confirmation")
+			}
+			// Simulate a refresh before the confirmation key arrives.
+			switch tc {
+			case "row":
+				m.timelineTable.SetCursor(1)
+			case "bulk":
+				m.timeline.selectedMessageIDs = map[string]bool{timelineSelectionKey(m.timeline.emails[1]): true}
+			default:
+				m.currentTimelineRowEmail().AccountID = "replacement"
+			}
+			m.Update(keyRunes("y"))
+			if m.deleting || m.pendingDeleteConfirm || m.deletionsPending != 0 || !strings.Contains(m.statusMessage, "changed") {
+				t.Fatalf("confirmation retargeted after refresh, deleting=%v status=%q", m.deleting, m.statusMessage)
+			}
+		})
+	}
+}
+
+func TestTimelineDeleteConfirmationKeepsSelectionAcrossReorder(t *testing.T) {
+	m := makeSizedModel(t, 120, 40)
+	m.activeTab = tabTimeline
+	m.timeline.emails = timelineRangeEmails()
+	m.timeline.selectedMessageIDs = map[string]bool{"msg-0": true, "msg-1": true}
+	m.updateTimelineTable()
+	m.deletionRequestCh = make(chan models.DeletionRequest, 4)
+	m.deletionResultCh = make(chan models.DeletionResult, 4)
+	m.Update(keyCode(tea.KeyDelete))
+	if !m.pendingDeleteConfirm {
+		t.Fatal("expected confirmation")
+	}
+	m.timeline.emails[0], m.timeline.emails[1] = m.timeline.emails[1], m.timeline.emails[0]
+	m.updateTimelineTable()
+	m.timelineTable.SetCursor(2)
+	m.Update(keyRunes("y"))
+	if !m.deleting || m.deletionsPending != 2 {
+		t.Fatalf("selection was unchanged, pending=%d status=%q", m.deletionsPending, m.statusMessage)
+	}
+	req := readDeletionRequests(t, m.deletionRequestCh, 1)[0]
+	if len(req.MessageRefs) != 2 {
+		t.Fatalf("expected a batch of two selected messages: %+v", req)
+	}
+	for _, ref := range req.MessageRefs {
+		if ref.MessageID != "msg-0" && ref.MessageID != "msg-1" {
+			t.Fatalf("unexpected target %v", ref)
+		}
+	}
+}

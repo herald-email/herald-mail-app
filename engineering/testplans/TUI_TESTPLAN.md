@@ -3184,3 +3184,12 @@ Use the virtual mail lab and synthetic CalDAV responses to check upgrades withou
 - [x] Reject invalid imports and unapproved replacements, retain the previous certificate after failure, then explicitly rotate and reconnect. Confirm other providers and remote hosts never inherit Bridge trust.
 - [x] Check same-origin and supported Apple discovery redirects and reject disallowed changes before forwarding authenticated requests. Review scanner exceptions for the service label and calendar password hints.
 - [x] Verify a non-demo lab session with system Contacts disabled never invokes the native importer or writes contacts. Exercise the enabled behavior with a fake importer.
+
+## TC-UI-Target — Keep the visible account, message, edit and contact in sync
+
+Use synthetic accounts, a scripted Chat reply, and two contacts in one company. Check the target before every action and after cancellation, delayed results and terminal resizes. Use a fake backend for immediate or destructive commands.
+
+- [x] At 80×18, 80×24 and 120×40, filter Accounts from Personal to Work and back. After leaving text entry compare Enter, edit, disconnect and immediate removal with the visible row. Cancel and check the query. With no matches, no hidden account may be affected.
+- [x] From Timeline and Memories, open a Chat result through /matches, inspect the message and back out. Repeat with a preview already open. Compare the visible sender with Reply, Forward, Archive and Delete targets. Deliver a late body response and check that it cannot replace the current message. Change the highlighted message, account or bulk selection during a delete prompt. Confirming must cancel the stale request.
+- [x] At 80, 120 and 220 columns, type abcd one character at a time into a suggestion, paste text, toggle Original, edit mid-word, backspace and resize across 18, 24 and 25 rows. Check the caret, diff, Accept and Discard controls, accepted text and Undo.
+- [x] Select two coworkers with similar names. Reverse message recency and include a mention without participation. Check the personal summary, question, source and path against the selected address. Keep company activity separate even when no personal evidence exists.

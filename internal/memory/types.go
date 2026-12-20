@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/mail"
 	"sort"
 	"strings"
 	"time"
@@ -182,6 +183,7 @@ type ObsidianNoteSnapshot struct {
 type Query struct {
 	Text                 string   `json:"text,omitempty" yaml:"text,omitempty"`
 	People               []string `json:"people,omitempty" yaml:"people,omitempty"`
+	ParticipantEmail     string   `json:"participant_email,omitempty" yaml:"participant_email,omitempty"`
 	Company              string   `json:"company,omitempty" yaml:"company,omitempty"`
 	Domain               string   `json:"domain,omitempty" yaml:"domain,omitempty"`
 	Topic                string   `json:"topic,omitempty" yaml:"topic,omitempty"`
@@ -309,6 +311,9 @@ func MemoryMatches(m Memory, q Query) bool {
 	if q.Topic != "" && !containsFold(m.Topic, q.Topic) && !containsFold(q.Topic, m.Topic) && !containsFold(m.Claim, q.Topic) {
 		return false
 	}
+	if q.ParticipantEmail != "" && !memoryHasParticipantEmail(m, q.ParticipantEmail) {
+		return false
+	}
 	if len(q.People) > 0 {
 		matchedPerson := false
 		for _, person := range q.People {
@@ -384,6 +389,29 @@ func latestEvidenceDate(evidence []Evidence, fallback time.Time) time.Time {
 		}
 	}
 	return latest
+}
+
+// Contact history needs a participant address. General People searches also
+// match mentions in summaries and quoted text, which cannot establish identity.
+func memoryHasParticipantEmail(m Memory, email string) bool {
+	email = strings.TrimSpace(email)
+	if !strings.Contains(email, "@") {
+		return false
+	}
+	for _, person := range m.People {
+		person = strings.TrimSpace(person)
+		if strings.Contains(person, "<") {
+			addr, err := mail.ParseAddress(person)
+			if err != nil {
+				continue
+			}
+			person = addr.Address
+		}
+		if strings.EqualFold(person, email) {
+			return true
+		}
+	}
+	return false
 }
 
 func memoryHasPerson(m Memory, person string) bool {

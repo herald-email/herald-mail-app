@@ -103,44 +103,6 @@ func formatChatAgentSummary(summary *agent.EmailSummary) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-func (m *Model) applyChatAgentTimelineIntent(intent *agent.TimelineIntent) tea.Cmd {
-	if intent == nil {
-		return nil
-	}
-	switch normalizeChatAgentTimelineMode(intent.Mode) {
-	case agent.TimelineModeExplicitIDs:
-		emails := m.chatAgentEmailsByIDs(intent.MessageIDs)
-		if len(emails) == 0 {
-			m.statusMessage = "No matching emails for agent Timeline results."
-			return nil
-		}
-		m.finishTimelineRangeSelection()
-		m.timeline.chatFilterMode = true
-		m.timeline.chatFilteredEmails = emails
-		m.timeline.chatFilterLabel = chatAgentTimelineLabel(intent)
-		m.activeTab = tabTimeline
-		m.updateTimelineTable()
-		return nil
-	case agent.TimelineModeKeyword, agent.TimelineModeSemantic, agent.TimelineModeHybrid:
-		query := chatAgentSearchQueryForIntent(intent)
-		if query == "" {
-			m.statusMessage = "Agent Timeline search needs a query."
-			return nil
-		}
-		m.activeTab = tabTimeline
-		m.openTimelineSearch()
-		m.timeline.searchInput.SetValue(query)
-		m.timeline.searchFocus = timelineSearchFocusInput
-		m.timeline.searchAutoFocusResults = true
-		m.timeline.searchError = ""
-		token := m.timeline.searchToken
-		return m.performSearchWithToken(query, token)
-	default:
-		m.statusMessage = "Unsupported agent Timeline intent."
-		return nil
-	}
-}
-
 func (m *Model) applyChatAgentComposeIntent(intent *agent.ComposeIntent, composeWasActive bool) {
 	if intent == nil {
 		return
@@ -264,41 +226,105 @@ func normalizeChatAgentTimelineMode(mode string) string {
 
 type chatMatchOrigin struct {
 	tab    int
-	cursor int
+	anchor string
+	// Explicit ID matches layer over the active Timeline (possibly a search).
+	// Query-based matches use the search pipeline's existing origin.
+	explicit *timelineSearchOrigin
 }
 
 // Only an explicit /matches action leaves Chat, never an asynchronous answer.
 func (m *Model) viewChatMatches() tea.Cmd {
 	intent := m.chatProposal
-	origin := &chatMatchOrigin{tab: m.activeTab, cursor: m.timelineTable.Cursor()}
+	if intent == nil {
+		return nil
+	}
 	if m.activeTab == tabCompose {
 		m.statusMessage = "Leave Compose before viewing matches."
 		return nil
 	}
-	cmd := m.applyChatAgentTimelineIntent(intent)
-	if m.activeTab == tabTimeline && (m.timeline.chatFilterMode || m.timeline.searchMode) {
-		m.chatProposal = nil
-		m.chatMatchReturn = origin
-		m.showChat = false
-		m.setFocusedPanel(panelTimeline)
-		m.updateTableDimensions(m.windowWidth, m.windowHeight)
+	origin := &chatMatchOrigin{tab: m.activeTab, anchor: m.timelineSortAnchor()}
+	clear := m.timelineNativeImageClearCmd()
+	var cmd tea.Cmd
+	switch normalizeChatAgentTimelineMode(intent.Mode) {
+	case agent.TimelineModeExplicitIDs:
+		emails := m.chatAgentEmailsByIDs(intent.MessageIDs)
+		if len(emails) == 0 {
+			m.statusMessage = "No matching emails for agent Timeline results."
+			return nil
+		}
+		origin.explicit = m.captureTimelineOrigin()
+		m.finishTimelineRangeSelection()
+		m.clearTimelineQuickReply()
+		m.clearTimelineFullScreen()
+		m.clearTimelinePreview()
+		m.timeline.chatFilterMode = true
+		m.timeline.chatFilteredEmails = emails
+		m.timeline.chatFilterLabel = chatAgentTimelineLabel(intent)
+		m.activeTab = tabTimeline
+		m.updateTimelineTable()
+	case agent.TimelineModeKeyword, agent.TimelineModeSemantic, agent.TimelineModeHybrid:
+		query := chatAgentSearchQueryForIntent(intent)
+		if query == "" {
+			m.statusMessage = "Agent Timeline search needs a query."
+			return nil
+		}
+		m.activeTab = tabTimeline
+		m.openTimelineSearch()
+		m.timeline.searchInput.SetValue(query)
+		m.timeline.searchAutoFocusResults = true
+		cmd = m.performSearchWithToken(query, m.timeline.searchToken)
+	default:
+		m.statusMessage = "Unsupported agent Timeline intent."
+		return nil
 	}
-	return cmd
+	m.chatProposal = nil
+	m.chatMatchReturn = origin
+	m.showChat = false
+	m.setFocusedPanel(panelTimeline)
+	m.updateTableDimensions(m.windowWidth, m.windowHeight)
+	return tea.Batch(clear, cmd)
 }
 
-func (m *Model) finishChatMatches() {
+func (m *Model) finishChatMatches() tea.Cmd {
 	origin := m.chatMatchReturn
+	if m.timeline.chatFilterMode {
+		m.clearTimelineChatFilter()
+	}
 	if origin == nil {
-		return
+		return nil
 	}
 	m.chatMatchReturn = nil
+	// A fetch initiated in the match list must not open Compose on return.
+	m.timeline.replyPendingMessage = ""
+	m.timeline.forwardPendingMessage = ""
+	m.timeline.draftPendingMessage = ""
+	if origin.explicit != nil {
+		m.restoreTimelineOrigin(origin.explicit)
+	}
+	m.restoreTimelineSortAnchor(origin.anchor)
+	var cmd tea.Cmd
+	if reader := m.timeline.selectedEmail; reader != nil {
+		if !m.checkTimelineReaderTarget(m.currentTimelineRowEmail()) {
+			// A refresh or deletion removed the original row while viewing matches.
+			m.clearTimelineFullScreen()
+			m.clearTimelinePreview()
+			m.statusMessage = "The original message is no longer in this view."
+		} else if m.timeline.bodyLoading {
+			// The original fetch may have completed or been cancelled while hidden.
+			cmd = m.openTimelineEmail(reader)
+		} else {
+			cmd = m.loadTimelineThreadMemoryDossier(reader)
+		}
+	}
 	m.activeTab = origin.tab
-	m.timelineTable.SetCursor(origin.cursor)
 	m.showChat = m.canRenderChat(m.windowWidth)
 	if m.showChat {
 		m.setFocusedPanel(panelChat)
+	} else {
+		m.setFocusedPanel(panelTimeline)
 	}
 	m.updateTableDimensions(m.windowWidth, m.windowHeight)
+	return cmd
 }
 
 // Source details stay local and are never added to the provider's chat history.

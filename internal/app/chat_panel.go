@@ -102,6 +102,7 @@ func isChatResetCommand(value string) bool {
 }
 
 func (m *Model) resetChatConversation() {
+	m.chatMatchReturn = nil
 	m.chatGeneration++
 	m.chatCitations = nil
 	m.chatSourceView = nil

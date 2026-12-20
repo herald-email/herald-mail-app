@@ -689,7 +689,7 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		hints = timelineHints
 	} else if m.activeTab == tabCompose {
 		if m.composeAIReviewActive() {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: original/suggestion", "ctrl+enter: accept", "esc: discard", "ctrl+z: undo", "ctrl+alt+c/b: CC/BCC")
+			hints = joinHintSegments(m.modifierHelpHint(), "tab: original/suggestion", "ctrl+enter: accept", "esc: discard", "ctrl+z: undo", "ctrl+alt+c/b: CC/BCC")
 		} else if m.usesDefaultKeyboardProfile() && !m.composeAIFocusOwnsHints() {
 			hints = joinHintSegments("Ctrl+Enter: send", "Ctrl+S: send fallback", "Ctrl+A: attach", "Ctrl+P: preview", "Esc: back")
 		} else if m.composeAIPanel {
@@ -705,7 +705,7 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 				hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "ctrl+alt+c/b: CC/BCC", "ctrl+x: editor", "ctrl+s: send", "ctrl+p: preview", "ctrl+a: attach", "ctrl+k: AI prompt", "esc: back", "ctrl+c: quit")
 			}
 		}
-		if m.composePreserved != nil {
+		if m.composePreserved != nil && !m.composeAIReviewActive() {
 			if m.usesDefaultKeyboardProfile() {
 				hints = joinHintSegments("Ctrl+Enter: send", "Ctrl+S: send fallback", "Ctrl+A: attach", "Ctrl+P: preview", "Esc: back")
 			} else {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -100,11 +101,34 @@ func (m *Model) deleteSelected() tea.Cmd {
 	return m.queueRequests(false)
 }
 
+func (m *Model) canActOnTimelineSelection() bool {
+	// An explicit selection scopes bulk actions independently of the current row.
+	return !m.timelineIsReadOnlyDiagnostic() && (m.timelineSelectedCount() > 0 || m.checkTimelineReaderTarget(m.currentTimelineRowEmail()))
+}
+
+// Snapshot values, not pointers into a list that can change during sync.
+// A reorder alone is harmless, but replacing even one message invalidates
+// the user's confirmation, including when two accounts share a Message-ID.
+func (m *Model) timelineDeleteScope() map[models.MessageRef]bool {
+	emails := m.timelineActionEmails(false)
+	scope := make(map[models.MessageRef]bool, len(emails))
+	for _, email := range emails {
+		if email != nil {
+			ref := email.MessageRef()
+			if strings.TrimSpace(ref.Folder) == "" {
+				ref.Folder = m.currentFolder
+			}
+			scope[ref] = email.IsDraft
+		}
+	}
+	return scope
+}
+
 func (m *Model) confirmDeleteSelected() tea.Cmd {
 	if m.activeTab == tabTimeline {
 		m.finishTimelineRangeSelection()
 	}
-	if m.timelineIsReadOnlyDiagnostic() {
+	if !m.canActOnTimelineSelection() {
 		return nil
 	}
 	if m.loading || m.deleting || m.pendingDeleteConfirm {
@@ -117,7 +141,15 @@ func (m *Model) confirmDeleteSelected() tea.Cmd {
 	m.pendingDeleteConfirm = true
 	m.pendingDeleteDesc = desc
 	m.pendingArchive = false
+	scope := m.timelineDeleteScope()
 	m.pendingDeleteAction = func() tea.Cmd {
+		if m.activeTab != tabTimeline || !maps.Equal(scope, m.timelineDeleteScope()) {
+			m.statusMessage = "Messages changed. Nothing deleted. Review the selection and try again."
+			return nil
+		}
+		if !m.canActOnTimelineSelection() {
+			return nil
+		}
 		m.deleting = true
 		return m.deleteSelected()
 	}
@@ -128,7 +160,7 @@ func (m *Model) deleteSelectedImmediately() tea.Cmd {
 	if m.activeTab == tabTimeline {
 		m.finishTimelineRangeSelection()
 	}
-	if m.timelineIsReadOnlyDiagnostic() {
+	if !m.canActOnTimelineSelection() {
 		return nil
 	}
 	if m.loading || m.deleting {
@@ -154,7 +186,7 @@ func (m *Model) archiveSelectedImmediately() tea.Cmd {
 	if m.activeTab == tabTimeline {
 		m.finishTimelineRangeSelection()
 	}
-	if m.timelineIsReadOnlyDiagnostic() {
+	if !m.canActOnTimelineSelection() {
 		return nil
 	}
 	if m.loading || m.deleting {
@@ -173,6 +205,19 @@ func (m *Model) archiveSelectedImmediately() tea.Cmd {
 	m.pendingArchive = false
 	m.deleting = true
 	return m.archiveSelected()
+}
+
+// Use the same target precedence when confirming and when queuing work.
+func (m *Model) timelineActionEmails(isArchive bool) []*models.EmailData {
+	if selected := m.selectedTimelineEmails(true); len(selected) > 0 {
+		return selected
+	}
+	if !isArchive {
+		if draft := m.currentTimelineFocusedDraftEmail(); draft != nil {
+			return []*models.EmailData{draft}
+		}
+	}
+	return m.currentTimelineRowEmails()
 }
 
 // queueRequests builds deletion/archive requests and sends them to the worker.
@@ -201,32 +246,16 @@ func (m *Model) queueRequests(isArchive bool) tea.Cmd {
 
 	// Timeline tab: delete/archive current email
 	if m.activeTab == tabTimeline {
-		selectedTargets := m.selectedTimelineEmails(true)
-		if len(selectedTargets) > 0 {
-			for _, email := range selectedTargets {
-				if isArchive && email.IsDraft {
-					continue
-				}
-				appendMessageTarget(email)
+		for _, email := range m.timelineActionEmails(isArchive) {
+			if isArchive && email != nil && email.IsDraft {
+				continue
 			}
-			if len(targets) == 0 {
+			appendMessageTarget(email)
+		}
+		if len(targets) == 0 {
+			if isArchive && m.timelineSelectedCount() > 0 {
 				m.statusMessage = "Selected drafts cannot be archived"
-				return nil
 			}
-		} else if !isArchive {
-			if draft := m.currentTimelineFocusedDraftEmail(); draft != nil {
-				appendMessageTarget(draft)
-			}
-		}
-		if len(targets) == 0 {
-			for _, email := range m.currentTimelineRowEmails() {
-				if isArchive && email != nil && email.IsDraft {
-					continue
-				}
-				appendMessageTarget(email)
-			}
-		}
-		if len(targets) == 0 {
 			return nil
 		}
 		ch := m.deletionRequestCh

@@ -1517,12 +1517,24 @@ func (m *Model) clearTimelineSearch() {
 	if m.timeline.emailsCache != nil {
 		m.timeline.emails = m.timeline.emailsCache
 	}
-	if origin := m.timeline.searchOrigin; origin != nil {
+	m.restoreTimelineOrigin(m.timeline.searchOrigin)
+	m.timeline.searchOrigin = nil
+	m.timeline.emailsCache = nil
+	m.updateTableDimensions(m.windowWidth, m.windowHeight)
+}
+
+func (m *Model) restoreTimelineOrigin(origin *timelineSearchOrigin) {
+	if origin != nil {
 		m.timeline.expandedThreads = cloneTimelineExpandedThreads(origin.expandedThreads)
 		m.timeline.selectedEmail = origin.selectedEmail
 		m.timeline.body = origin.body
 		m.timeline.bodyMessageID = origin.bodyMessageID
 		m.timeline.bodyLoading = origin.bodyLoading
+		m.timeline.previewLoad = origin.previewLoad
+		m.timeline.selectedAttachment = origin.selectedAttachment
+		m.timeline.quickReplies = origin.quickReplies
+		m.timeline.quickRepliesReady = origin.quickRepliesReady
+		m.timeline.quickRepliesAIFetched = origin.quickRepliesAIFetched
 		m.timeline.inlineImageDescs = cloneInlineImageDescs(origin.inlineImageDescs)
 		m.timeline.remoteImageLoads = cloneRemoteImageStates(origin.remoteImageLoads)
 		m.timeline.remoteImageRevision = origin.remoteImageRevision
@@ -1554,9 +1566,6 @@ func (m *Model) clearTimelineSearch() {
 		m.updateTimelineTable()
 		m.setFocusedPanel(panelTimeline)
 	}
-	m.timeline.searchOrigin = nil
-	m.timeline.emailsCache = nil
-	m.updateTableDimensions(m.windowWidth, m.windowHeight)
 }
 
 func (m *Model) clearTimelineQuickReply() {
@@ -1679,6 +1688,7 @@ func (m *Model) setTimelineSortCriterion(criterion timelineSortCriterion) {
 }
 
 func (m *Model) clearTimelineChatFilter() {
+	m.chatMatchReturn = nil
 	m.finishTimelineRangeSelection()
 	m.timeline.chatFilterMode = false
 	m.timeline.chatFilteredEmails = nil
@@ -1686,23 +1696,32 @@ func (m *Model) clearTimelineChatFilter() {
 	m.updateTimelineTable()
 }
 
+func (m *Model) captureTimelineOrigin() *timelineSearchOrigin {
+	return &timelineSearchOrigin{
+		previewLoad:           m.timeline.previewLoad,
+		selectedAttachment:    m.timeline.selectedAttachment,
+		quickReplies:          m.timeline.quickReplies,
+		quickRepliesReady:     m.timeline.quickRepliesReady,
+		quickRepliesAIFetched: m.timeline.quickRepliesAIFetched,
+		cursor:                m.timelineTable.Cursor(),
+		expandedThreads:       cloneTimelineExpandedThreads(m.timeline.expandedThreads),
+		focusedPanel:          m.focusedPanel,
+		selectedEmail:         m.timeline.selectedEmail,
+		body:                  m.timeline.body,
+		bodyMessageID:         m.timeline.bodyMessageID,
+		bodyLoading:           m.timeline.bodyLoading,
+		inlineImageDescs:      cloneInlineImageDescs(m.timeline.inlineImageDescs),
+		remoteImageLoads:      cloneRemoteImageStates(m.timeline.remoteImageLoads),
+		remoteImageRevision:   m.timeline.remoteImageRevision,
+		fullScreen:            m.timeline.fullScreen,
+		bodyScrollOffset:      m.timeline.bodyScrollOffset,
+	}
+}
+
 func (m *Model) openTimelineSearch() {
 	m.finishTimelineRangeSelection()
 	if m.timeline.searchOrigin == nil {
-		m.timeline.searchOrigin = &timelineSearchOrigin{
-			cursor:              m.timelineTable.Cursor(),
-			expandedThreads:     cloneTimelineExpandedThreads(m.timeline.expandedThreads),
-			focusedPanel:        m.focusedPanel,
-			selectedEmail:       m.timeline.selectedEmail,
-			body:                m.timeline.body,
-			bodyMessageID:       m.timeline.bodyMessageID,
-			bodyLoading:         m.timeline.bodyLoading,
-			inlineImageDescs:    cloneInlineImageDescs(m.timeline.inlineImageDescs),
-			remoteImageLoads:    cloneRemoteImageStates(m.timeline.remoteImageLoads),
-			remoteImageRevision: m.timeline.remoteImageRevision,
-			fullScreen:          m.timeline.fullScreen,
-			bodyScrollOffset:    m.timeline.bodyScrollOffset,
-		}
+		m.timeline.searchOrigin = m.captureTimelineOrigin()
 	}
 	m.timeline.searchToken++
 	m.timeline.searchMode = true
@@ -2229,6 +2248,17 @@ func newComposePreservedContext(kind models.PreservedMessageKind, email *models.
 	return ctx
 }
 
+// A stale reader must never authorize a single-message action on a different row.
+func (m *Model) checkTimelineReaderTarget(row *models.EmailData) bool {
+	reader := m.timeline.selectedEmail
+	if reader == nil || (row != nil && reader.MessageRef().LocalID == row.MessageRef().LocalID && reader.MessageID == row.MessageID &&
+		(m.timeline.bodyMessageID == "" || m.timeline.bodyMessageID == row.MessageID)) {
+		return true
+	}
+	m.statusMessage = "Message changed. Close the preview and select the message again."
+	return false
+}
+
 func (m *Model) timelineBodyLoadedFor(email *models.EmailData) bool {
 	return email != nil &&
 		m.timeline.body != nil &&
@@ -2345,7 +2375,7 @@ func (m *Model) openTimelineDraftCompose(email *models.EmailData, body *models.E
 }
 
 func (m *Model) startTimelineForward(email *models.EmailData) tea.Cmd {
-	if email == nil {
+	if email == nil || !m.checkTimelineReaderTarget(email) {
 		return nil
 	}
 	if m.timelineBodyLoadedFor(email) {
@@ -2560,7 +2590,7 @@ func parseHeaderAddressValues(value string) []*mail.Address {
 }
 
 func (m *Model) startTimelineReply(email *models.EmailData, replyAll bool) tea.Cmd {
-	if email == nil {
+	if email == nil || !m.checkTimelineReaderTarget(email) {
 		return nil
 	}
 	if m.timelineBodyLoadedFor(email) {
@@ -2884,6 +2914,18 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		}
 		return joinHintSegments(m.commandHint("timeline", CommandTimelineActivate, "Resume draft"), secondary, "Ctrl+S: send draft", m.commandHint("timeline", CommandMailDeleteConfirm, "discard draft"), m.commandHint("timeline", CommandMailDeleteImmediate, "delete now"), back), true
 	}
+	if m.timeline.chatFilterMode && m.timeline.selectedEmail == nil && (!m.timeline.searchMode || m.timeline.searchFocus == timelineSearchFocusResults) {
+		back := "clear filter"
+		if m.chatMatchReturn != nil {
+			back = "back to Chat"
+		}
+		segments := []string{m.timelineAction(CommandBrowseBack, back), m.timelineAction(CommandTimelineActivate, "open"), m.primaryTabShortcutHint()}
+		segments = append(segments, m.timelinePrimaryMessageActionHintSegments()...)
+		return joinHintSegments(append(segments,
+			m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandTimelineGroupCycle, "group"),
+			m.movementHint("timeline", "navigate"), "space: select", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"),
+		)...), true
+	}
 	if m.timeline.searchMode {
 		q := m.timeline.searchInput.View()
 		if m.timeline.searchFocus == timelineSearchFocusResults {
@@ -2922,13 +2964,6 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 			)...), true
 		}
 		return joinHintSegments(m.timelineSearchRows(max(m.windowWidth, 80) - 2)...), true
-	}
-	if m.timeline.chatFilterMode {
-		return joinHintSegments(append(
-			[]string{m.primaryTabShortcutHint(), m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandTimelineGroupCycle, "group")},
-			append(m.timelinePrimaryMessageActionHintSegments(),
-				m.timelineBackHint("clear filter"), m.movementHint("timeline", "navigate"), "space: select", "enter: open", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))...,
-		)...), true
 	}
 	if m.timelineIsReadOnlyDiagnostic() && chrome.FocusedPanel == panelPreview {
 		return timelineReadOnlyPreviewHintText("tab/shift+tab: panels", m.timelineBackHint("close")), true
@@ -3188,11 +3223,11 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, false
 		}
 		telemetry := previewTelemetryFromEmailBodyMsg(msg)
-		if msg.MessageID != "" {
-			if m.timeline.selectedEmail == nil || msg.MessageID != m.timeline.selectedEmail.MessageID {
-				logPreviewLoad("timeline", telemetry, true)
-				return m, nil, true
-			}
+		reader := m.timeline.selectedEmail
+		if reader == nil || (msg.MessageID != "" && msg.MessageID != reader.MessageID) ||
+			(msg.MessageRef != (models.MessageRef{}) && msg.MessageRef.WithDefaults() != reader.MessageRef()) {
+			logPreviewLoad("timeline", telemetry, true)
+			return m, nil, true
 		}
 		m.timeline.previewLoad = telemetry
 		logPreviewLoad("timeline", telemetry, false)
