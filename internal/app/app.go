@@ -386,10 +386,11 @@ type TimelineSearchDebounceMsg struct {
 
 // NewEmailsMsg signals new emails arrived via IDLE/polling
 type NewEmailsMsg struct {
-	SourceID  models.SourceID
-	AccountID models.AccountID
-	Emails    []*models.EmailData
-	Folder    string
+	subscription <-chan models.NewEmailsNotification
+	SourceID     models.SourceID
+	AccountID    models.AccountID
+	Emails       []*models.EmailData
+	Folder       string
 }
 
 // EmailExpungedMsg signals an email was deleted on the server
@@ -543,6 +544,7 @@ type AISubjectMsg struct {
 
 // AccountValidationMsg carries setup/account-settings connection validation.
 type AccountValidationMsg struct {
+	ValidationSourceID         models.SourceID
 	Config                     *config.Config
 	ReturnToMenu               bool
 	ReclaimOfflineCacheStorage bool
@@ -869,13 +871,14 @@ type Model struct {
 
 	// Multi-account chrome. These fields are populated only when the backend
 	// implements backend.AccountAwareBackend; single-account sessions hide them.
-	accounts               []backend.AccountInfo
-	accountStatuses        map[models.SourceID]backend.AccountStatus
-	activeSourceID         models.SourceID
-	activeAccountID        models.AccountID
-	accountSelectedFolders map[models.SourceID]string
-	showAccountSwitcher    bool
-	accountSwitcherCursor  int
+	accounts                 []backend.AccountInfo
+	accountStatuses          map[models.SourceID]backend.AccountStatus
+	accountStatusGenerations map[models.SourceID]int64
+	activeSourceID           models.SourceID
+	activeAccountID          models.AccountID
+	accountSelectedFolders   map[models.SourceID]string
+	showAccountSwitcher      bool
+	accountSwitcherCursor    int
 
 	// Folder move picker
 	mailMove *mailMovePicker
@@ -892,10 +895,11 @@ type Model struct {
 	pendingUnsubscribeAction func() tea.Cmd
 
 	// IMAP IDLE / background sync
-	syncFolder     string
-	syncSourceID   models.SourceID
-	syncStatusMode string // "idle", "polling", "off"
-	syncCountdown  int    // seconds until next poll
+	syncFolder            string
+	syncSourceID          models.SourceID
+	syncStatusMode        string // "idle", "polling", "off"
+	syncCountdown         int    // seconds until next poll
+	multiPollingListening bool
 
 	// Background embedding
 	embeddingDone            int
@@ -1006,6 +1010,7 @@ type Model struct {
 
 	// General status message (shown briefly after actions like settings save)
 	statusMessage string
+	quitDeadline  time.Time
 
 	pendingPreviewCacheReclaim  bool
 	previewCacheReclaimPolicy   string
@@ -1267,12 +1272,29 @@ func (m *Model) SetConfig(cfg *config.Config) {
 	m.applyThemeConfig(cfg)
 	m.applyCalendarConfig(cfg)
 	m.applyChatAgentConfig(cfg)
+	m.syncAccountIdentityFromBackend()
 }
 
 func validateAccountSettingsCmd(msg SettingsSavedMsg, configPath string) tea.Cmd {
 	return func() tea.Msg {
-		result := validateAccountConfig(context.Background(), msg.Config, configPath)
+		validationConfig := msg.Config
+		if msg.ValidationSourceID != "" && msg.Config != nil {
+			scoped := *msg.Config
+			for _, source := range msg.Config.NormalizedSources() {
+				if settingsSourceIDForSource(source) == msg.ValidationSourceID {
+					scoped.Sources = []config.SourceConfig{source}
+					scoped.Credentials, scoped.Server, scoped.SMTP = source.Credentials, source.IMAP, source.SMTP
+					scoped.Vendor = source.Provider
+					scoped.Gmail.TokenRef = source.Google.TokenRef
+					scoped.Gmail.Email, scoped.Gmail.AccessToken, scoped.Gmail.RefreshToken, scoped.Gmail.TokenExpiry = source.Google.Email, source.Google.AccessToken, source.Google.RefreshToken, source.Google.TokenExpiry
+					validationConfig = &scoped
+					break
+				}
+			}
+		}
+		result := validateAccountConfig(context.Background(), validationConfig, configPath)
 		return AccountValidationMsg{
+			ValidationSourceID:         msg.ValidationSourceID,
 			Config:                     msg.Config,
 			ReturnToMenu:               msg.ReturnToMenu,
 			ReclaimOfflineCacheStorage: msg.ReclaimOfflineCacheStorage,
@@ -1463,6 +1485,7 @@ func (m *Model) finishAccountValidation(msg AccountValidationMsg) tea.Cmd {
 		})
 	}
 	return m.applyValidatedAccountConfig(SettingsSavedMsg{
+		ValidationSourceID:         msg.ValidationSourceID,
 		Config:                     msg.Config,
 		ReturnToMenu:               msg.ReturnToMenu,
 		ReclaimOfflineCacheStorage: msg.ReclaimOfflineCacheStorage,
@@ -1618,7 +1641,16 @@ func (m *Model) applyValidatedAccountConfig(msg SettingsSavedMsg) tea.Cmd {
 			logger.Error("Account cache purge failed after account removal: %v", err)
 		}
 	}
+	if aware, ok := nextBackend.(backend.AccountAwareBackend); ok && msg.ValidationSourceID != "" {
+		if err := aware.SwitchAccount(msg.ValidationSourceID); err != nil {
+			_ = nextBackend.Close()
+			m.accountValidation.Message = "Could not reopen the signed-in account: " + err.Error()
+			return nil
+		}
+	}
 	m.backend = nextBackend
+	m.multiPollingListening = false
+	m.accountStatusGenerations = nil
 	m.progressCh = nextBackend.Progress()
 	m.syncEventsCh = nextBackend.SyncEvents()
 	m.syncAccountIdentityFromBackend()
@@ -1873,6 +1905,7 @@ func (m *Model) Init() tea.Cmd {
 	notificationResponses := m.listenForNotificationResponses()
 	if !m.loading {
 		return tea.Batch(
+			m.startMultiAccountPolling(m.currentFolder),
 			initialDeepLink,
 			notificationResponses,
 			m.listenForRuleResult(),
@@ -2021,6 +2054,19 @@ func purgeAccountCacheFromBackend(b backend.Backend, accountID models.AccountID,
 
 // update handles app events; Update also schedules background image styling.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if expired, ok := msg.(quitConfirmationExpiredMsg); ok {
+		if m.quitDeadline.Equal(expired.deadline) {
+			m.quitDeadline = time.Time{}
+		}
+		return m, nil
+	}
+	if key, ok := msg.(tea.KeyPressMsg); ok {
+		if shortcutKey(key) == "ctrl+c" {
+			return m, m.requestQuit(true)
+		}
+		m.quitDeadline = time.Time{}
+	}
+
 	var cmds []tea.Cmd
 
 	// Handle rule editor messages before forwarding, so we can close it cleanly.
@@ -2206,6 +2252,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			ReturnToMenu:               msg.ReturnToMenu,
 			ReclaimOfflineCacheStorage: msg.ReclaimOfflineCacheStorage,
 			ValidateAccount:            msg.ValidateAccount,
+			ValidationSourceID:         msg.ValidationSourceID,
 			ValidateCalendar:           msg.ValidateCalendar,
 			CalendarSourceIDs:          msg.CalendarSourceIDs,
 			SourceIDs:                  msg.SourceIDs,
@@ -2226,6 +2273,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case OAuthDoneMsg:
 		if msg.ValidateAccount {
 			return m, m.beginAccountValidation(SettingsSavedMsg{
+				ValidationSourceID:         msg.ValidationSourceID,
 				Config:                     msg.Config,
 				ReturnToMenu:               msg.ReturnToMenu,
 				ReclaimOfflineCacheStorage: msg.ReclaimOfflineCacheStorage,
@@ -3157,6 +3205,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case SyncEventMsg:
 		event := msg.Event
+		m.recordAccountSyncStatus(event)
 		logger.Debug("SyncEventMsg: folder=%s generation=%d phase=%s current=%d total=%d delta=%d message=%q", event.Folder, event.Generation, event.Phase, event.Current, event.Total, event.EventCount, strings.TrimSpace(event.Message))
 		if !m.syncEventMatchesActive(event.SourceID) {
 			logger.Debug("SyncEventMsg: ignoring stale source=%s active=%s", event.SourceID, m.activeSourceID)
@@ -3665,6 +3714,13 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) buildView(content string) tea.View {
+	if m.quitConfirmationActive() && !strings.Contains(content, quitConfirmationText) {
+		lines := strings.Split(content, "\n")
+		if len(lines) > 0 {
+			lines[len(lines)-1] = m.renderQuitWarning()
+		}
+		content = strings.Join(lines, "\n")
+	}
 	content = m.renderDemoKeyOverlay(content)
 	content = m.renderTerminalLinkHover(content)
 	if m.theme.Text.Primary.Background != nil {
@@ -3683,6 +3739,11 @@ func (m *Model) shouldReleaseMouseForTerminalLinks(content string) bool {
 
 // handleKeyMsg handles keyboard input
 func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if shortcutKey(msg) == "ctrl+c" {
+		return m, m.requestQuit(true)
+	}
+	m.quitDeadline = time.Time{}
+
 	if m.mailMove != nil && msg.String() != "ctrl+c" {
 		return m.handleMailMoveKey(msg)
 	}
@@ -3849,8 +3910,7 @@ func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.toggleChat()
 
 	case "q":
-		m.cleanup()
-		return m, tea.Quit
+		return m, m.requestQuit(false)
 
 	case "t":
 		if cmd := m.startClassificationIfNeeded(); cmd != nil {
