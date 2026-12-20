@@ -847,6 +847,7 @@ type Model struct {
 	composeReturnSet              bool
 	composeReturnTab              int
 	composeReturnPanel            int
+	composeReturnReader           *composeReaderPosition
 	pendingComposeExitPrompt      bool
 	pendingComposeExitDesc        string
 	pendingComposeExitTargetTab   int
@@ -2609,7 +2610,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
-		if m.activeTab == tabMemories && m.memories.searchMode && !m.showHelp && !m.showSettings && !(m.showChat && m.focusedPanel == panelChat) {
+		if m.showHelp {
+			m.pasteShortcutHelp(msg.Content)
+			return m, nil
+		}
+		if m.activeTab == tabMemories && m.memories.searchMode && !m.showSettings && !(m.showChat && m.focusedPanel == panelChat) {
 			return m, m.appendMemoriesSearch(msg.Content)
 		}
 		if m.mailLabels != nil {

@@ -7,6 +7,11 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
+type composeReaderPosition struct {
+	ref    models.MessageRef
+	scroll int
+}
+
 func (m *Model) rememberComposeReturn() {
 	m.composeSession++
 	m.composeDraftRef = models.MessageRef{}
@@ -19,12 +24,20 @@ func (m *Model) rememberComposeReturn() {
 	m.composeReturnSet = true
 	m.composeReturnTab = m.activeTab
 	m.composeReturnPanel = m.focusedPanel
+	// Full screen owns both rendering and Escape. Suspend it while Compose is active.
+	if m.activeTab == tabTimeline && m.timeline.fullScreen {
+		if email := m.timeline.selectedEmail; email != nil {
+			m.composeReturnReader = &composeReaderPosition{ref: email.MessageRef(), scroll: m.timeline.bodyScrollOffset}
+		}
+		m.clearTimelineFullScreen()
+	}
 }
 
 func (m *Model) clearComposeReturn() {
 	m.composeReturnSet = false
 	m.composeReturnTab = 0
 	m.composeReturnPanel = 0
+	m.composeReturnReader = nil
 }
 
 func (m *Model) clearComposeExitPrompt() {
@@ -183,9 +196,14 @@ func (m *Model) discardComposeExitDraft() tea.Cmd {
 func (m *Model) finishComposeExit(targetTab, targetPanel int, loadTarget bool, cmds ...tea.Cmd) tea.Cmd {
 	nativeImageClearCmd := m.timelineNativeImageClearCmd()
 	m.activeTab = targetTab
+	reader := m.composeReturnReader
 	m.clearComposeReturn()
 	switch targetTab {
 	case tabTimeline:
+		if !loadTarget && reader != nil && m.timeline.selectedEmail != nil && m.timeline.selectedEmail.MessageRef() == reader.ref {
+			m.timeline.fullScreen = true
+			m.timeline.bodyScrollOffset = reader.scroll
+		}
 		if targetPanel == panelPreview && m.timeline.selectedEmail == nil {
 			targetPanel = panelTimeline
 		}

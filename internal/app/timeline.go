@@ -1257,6 +1257,7 @@ func (m *Model) updateTimelineTable() {
 	}
 
 	trunc := timelineFitText
+	showFolders := m.timeline.searchMode && m.timeline.searchResultsSource == "cross" && !m.timeline.chatFilterMode
 
 	emailRow := func(email *models.EmailData, senderPrefix string) table.Row {
 		senderPrefix = mailSymbolPrefix(m.theme, senderPrefix)
@@ -1272,6 +1273,9 @@ func (m *Model) updateTimelineTable() {
 				pct := int(score * 100)
 				subject = fmt.Sprintf("[%d%%] %s", pct, subject)
 			}
+		}
+		if showFolders {
+			subject = searchFolderLabel([]*models.EmailData{email}, maxSubj) + subject
 		}
 		indicators := timelineSenderIndicators(m.theme, email)
 		indicatorWidth := timelineSenderIndicatorWidth(email) + ansi.StringWidth(senderPrefix)
@@ -1330,6 +1334,9 @@ func (m *Model) updateTimelineTable() {
 			threadSubj := timelineSubjectText(m.theme, fmt.Sprintf("[%d] %s", len(g.emails), newest.Subject), anyAtt)
 			if drafts := threadDraftCount(g.emails); drafts > 0 {
 				threadSubj = draftLabel(drafts) + " " + threadSubj
+			}
+			if showFolders {
+				threadSubj = searchFolderLabel(g.emails, maxSubj) + threadSubj
 			}
 			// Build sender cell with the same indicators as single-email rows
 			// so columns stay aligned across all timeline rows.
@@ -1398,7 +1405,7 @@ func (m *Model) renderTimelineViewFrame(mainTopRow int) timelineViewRender {
 	chrome := m.chromeState(plan)
 
 	var tableView string
-	if m.timeline.emails != nil && len(m.timeline.emails) == 0 {
+	if m.timeline.emails != nil && len(m.timeline.emails) == 0 && m.timeline.searchResults == nil {
 		notice := "No emails in this folder  •  press Alt+R to refresh"
 		if m.timelineIsReadOnlyDiagnostic() {
 			if m.timeline.virtualNotice != "" {
@@ -1512,6 +1519,7 @@ func (m *Model) clearTimelineSearch() {
 	m.timeline.searchInput.SetValue("")
 	m.timeline.searchResults = nil
 	m.timeline.searchResultsQuery = ""
+	m.timeline.searchResultsSource = ""
 	m.timeline.semanticScores = nil
 	m.timeline.searchError = ""
 	if m.timeline.emailsCache != nil {
@@ -1751,6 +1759,7 @@ func (m *Model) openTimelineSearch() {
 	m.timeline.searchInput.SetValue("")
 	m.timeline.searchResults = nil
 	m.timeline.searchResultsQuery = ""
+	m.timeline.searchResultsSource = ""
 	m.timeline.semanticScores = nil
 	m.timeline.searchError = ""
 	m.timeline.searchInput.Focus()
@@ -2248,6 +2257,8 @@ func newComposePreservedContext(kind models.PreservedMessageKind, email *models.
 	return ctx
 }
 
+const timelineReaderChanged = "Message changed. Close the preview and select the message again."
+
 // A stale reader must never authorize a single-message action on a different row.
 func (m *Model) checkTimelineReaderTarget(row *models.EmailData) bool {
 	reader := m.timeline.selectedEmail
@@ -2255,7 +2266,7 @@ func (m *Model) checkTimelineReaderTarget(row *models.EmailData) bool {
 		(m.timeline.bodyMessageID == "" || m.timeline.bodyMessageID == row.MessageID)) {
 		return true
 	}
-	m.statusMessage = "Message changed. Close the preview and select the message again."
+	m.statusMessage = timelineReaderChanged
 	return false
 }
 
@@ -2803,7 +2814,7 @@ func (m *Model) appendTimelineStatusParts(parts []string) []string {
 		if m.timelineIsReadOnlyDiagnostic() {
 			parts = append(parts, fmt.Sprintf("%d emails", len(m.timeline.emails)))
 			parts = append(parts, "diagnostic read-only")
-		} else if _, ok := m.folderStatus[m.currentFolder]; !ok {
+		} else if _, ok := m.folderStatus[m.currentFolder]; !ok && !m.timelineSearchesAllFolders() {
 			parts = append(parts, fmt.Sprintf("%d emails", len(m.timeline.emails)))
 		}
 		if m.timeline.rangeMode {
@@ -2825,12 +2836,12 @@ func (m *Model) appendTimelineStatusParts(parts []string) []string {
 
 func (m *Model) timelineSearchStatus(width int) string {
 	query := strings.TrimSpace(m.timeline.searchInput.Value())
+	scope := truncateVisual(m.timelineSearchScope(), max(13, width/5))
 	if query == "" {
-		return "Search input"
+		return "Search input · " + scope
 	}
-	scope := displayFolderName(m.currentFolder)
-	if strings.HasPrefix(query, "/*") {
-		scope = "All folders"
+	if query == allFoldersPrefix && m.timelineSearchesAllFolders() {
+		return "Type a term after /* · " + scope
 	}
 	label := "Searching"
 	if m.timeline.searchError != "" {
@@ -2841,7 +2852,7 @@ func (m *Model) timelineSearchStatus(width int) string {
 	if m.timeline.searchFocus == timelineSearchFocusResults {
 		label = truncateVisual(query, max(16, width/3)) + " · " + label
 	}
-	return label + " · " + truncateVisual(scope, max(12, width/5))
+	return label + " · " + scope
 }
 
 // Use the resolver for labels, just as we do when handling a key.
@@ -2876,19 +2887,34 @@ func (m *Model) timelineBrowseActions() string {
 // even if a long query, a help message or a provider error fills the row.
 func (m *Model) timelineSearchRows(width int) []string {
 	input := m.timeline.searchInput
-	prefix := m.commandHelpKey("timeline", CommandHelpSearch) + " "
-	input.SetWidth(max(1, width-ansi.StringWidth(prefix)-3))
+	prefix := "[" + truncateVisual(m.timelineSearchScope(), max(13, width/4)) + "] "
+	help := "  " + m.modifierHelpHint()
+	input.Placeholder = "Search mail · /b body · ? semantic"
+	input.SetWidth(max(1, width-ansi.StringWidth(prefix+help)-3))
 	input.SetCursor(input.Position())
 	actions := []string{"Enter: results", "Esc: clear"}
 	if m.timelineIsReadOnlyDiagnostic() {
+		input.Placeholder = "Search this view"
 		actions = append(actions, "read-only local search")
 	} else {
-		actions = append(actions, "Ctrl+I: server search")
-		if !strings.HasPrefix(strings.TrimSpace(input.Value()), "/*") {
-			actions = append(actions, "/* all folders")
+		cue := "Type /*term for all folders"
+		if m.timelineSearchesAllFolders() {
+			cue = "Remove /* for this folder"
+		}
+		actions = append(actions, "Ctrl+I: server search", cue)
+		if ansi.StringWidth(strings.Join(actions, "  ")) > width {
+			cue = "/*term all folders"
+			if m.timelineSearchesAllFolders() {
+				cue = "Remove /* to narrow"
+			}
+			actions = []string{"Enter list", "Esc clear", "Ctrl+I server", cue}
 		}
 	}
-	return []string{prefix + input.View(), joinHintSegments(actions...)}
+	hints := joinHintSegments(actions...)
+	if ansi.StringWidth(hints) > width {
+		hints = strings.Join(actions, "  ")
+	}
+	return []string{prefix + input.View() + help, hints}
 }
 
 func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
@@ -3454,12 +3480,17 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 
 	case SearchResultMsg:
-		if m.timeline.searchMode && msg.Token != 0 && msg.Token != m.timeline.searchToken {
+		if msg.Token != 0 && msg.Token != m.timeline.searchToken {
 			return m, nil, true
 		}
+		m.timeline.searchResultsSource = msg.Source
 		if msg.Err != nil {
 			m.timeline.searchError = msg.Err.Error()
 			m.timeline.searchAutoFocusResults = false
+			m.timeline.searchResults = []*models.EmailData{}
+			m.timeline.searchResultsQuery = ""
+			m.timeline.semanticScores = nil
+			m.updateTimelineTable()
 			return m, nil, true
 		}
 		m.timeline.searchError = ""
@@ -3481,7 +3512,7 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			}
 		}
 		if m.timeline.searchAutoFocusResults {
-			if len(m.timeline.threadRowMap) > 0 {
+			if len(m.timeline.searchResults) > 0 && len(m.timeline.threadRowMap) > 0 {
 				m.timeline.searchFocus = timelineSearchFocusResults
 				m.timeline.searchInput.Blur()
 				m.setFocusedPanel(panelTimeline)

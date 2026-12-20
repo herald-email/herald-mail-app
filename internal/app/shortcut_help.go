@@ -525,6 +525,8 @@ func (m *Model) shortcutHelpContextTitle() string {
 			return "Calendar Search"
 		}
 		return "Calendar"
+	case m.activeTab == tabMemories:
+		return "Memories"
 	case m.activeTab == tabCompose:
 		return "Compose"
 	case m.activeTab == tabContacts:
@@ -542,11 +544,11 @@ func (m *Model) shortcutHelpContextTitle() string {
 		if m.timeline.quickReplyOpen {
 			return "Timeline Quick Replies"
 		}
-		if m.timeline.searchMode {
-			return "Timeline Search"
-		}
 		if m.timeline.selectedEmail != nil && m.focusedPanel == panelPreview {
 			return "Timeline Preview"
+		}
+		if m.timeline.searchMode {
+			return "Timeline Search"
 		}
 		return "Timeline"
 	}
@@ -584,13 +586,51 @@ func (m *Model) shortcutHelpLines(width int) []string {
 	return lines
 }
 
+// Map common task descriptions to the same entries as the command names.
+// Only correct transpositions of known phrases, so raw shortcut searches stay literal.
+var shortcutTaskAliases = map[string]string{
+	"download": "save attachment", "downloads": "save attachment",
+	"download file": "save attachment", "download files": "save attachment",
+	"download attachment": "save attachment", "download attachments": "save attachment",
+	"save file": "save attachment", "save files": "save attachment", "save attachments": "save attachment",
+	"show file": "show attachments", "show files": "show attachments",
+	"view files": "show attachments", "view attachments": "show attachments",
+	"switch account": "change account", "switch accounts": "change account",
+	"schedule send": "send later", "go back": "get back", "all mail": "all folders",
+}
+
+func shortcutTaskQuery(raw string) string {
+	query := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+	if task, ok := shortcutTaskAliases[query]; ok {
+		return task
+	}
+	if len(query) >= 5 && len(query) <= 32 {
+		chars := []rune(query)
+		for i := 1; i < len(chars); i++ {
+			chars[i-1], chars[i] = chars[i], chars[i-1]
+			if task, ok := shortcutTaskAliases[string(chars)]; ok {
+				return task
+			}
+			chars[i-1], chars[i] = chars[i], chars[i-1]
+		}
+	}
+	return query
+}
+
+func (m *Model) pasteShortcutHelp(content string) {
+	if m.helpSearchActive {
+		m.helpSearch += strings.Join(strings.Fields(ansi.Strip(content)), " ")
+		m.helpScrollOffset = 0
+	}
+}
+
 func (m *Model) shortcutHelpFilteredSections() []shortcutHelpSection {
 	sections := m.shortcutHelpSections()
 	// Present the focused task first. Global shortcuts and aliases stay searchable.
 	if len(sections) > 1 && sections[0].Title == "Global" {
 		sections[0], sections[1] = sections[1], sections[0]
 	}
-	query := strings.ToLower(strings.TrimSpace(m.helpSearch))
+	query := shortcutTaskQuery(m.helpSearch)
 	if query == "" {
 		return sections
 	}
@@ -623,8 +663,17 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 	routes := shortcutHelpSection{Title: "How to get there"}
 	add := func(task, steps string) { routes.Entries = append(routes.Entries, shortcutHelpEntry{task, steps}) }
 	inbox := "Timeline (" + global(CommandTabTimeline) + ")"
-	add("Save attachment", inbox+": open a message with files using "+mail(CommandTimelineActivate)+", then "+m.readerFocusKey()+" to the reader. Press s to save an attachment.")
+	add("Save attachment", inbox+": open a message with files using "+mail(CommandTimelineActivate)+", then "+m.readerFocusKey()+" to focus the reader. Choose with [ or ], then press s to save.")
 	add("Show attachments", inbox+": open mail with files. "+mail(CommandAttachmentsToggle)+" shows or hides the list. Settings → Layout restores Auto.")
+	add("All folders", "Open "+inbox+" and press "+mail(CommandHelpSearch)+". In the search field type /*Orchid and press Enter to find Orchid in all cached folders.")
+	add("Send later", "Scheduled sending is unavailable. Leave a nonempty message with Esc. Choose k to keep the draft if asked. Send it manually from Drafts.")
+	add("Undo", "Mail has no general undo. Ctrl+Z in Compose reverses the last accepted AI edit or Radar insertion. In Memories ("+global(CommandTabMemories)+"), "+m.commandHelpKey("memories", CommandMemoryRestore)+" restores the last hidden item.")
+	if len(m.accounts) > 1 {
+		add("Change account", "From "+inbox+" press "+global(CommandAccountSwitcher)+". Choose an account with ↑/↓ and press Enter.")
+	} else {
+		add("Change account", "No other mailbox is listed. From "+inbox+" open Settings ("+global(CommandAppSettings)+") → Accounts to manage mailboxes.")
+	}
+	add("Get back", m.helpReturnRoute(inbox))
 	add("Switch folder", inbox+": close preview and widen to 100+ columns. If hidden, show folders with "+global(CommandSidebarToggle)+". Use "+m.readerFocusKey()+" to focus folders, then "+mail(CommandTimelineActivate)+" to open.")
 	if context != "Timeline" && context != "Timeline Preview" {
 		add("Group by sender", inbox+": press "+mail(CommandTimelineGroupCycle)+" until Sender appears.")
@@ -637,6 +686,26 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 	add("Memory sources", "Memories ("+global(CommandTabMemories)+"): select a memory and press Enter to inspect the evidence.")
 	add("Ask about mail", inbox+": open AI chat with "+global(CommandChatToggle)+". A configured chat provider is required.")
 	return routes
+}
+
+func (m *Model) helpReturnRoute(inbox string) string {
+	const closeHelp = "Esc clears a Help search. Esc closes Help. "
+	switch {
+	case m.pendingDeleteConfirm || m.pendingUnsubscribe || m.pendingComposeExitPrompt || m.calendarDelete.Active || m.timeline.attachmentSavePrompt:
+		return closeHelp + "Then press Esc to cancel the prompt."
+	case m.showLogs || m.showChat && m.focusedPanel == panelChat:
+		return closeHelp + "Then press Esc to close the panel."
+	case m.activeTab == tabCompose:
+		return closeHelp + "Use Esc to leave Compose. If asked, choose k to keep the draft or Esc to continue editing."
+	case m.activeTab == tabTimeline && m.timeline.fullScreen:
+		return closeHelp + "Then press z to leave full screen."
+	case m.activeTab == tabTimeline && m.timeline.selectedEmail != nil:
+		return closeHelp + "Then press " + m.commandHelpKey("timeline", CommandBrowseBack) + " to close the reader."
+	case m.activeTab == tabTimeline && m.timeline.searchMode:
+		return closeHelp + "Use Esc to back out of search."
+	default:
+		return closeHelp + "From a workspace, return to " + inbox + "."
+	}
 }
 
 func (m *Model) keyboardProfileLabel() string {
@@ -742,7 +811,7 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	default:
 		section := m.timelineShortcutHelpSection()
 		if m.timelineHasAttachments() && !m.timeline.quickReplyOpen {
-			section.Entries = append(section.Entries, m.commandHelpEntry("timeline", CommandAttachmentsToggle, "show or hide attachments"))
+			section.Entries = append(section.Entries, m.commandHelpEntry("timeline", CommandAttachmentsToggle, "show attachments or fold the file list"))
 		}
 		sections = append(sections, section)
 	}
@@ -871,15 +940,16 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			m.commandHelpEntry("timeline", CommandBrowseBack, "close preview or return to search"),
 		}}
 	}
-	if m.timeline.searchMode {
+	readerFocused := m.timeline.selectedEmail != nil && (m.focusedPanel == panelPreview || m.timeline.fullScreen)
+	if m.timeline.searchMode && !readerFocused {
 		return shortcutHelpSection{"Timeline Search", []shortcutHelpEntry{
-			{"Type", "search the current folder; start with ? query for semantic search"},
+			{"Type", "Search this folder. Type /*term in the field for all folders or ? query for semantic search."},
 			{"Enter", "run search or move to results"},
 			{"Ctrl+I", "run server search"},
 			{"Esc", "back out of search"},
 		}}
 	}
-	if m.timeline.selectedEmail != nil && (m.focusedPanel == panelPreview || m.timeline.fullScreen) {
+	if readerFocused {
 		if m.timeline.selectedEmail.IsDraft {
 			return shortcutHelpSection{"Timeline Draft", []shortcutHelpEntry{
 				{"j/k or arrows", "scroll preview"},
@@ -934,8 +1004,8 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			shortcutHelpEntry{"v / y / Y", "visual selection and copy"},
 			m.commandHelpEntry("timeline", CommandBrowseBack, "close preview"),
 		)
-		if m.timeline.body != nil && len(m.timeline.body.Attachments) > 0 {
-			entries = append(entries, shortcutHelpEntry{"s", "save attachment to a chosen path"})
+		if m.timelineHasAttachments() && !m.timelineIsReadOnlyDiagnostic() {
+			entries = append(entries, shortcutHelpEntry{"s", "Save attachment from the reader. Choose with [ or ], then press s to save."})
 		}
 		if m.timelinePrintablePreviewLoaded() {
 			if !m.previewPrinterUnsupported() {

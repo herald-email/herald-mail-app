@@ -1215,3 +1215,114 @@ func TestChatToggle_ShowsFallbackWhenTooNarrow(t *testing.T) {
 		t.Fatalf("expected a visible narrow-width fallback message, got %q", updated.statusMessage)
 	}
 }
+
+func TestFullScreenComposeReturn(t *testing.T) {
+	replyAll := tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl | tea.ModShift}
+	for _, tc := range []struct {
+		name   string
+		key    tea.KeyPressMsg
+		search bool
+		prefix string
+	}{
+		{"reply_inbox", keyCtrl('r'), false, "Re: "},
+		{"reply_search", keyCtrl('r'), true, "Re: "},
+		{"reply_all_inbox", replyAll, false, "Re: "},
+		{"reply_all_search", replyAll, true, "Re: "},
+		{"forward_inbox", keyCtrl('f'), false, "Fwd: "},
+		{"forward_search", keyCtrl('f'), true, "Fwd: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := makeSizedModel(t, 120, 40)
+			defer m.cleanup()
+			m.activeTab = tabTimeline
+			m.timeline.emails = mockEmails()
+			m.updateTimelineTable()
+			if tc.search {
+				m.openTimelineSearch()
+				m.timeline.searchInput.SetValue("example")
+				m.timeline.searchResults = m.timeline.emails
+				m.timeline.searchResultsQuery = "example"
+				m.timeline.searchFocus = timelineSearchFocusResults
+				m.timeline.searchInput.Blur()
+				m.updateTimelineTable()
+			}
+			m.timelineTable.SetCursor(1)
+			email := m.currentTimelineRowEmail()
+			m.Update(keyCode(tea.KeyEnter))
+			body := &models.EmailBody{
+				TextPlain:   strings.Repeat("Long message line\n", 90),
+				CC:          "team@example.org",
+				Attachments: []models.Attachment{{Filename: "invoice.pdf"}},
+			}
+			m.Update(EmailBodyMsg{MessageID: email.MessageID, Body: body})
+			m.Update(keyCode(tea.KeyTab))
+			m.Update(keyRunes("z"))
+			m.Update(keyCode(tea.KeyDown))
+			scroll := m.timeline.bodyScrollOffset
+			if !m.timeline.fullScreen || scroll == 0 || m.focusedPanel != panelPreview {
+				t.Fatalf("expected scrolled full-screen reader, got full=%t scroll=%d panel=%d", m.timeline.fullScreen, scroll, m.focusedPanel)
+			}
+
+			m.Update(tc.key)
+			view := stripANSI(m.View().Content)
+			if m.activeTab != tabCompose || !strings.Contains(view, tc.prefix+email.Subject) {
+				t.Fatalf("Compose subject missing on first frame after %s (tab=%d full=%t)", tc.key, m.activeTab, m.timeline.fullScreen)
+			}
+			if tc.prefix == "Re: " && (!strings.Contains(m.composeTo.Value(), email.Sender) || !strings.Contains(view, email.Sender)) {
+				t.Errorf("reply recipient not visible or incorrect: %q", m.composeTo.Value())
+			}
+			if strings.Contains(m.composeCC.Value(), body.CC) != (tc.key == replyAll) {
+				t.Errorf("unexpected CC: %q", m.composeCC.Value())
+			}
+			m.Update(keyCode(tea.KeyEsc))
+			if !m.pendingComposeExitPrompt || !strings.Contains(stripANSI(m.View().Content), "draft or discard it?") {
+				t.Fatal("first Escape should visibly prompt to keep the draft")
+			}
+			m.Update(keyCode(tea.KeyEsc))
+			if m.pendingComposeExitPrompt || !strings.Contains(stripANSI(m.View().Content), tc.prefix+email.Subject) {
+				t.Fatal("canceling the exit prompt should leave Compose visible")
+			}
+			m.Update(keyCode(tea.KeyEsc))
+			m.Update(keyRunes("d"))
+			if m.activeTab != tabTimeline || !m.timeline.fullScreen || m.focusedPanel != panelPreview || m.timeline.selectedEmail != email ||
+				m.timeline.body != body || m.timeline.bodyScrollOffset != scroll || !strings.Contains(stripANSI(m.View().Content), "Long message line") {
+				t.Fatal("discard should restore the same full-screen reader, focus and scroll")
+			}
+			m.Update(keyCode(tea.KeyEsc))
+			m.Update(keyCode(tea.KeyEsc))
+			if m.timeline.selectedEmail != nil || m.timelineTable.Cursor() != 1 || m.currentTimelineRowEmail() != email ||
+				m.timeline.searchMode != tc.search || (tc.search && (m.timeline.searchFocus != timelineSearchFocusResults || m.timeline.searchInput.Value() != "example")) {
+				t.Fatal("closing the reader should return to the original row and query")
+			}
+		})
+	}
+}
+
+func TestFullScreenComposeNativeImageReturn(t *testing.T) {
+	clearTerminalImageEnv(t)
+	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	m := makeSizedModel(t, 80, 24)
+	defer m.cleanup()
+	email := testImageEmail()
+	m.activeTab = tabTimeline
+	m.timeline.emails = []*models.EmailData{email}
+	m.updateTimelineTable()
+	m.timeline.selectedEmail = email
+	m.timeline.bodyMessageID = email.MessageID
+	m.timeline.body = testInlineImageBody()
+	m.timeline.fullScreen = true
+	m.setFocusedPanel(panelPreview)
+	const inline = "\x1b]1337;File="
+	if !strings.Contains(m.View().Content, inline) {
+		t.Fatal("missing initial iTerm image")
+	}
+	_, cmd := m.handleKeyMsg(keyCtrl('r'))
+	if !cmdMessagesContainClearScreen(collectCommandMessagesForTest(cmd)) || m.timeline.fullScreen {
+		t.Fatal("reader must clear native images before Compose")
+	}
+	m.handleKeyMsg(keyCode(tea.KeyEsc))
+	_, cmd = m.handleKeyMsg(keyRunes("d"))
+	if !cmdMessagesContainClearScreen(collectCommandMessagesForTest(cmd)) || !m.timeline.fullScreen || !strings.Contains(m.View().Content, inline) {
+		t.Fatal("returning to the reader must redraw its inline image")
+	}
+}

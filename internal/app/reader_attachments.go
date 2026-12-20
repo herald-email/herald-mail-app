@@ -172,8 +172,8 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 }
 
 func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
-	if !m.timeline.attachmentSavePrompt && m.statusMessage == layoutSaveFailed {
-		return truncateVisual(" esc: exit  "+layoutSaveFailed, width)
+	if !m.timeline.attachmentSavePrompt && (m.statusMessage == layoutSaveFailed || m.statusMessage == timelineReaderChanged) {
+		return truncateVisual(" esc: exit  "+m.statusMessage, width)
 	}
 	hints := " z/esc: exit full-screen"
 	if m.timeline.attachmentSavePrompt {
@@ -192,6 +192,17 @@ func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
 		if ansi.StringWidth(progress+hints) <= width {
 			hints = progress + hints
 		}
+	}
+	// Retain the scroll position and file controls before offering more actions.
+	add := func(action string) {
+		if action != "" && ansi.StringWidth(hints+"  "+action) <= width {
+			hints += "  " + action
+		}
+	}
+	add(m.modifierHelpHint())
+	if !m.timeline.attachmentSavePrompt && !m.timeline.quickReplyOpen && !m.loading &&
+		!m.timelineIsReadOnlyDiagnostic() && m.timeline.selectedEmail != nil && !m.timeline.selectedEmail.IsDraft {
+		add(m.timelineAction(CommandMailReplySender, "reply"))
 	}
 	return truncateVisual(hints, width)
 }

@@ -3193,3 +3193,11 @@ Use synthetic accounts, a scripted Chat reply, and two contacts in one company. 
 - [x] From Timeline and Memories, open a Chat result through /matches, inspect the message and back out. Repeat with a preview already open. Compare the visible sender with Reply, Forward, Archive and Delete targets. Deliver a late body response and check that it cannot replace the current message. Change the highlighted message, account or bulk selection during a delete prompt. Confirming must cancel the stale request.
 - [x] At 80, 120 and 220 columns, type abcd one character at a time into a suggestion, paste text, toggle Original, edit mid-word, backspace and resize across 18, 24 and 25 rows. Check the caret, diff, Accept and Discard controls, accepted text and Undo.
 - [x] Select two coworkers with similar names. Reverse message recency and include a mention without participation. Check the personal summary, question, source and path against the selected address. Keep company activity separate even when no personal evidence exists.
+
+## TC-UI-Relearn — Find a command, search across folders and reply from the reader
+
+Use synthetic accounts and disposable drafts. Check how someone discovers each action from the focused screen, then interrupt the action and compare the return location.
+
+- [x] At 80×24 and 120×40, look up download, downlaod, show files, send later, get back, undo, change account and all folders from the list, a reader, an empty result, a confirmation and the editor. Check the first three answers for useful routes, prerequisites and unavailable actions. Confirm the displayed Help key follows the profile, punctuation stays literal in text fields, and leaving Help preserves the selection, pending question and draft.
+- [x] Seed two Inbox hits and an archived reply. Open Timeline search and follow its on-screen example to search all cached folders. Compare with the local keyword form and a server search. Check the scope before and after Enter, the result folders, and the original cursor and thread expansion after clearing.
+- [x] From Inbox and a search result, open a full-screen reader, scroll and start Reply, Reply All and Forward. Check the visible Compose screen, intended recipients and subject. Cancel the exit prompt, discard the draft and check the same mail, scroll position and result row. Include a message with files.

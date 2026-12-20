@@ -113,6 +113,7 @@ type TimelineState struct {
 	searchInput            textinput.Model
 	searchResults          []*models.EmailData
 	searchResultsQuery     string
+	searchResultsSource    string
 	emailsCache            []*models.EmailData
 	semanticScores         map[string]float64
 	searchError            string

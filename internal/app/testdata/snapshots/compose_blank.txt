@@ -37,4 +37,4 @@ Subject:  [90m┌────────────────────�
 [90m└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘[m
 [7m [m[7mNew message  │  INBOX  │  AI: off[m[7m [m[7m                                                                                     [m
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Ctrl+Enter: send  │  Ctrl+S: send fallback  │  Ctrl+A: attach  │  Ctrl+P: preview  │  Esc: back
+ F12: help  │  Ctrl+Enter: send  │  Ctrl+S: send fallback  │  Ctrl+A: attach  │  Ctrl+P: preview  │  Esc: back

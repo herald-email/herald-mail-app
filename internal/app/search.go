@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -15,7 +17,48 @@ import (
 
 // --- Search helpers ---
 
-const hybridSemanticLimit = 100
+const (
+	hybridSemanticLimit = 100
+	allFoldersPrefix    = "/*"
+)
+
+func (m *Model) timelineSearchesAllFolders() bool {
+	if m.activeTab != tabTimeline || !m.timeline.searchMode || m.currentFolderIsReadOnlyDiagnostic() {
+		return false
+	}
+	query := m.timeline.searchInput.Value()
+	// Server searches take the whole input literally and stay in this folder.
+	server := m.timeline.searchResultsSource == "imap" && query == m.timeline.searchResultsQuery
+	return !server && strings.HasPrefix(query, allFoldersPrefix)
+}
+
+func (m *Model) timelineSearchScope() string {
+	if m.timelineSearchesAllFolders() {
+		return "All folders"
+	}
+	return mailHeaderText(displayFolderName(m.currentFolder))
+}
+
+// Collapsed threads can span folders. Don't imply the newest message's folder
+// contains the whole conversation. Expanded rows show each individual folder.
+func searchFolderLabel(emails []*models.EmailData, subjectWidth int) string {
+	var folders []string
+	for _, email := range emails {
+		folder := mailHeaderText(displayFolderName(email.Folder))
+		if folder == "" {
+			folder = "Unknown"
+		}
+		if !slices.Contains(folders, folder) {
+			folders = append(folders, folder)
+		}
+	}
+	width := min(24, max(7, subjectWidth/2))
+	label := strings.Join(folders, "+")
+	if len(folders) > 1 && ansi.StringWidth(label) > width {
+		label = fmt.Sprintf("%d folders", len(folders))
+	}
+	return "[" + truncateVisual(label, width) + "] "
+}
 
 func (m *Model) semanticSearchConfig() (limit int, minScore float64) {
 	limit = hybridSemanticLimit
@@ -42,7 +85,7 @@ func (m *Model) performSearchWithToken(query string, token int) tea.Cmd {
 	folder := m.currentFolder
 	keywordMode := strings.HasPrefix(query, "/k ")
 	bodyMode := strings.HasPrefix(query, "/b ")
-	crossFolder := strings.HasPrefix(query, "/*")
+	crossFolder := strings.HasPrefix(query, allFoldersPrefix)
 	semanticMode := strings.HasPrefix(query, "?")
 
 	actualQuery := query
@@ -52,12 +95,17 @@ func (m *Model) performSearchWithToken(query string, token int) tea.Cmd {
 	case bodyMode:
 		actualQuery = strings.TrimPrefix(query, "/b ")
 	case crossFolder:
-		actualQuery = strings.TrimPrefix(strings.TrimPrefix(query, "/* "), "/*")
+		actualQuery = strings.TrimPrefix(query, allFoldersPrefix)
 	case semanticMode:
 		actualQuery = strings.TrimPrefix(query, "?")
 	}
 	actualQuery = strings.TrimSpace(actualQuery)
 	if actualQuery == "" {
+		if crossFolder && !isVirtualAllMailOnlyFolder(folder) {
+			return func() tea.Msg {
+				return SearchResultMsg{Query: query, Source: retrieval.ModeCross, Token: token, Emails: []*models.EmailData{}}
+			}
+		}
 		return func() tea.Msg { return SearchResultMsg{Query: "", Token: token} }
 	}
 	if isVirtualAllMailOnlyFolder(folder) {
@@ -184,6 +232,9 @@ func (m *Model) performIMAPSearchWithToken(query string, token int) tea.Cmd {
 		if err != nil {
 			logger.Warn("IMAP search error: %v", err)
 			return SearchResultMsg{Emails: []*models.EmailData{}, Query: query, Source: "imap", Token: token}
+		}
+		if emails == nil {
+			emails = []*models.EmailData{}
 		}
 		return SearchResultMsg{Emails: emails, Query: query, Source: "imap", Token: token}
 	}

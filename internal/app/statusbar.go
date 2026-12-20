@@ -366,7 +366,7 @@ func (m *Model) renderStatusBar() string {
 	}
 
 	// Folder counts
-	if st, ok := m.folderStatus[m.currentFolder]; ok {
+	if st, ok := m.folderStatus[m.currentFolder]; ok && !m.timelineSearchesAllFolders() {
 		parts = append(parts, formatFolderCountsStatus(st.Unseen, st.Total, m.loading && !m.syncCountsSettled, compactChrome))
 	}
 
@@ -593,6 +593,14 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 		return wrapChromeSegments("up/down: move  │  enter: switch account  │  "+m.commandHelpKey("accounts", CommandAccountSignIn)+": sign in / credentials  │  esc: close", width-2, 2)
 	}
 	hints := m.rawKeyHintsForWidth(width, chrome)
+	// Search has a dedicated input row. Editors and confirmations must keep a
+	// visible way to open Help without intercepting punctuation.
+	inSearch := m.activeTab == tabTimeline && m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusInput
+	confirmation := m.pendingComposeExitPrompt || m.pendingDeleteConfirm || m.pendingUnsubscribe || m.activeTab == tabCalendar && m.calendarDelete.Active
+	if !m.showSettings && !m.showProblemReport && !m.previewPrintChooser && !chrome.ShowLogs &&
+		(confirmation || !inSearch && m.questionMarkBelongsToTextInput() && !m.composeAIReviewActive()) {
+		hints = joinHintSegments(m.functionHelpHint(), hints)
+	}
 	// Dialogs and text fields own their keys. A transient Shift from opening
 	// Settings or typing uppercase must never replace their instructions.
 	if m.showSettings || m.showProblemReport || m.previewPrintChooser || m.pendingComposeExitPrompt ||
@@ -602,7 +610,7 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 		chrome.FocusedPanel == panelChat && chrome.ShowChat {
 		return wrapChromeSegments(hints, width-2, 2)
 	}
-	if m.activeTab == tabTimeline && m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusInput && !chrome.ShowLogs {
+	if inSearch && !chrome.ShowLogs {
 		if m.activeModifierHintLayer() != modifierHintCtrl {
 			return m.timelineSearchRows(width - 2)
 		}

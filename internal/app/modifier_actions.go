@@ -52,8 +52,15 @@ func isFunctionHelpKey(key string) bool {
 }
 
 func (m *Model) modifierHelpHint() string {
-	if !m.questionMarkBelongsToTextInput() {
+	if !m.questionMarkBelongsToTextInput() && !isFunctionHelpKey(m.commandKey(keyboardScopeGlobal, CommandHelpOpen)) {
 		return m.commandHint(keyboardScopeGlobal, CommandHelpOpen, "help")
+	}
+	return m.functionHelpHint()
+}
+
+func (m *Model) functionHelpHint() string {
+	if key := m.commandKey(keyboardScopeGlobal, CommandHelpOpen); isFunctionHelpKey(key) {
+		return displayShortcutKey(key, keyDisplayHelp) + ": help"
 	}
 	r := m.keyboard
 	if r == nil {
