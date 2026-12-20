@@ -455,7 +455,7 @@ Write in Markdown, deliver as properly formatted HTML email. Compose is a transi
 - [x] Timeline reply drafts are labelled as both draft and reply, and their preview shows the visible thread context before the draft body
 - [x] Draft autosave replacement saves the new draft before deleting the previously saved draft, so a failed save cannot discard the only copy
 - [ ] Browser preview (open rendered HTML in default browser before sending)
-- [x] Inline images (paste / drag file path → base64 `multipart/related`)
+- [x] Embed a selected attachment as an inline image when its path appears in Markdown.
 - [x] `send_email` MCP tool
 - [x] `reply_to_email` MCP tool
 - [x] `forward_email` MCP tool
@@ -1132,3 +1132,10 @@ Keep more room for messages, drafts and calendar entries in short terminals. Exp
 - [x] Fold and unfold message attachments with a remappable key, and keep access to the selected file and save prompt.
 - [x] Use Settings to pin or reset layout preferences. Reopen Herald with the same choices after resizing and restarting.
 - [x] Make Settings easier to scan at different heights, keep the edited category selected and isolate filter text from account actions.
+
+## Local file authorization
+
+Compose and Memories should use only the content that the user has selected. These checks also cover headless account operations.
+
+- [x] Embed local Markdown images using the current message's selected attachment bytes, independent of subsequent file changes.
+- [x] Keep imported notes, approved vault updates and memory records inside their configured directories.

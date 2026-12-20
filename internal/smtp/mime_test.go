@@ -3,123 +3,95 @@ package smtp
 import (
 	"encoding/base64"
 	"fmt"
-	"github.com/herald-email/herald-mail-app/internal/models"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/mail"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
 func TestBuildInlineImages_NoLocalPaths(t *testing.T) {
-	html, inlines, err := BuildInlineImages("Hello **world**")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(inlines) != 0 {
-		t.Errorf("expected 0 inlines, got %d", len(inlines))
-	}
-	if !strings.Contains(html, "world") {
-		t.Error("expected html to contain 'world'")
-	}
-}
-
-func TestBuildInlineImages_LocalPath(t *testing.T) {
-	tmpFile, err := os.CreateTemp("", "test-*.png")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tmpFile.Write([]byte("fakepng")); err != nil {
-		t.Fatal(err)
-	}
-	tmpFile.Close()
-	defer os.Remove(tmpFile.Name())
-
-	md := fmt.Sprintf("![logo](%s)", tmpFile.Name())
-	html, inlines, err := BuildInlineImages(md)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(inlines) != 1 {
-		t.Fatalf("expected 1 inline, got %d", len(inlines))
-	}
-	if !strings.Contains(html, "cid:") {
-		t.Error("expected html to contain cid: reference")
-	}
-	if inlines[0].MIMEType != "image/png" {
-		t.Errorf("expected image/png, got %s", inlines[0].MIMEType)
+	body, err := BuildComposeBody("Hello **world**", nil)
+	if err != nil || len(body.Inlines) != 0 || !strings.Contains(body.HTML, "world") {
+		t.Fatalf("plain message lost its HTML or gained attachments: %v", err)
 	}
 }
 
 func TestBuildInlineImages_HttpPathIgnored(t *testing.T) {
-	md := "![logo](https://example.com/logo.png)"
-	_, inlines, err := BuildInlineImages(md)
+	body, err := BuildComposeBody("![logo](https://example.com/logo.png)", nil)
+	if err != nil || len(body.Inlines) != 0 || !strings.Contains(body.HTML, "https://example.com/logo.png") {
+		t.Fatalf("remote image rewritten: %v", err)
+	}
+}
+
+func TestBuildInlineImages_LocalPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, "a & b.png")
+	// No backing file exists. The selected snapshot is the only image source.
+	file := models.ComposeAttachment{Path: path, Filename: filepath.Base(path), Data: []byte("png")}
+	body, err := BuildComposeBody("![logo](<~/a & b.png>) ![second](~/a%20&%20b.png)", []models.ComposeAttachment{file})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inlines) != 0 {
-		t.Errorf("expected 0 inlines for http path, got %d", len(inlines))
+	if len(body.Inlines) != 1 || len(body.Attachments) != 0 || body.Inlines[0].MIMEType != "image/png" || string(body.Inlines[0].Data) != "png" || strings.Count(body.HTML, `src="cid:img001@herald"`) != 2 {
+		t.Fatalf("expected two references to a single inline PNG, got %q", body.HTML)
 	}
 }
 
 func TestBuildInlineImages_MultipleImages(t *testing.T) {
-	tmp1, _ := os.CreateTemp("", "test1-*.png")
-	tmp1.Write([]byte("png1"))
-	tmp1.Close()
-	defer os.Remove(tmp1.Name())
-
-	tmp2, _ := os.CreateTemp("", "test2-*.jpg")
-	tmp2.Write([]byte("jpg1"))
-	tmp2.Close()
-	defer os.Remove(tmp2.Name())
-
-	md := fmt.Sprintf("![a](%s) ![b](%s)", tmp1.Name(), tmp2.Name())
-	html, inlines, err := BuildInlineImages(md)
+	paths := []string{"/illustrations/one.png", "/illustrations/two.jpg", "/illustrations/three.gif"}
+	var selected []models.ComposeAttachment
+	var md strings.Builder
+	for _, path := range paths {
+		selected = append(selected, models.ComposeAttachment{Path: path, Filename: filepath.Base(path), Data: []byte("image")})
+		fmt.Fprintf(&md, "![picture](%s) ", path)
+	}
+	body, err := BuildComposeBody(md.String(), selected)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inlines) != 2 {
-		t.Fatalf("expected 2 inlines, got %d", len(inlines))
+	if len(body.Inlines) != len(paths) || len(body.Attachments) != 0 || strings.Contains(body.HTML, "/illustrations/") {
+		t.Fatalf("unexpected MIME body %q", body.HTML)
 	}
-	if inlines[0].ContentID == inlines[1].ContentID {
-		t.Error("expected unique Content-IDs for each inline image")
-	}
-	if inlines[0].MIMEType != "image/png" {
-		t.Errorf("expected image/png for first image, got %s", inlines[0].MIMEType)
-	}
-	if inlines[1].MIMEType != "image/jpeg" {
-		t.Errorf("expected image/jpeg for second image, got %s", inlines[1].MIMEType)
-	}
-	if strings.Count(html, "cid:") != 2 {
-		t.Errorf("expected 2 cid: references in html, got %d", strings.Count(html, "cid:"))
+	for i, want := range []string{"image/png", "image/jpeg", "image/gif"} {
+		cid := fmt.Sprintf("img%03d@herald", i+1)
+		if body.Inlines[i].MIMEType != want || body.Inlines[i].ContentID != cid || !strings.Contains(body.HTML, `src="cid:`+cid+`"`) {
+			t.Fatalf("wrong MIME type or cid for image %d", i)
+		}
 	}
 }
 
-func TestBuildInlineImages_CIDSubstitution(t *testing.T) {
-	tmpFile, _ := os.CreateTemp("", "test-*.gif")
-	tmpFile.Write([]byte("gif"))
-	tmpFile.Close()
-	defer os.Remove(tmpFile.Name())
+func TestBuildInlineImagesRejectsUnselectedReferences(t *testing.T) {
+	selected := []models.ComposeAttachment{
+		{Path: "/chosen/image.png", Filename: "image.png", Data: []byte("selected")},
+		{Path: "/empty.png", Filename: "empty.png", Data: nil},
+		{Filename: "image.png", Data: []byte("restored draft")},
+	}
+	for _, ref := range []string{"/other/image.png", "~/image.png", "/empty.png", "/chosen/%2e%2e/other/image.png"} {
+		body, err := BuildComposeBody("![ok](/chosen/image.png) ![unknown]("+ref+")", selected)
+		if err == nil || !strings.Contains(err.Error(), "attach") || strings.Contains(err.Error(), ref) || body.HTML != "" || len(body.Inlines) != 0 {
+			t.Errorf("expected a generic rejection and no partial result for %q", ref)
+		}
+	}
+}
 
-	md := fmt.Sprintf("![anim](%s)", tmpFile.Name())
-	html, inlines, err := BuildInlineImages(md)
-	if err != nil {
-		t.Fatal(err)
+func TestBuildInlineImagesAmbiguousSelection(t *testing.T) {
+	a := models.ComposeAttachment{Path: "/chosen/image.png", Filename: "image.png", Data: []byte("one")}
+	b := a
+	b.Data = []byte("two")
+	const md = "![chosen](/chosen/image.png)"
+	if _, err := BuildComposeBody(md, []models.ComposeAttachment{a, b}); err == nil {
+		t.Fatal("distinct snapshots with the same path must not silently replace each other")
 	}
-	if len(inlines) != 1 {
-		t.Fatalf("expected 1 inline")
-	}
-	expectedCIDRef := fmt.Sprintf(`src="cid:%s"`, inlines[0].ContentID)
-	if !strings.Contains(html, expectedCIDRef) {
-		t.Errorf("expected html to contain %q\ngot: %s", expectedCIDRef, html)
-	}
-	if strings.Contains(html, fmt.Sprintf(`src="%s"`, tmpFile.Name())) {
-		t.Error("original src path should have been replaced with cid: reference")
-	}
-	if inlines[0].MIMEType != "image/gif" {
-		t.Errorf("expected image/gif, got %s", inlines[0].MIMEType)
+	body, err := BuildComposeBody(md, []models.ComposeAttachment{a, a})
+	if err != nil || len(body.Inlines) != 1 || len(body.Attachments) != 0 {
+		t.Fatal("identical selections should yield one related part")
 	}
 }
 
@@ -308,5 +280,29 @@ func TestDraftAttachmentRoundTrip(t *testing.T) {
 	}
 	if msg.Header.Get("Bcc") != "hidden@e.com" {
 		t.Fatal("lost Bcc")
+	}
+}
+
+func TestResumedDraftInlineCollapsesOnlyIdenticalRestoredCopy(t *testing.T) {
+	const md = "![graph](/chosen/graph.png) ![again](/chosen/graph.png)"
+	files := []models.ComposeAttachment{
+		{Filename: "graph.png", Data: []byte("image")},
+		{Filename: "graph.png", Data: []byte("other")},
+		{Filename: "other.png", Data: []byte("image")},
+		{Path: "/other/graph.png", Filename: "graph.png", Data: []byte("image")},
+	}
+	if _, err := BuildComposeBody(md, files); err == nil {
+		t.Fatal("restored files authorized an unselected path")
+	}
+	files = append(files, models.ComposeAttachment{Path: "/chosen/graph.png", Filename: "graph.png", Data: []byte("image")})
+	b, err := BuildComposeBody(md, files)
+	if err != nil || len(b.Inlines) != 1 || len(b.Attachments) != 3 {
+		t.Fatalf("unexpected parts after reselecting image: %d inline, %d regular, %v", len(b.Inlines), len(b.Attachments), err)
+	}
+	for i, a := range b.Attachments {
+		want := files[i+1]
+		if a.Path != want.Path || a.Filename != want.Filename || string(a.Data) != string(want.Data) {
+			t.Fatalf("changed unrelated attachment %d", i)
+		}
 	}
 }

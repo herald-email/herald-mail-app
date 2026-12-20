@@ -141,10 +141,10 @@ urce and shows colored swatches per calendar.</p>
  <code>.ics</code> in an email, please put it on my calendar" =E2=80=94 are=
  what we are focusing on next. A couple of us are using it daily; we want t=
 o hear from anyone else who is.</p>
-[Calendar guide](https://example.test/redacted-link-3
-urce=3Dherald-mail.app&utm_medium=3Demail) =C2=B7 [What's new in v0.5](http=
-s://docs.herald-mail.app/whats-new-in-v0-5/?utm_source=3Dherald-mail.app&ut=
-m_medium=3Demail)
+[Calendar guide](https://example.test/redacted-link-3=
+) =C2=B7 [What's new in v0.5](=
+https://example.test/redacted-link-800=
+)
 
 <figure>![Herald Calendar's 3-Day Command view with a mini month and color-=
 coded calendars on the left, three days of events across a time grid, and a=
@@ -160,8 +160,8 @@ Calendar, custom CalDAV =E2=80=94 work with an app-specific password or the=
 test mode; the public OAuth path is expected in a later beta, likely v0.6.0=
 . We know Google Calendar without OAuth is rough.
 
-[Provider setup docs](https://example.test/redacted-link-5
-ce=3Dherald-mail.app&utm_medium=3Demail).
+[Provider setup docs](https://example.test/redacted-link-5=
+).
 
 <hr/>## Cleanup tab is gone =E2=80=94 it moved into Timeline
 
@@ -195,23 +195,25 @@ If you hit something rough, or there is a feature you want, tell us. The ro=
 admap moves fastest when we hear from people who are actually using it.
 
 <p>Full v0.5.0 notes: [https://example.test/redacted-link-6
-ases/tag/v0.5.0-beta.1](https://example.test/redacted-link-7
-eases/tag/v0.5.0-beta.1?utm_source=3Dherald-mail.app&amp;utm_medium=3Demail=
+ases/tag/v0.5.0-beta.1](https://example.test/redacted-link-7=
+=
 )<br/>What's new in v0.5: [https://example.test/redacted-link-8
-(https://example.test/redacted-link-9
-pp&amp;utm_medium=3Demail)<br/>Site: [https://example.test/redacted-link-10
-ald-mail.app/?utm_source=3Dherald-mail.app&amp;utm_medium=3Demail) =C2=B7 D=
-ocs: [https://example.test/redacted-link-11
-ce=3Dherald-mail.app&amp;utm_medium=3Demail)</p>
+(https://example.test/redacted-link-9=
+)<br/>Site: [https://example.test/redacted-link-10=
+) =C2=B7 D=
+ocs: [https://example.test/redacted-link-11=
+)</p>
 Thanks for being on this list.
 
 =E2=80=94 Anton
 
 =E2=80=93=E2=80=93=E2=80=93
-This is a draft issue of Herald Mail App Newsletter. You can [subscribe](ht=
-tps://buttondown.com/herald-mail.app) or [unsubscribe](https://example.test/redacted-link-12
-om/unsubscribe/fixture-id-redacted?email=3Dc674584b-ef13-4=
-a23-8c15-8a7a9f0773f7).
+This is a draft issue of Herald Mail App Newsletter. You can [subscribe](=
+https://example.test/redacted-link-801=
+) or [unsubscribe](https://example.test/redacted-link-12
+om/unsubscribe/fixture-id-redacted?email=3D=
+fixture-id-redacted-1=
+).
 
 =E2=80=93=E2=80=93=E2=80=93
 Powered by Buttondown, the easiest way to
@@ -605,12 +607,12 @@ ease put it on my calendar" =E2=80=94 are what we are focusing on next. A c=
 ouple of us are using it daily; we want to hear from anyone else who is.</p=
 >
 <p style=3D"color: #000;margin: 16px 0!important;font-size: 16px!important;=
-line-height: 24px!important;"><a href=3D"https://example.test/redacted-link-18
--herald/calendar/?utm_source=3Dherald-mail.app&amp;utm_medium=3Demail" rel=3D=
+line-height: 24px!important;"><a href=3D"https://example.test/redacted-link-18=
+" rel=3D=
 "noopener noreferrer nofollow" target=3D"_blank" style=3D"color: #22c55e !i=
 mportant;text-decoration: underline;">Calendar guide</a> =C2=B7 <a href=3D"=
-https://example.test/redacted-link-19
-p&amp;utm_medium=3Demail" rel=3D"noopener noreferrer nofollow" target=3D"_b=
+https://example.test/redacted-link-19=
+" rel=3D"noopener noreferrer nofollow" target=3D"_b=
 lank" style=3D"color: #22c55e !important;text-decoration: underline;">What'=
 s new in v0.5</a></p>
 <figure style=3D"color: #000;margin: 16px 0!important;text-align: center;">=
@@ -634,8 +636,8 @@ r: #000;">Google Calendar OAuth is under construction</strong> in test mode=
 ; the public OAuth path is expected in a later beta, likely v0.6.0. We know=
  Google Calendar without OAuth is rough.</p>
 <p style=3D"color: #000;margin: 16px 0!important;font-size: 16px!important;=
-line-height: 24px!important;"><a href=3D"https://example.test/redacted-link-21
-der-setup/?utm_source=3Dherald-mail.app&amp;utm_medium=3Demail" rel=3D"noop=
+line-height: 24px!important;"><a href=3D"https://example.test/redacted-link-21=
+" rel=3D"noop=
 ener noreferrer nofollow" target=3D"_blank" style=3D"color: #22c55e !import=
 ant;text-decoration: underline;">Provider setup docs</a>.</p>
 <hr style=3D"color: #000;border: none;border-top: 1px solid #eaeaea;border-=
@@ -696,21 +698,20 @@ line-height: 24px!important;">If you hit something rough, or there is a fea=
 ture you want, tell us. The roadmap moves fastest when we hear from people =
 who are actually using it.</p>
 <p style=3D"color: #000;margin: 16px 0!important;font-size: 16px!important;=
-line-height: 24px!important;">Full v0.5.0 notes: <a href=3D"https://example.test/redacted-link-22
-com/herald-email/herald-mail-app/releases/tag/v0.5.0-beta.1?utm_source=3Dhe=
-rald-mail.app&amp;utm_medium=3Demail" rel=3D"noopener noreferrer nofollow" =
+line-height: 24px!important;">Full v0.5.0 notes: <a href=3D"https://example.test/redacted-link-22=
+" rel=3D"noopener noreferrer nofollow" =
 target=3D"_blank" style=3D"color: #22c55e !important;text-decoration: under=
 line;">https://example.test/redacted-link-23
-beta.1</a><br style=3D"color: #000;">What's new in v0.5: <a href=3D"https:/=
-/docs.herald-mail.app/whats-new-in-v0-5/?utm_source=3Dherald-mail.app&amp;u=
-tm_medium=3Demail" rel=3D"noopener noreferrer nofollow" target=3D"_blank" s=
+beta.1</a><br style=3D"color: #000;">What's new in v0.5: <a href=3D"=
+https://example.test/redacted-link-800=
+" rel=3D"noopener noreferrer nofollow" target=3D"_blank" s=
 tyle=3D"color: #22c55e !important;text-decoration: underline;">https://example.test/redacted-link-24
 .herald-mail.app/whats-new-in-v0-5/</a><br style=3D"color: #000;">Site: <a =
 href=3D"https://example.test/redacted-link-25
 m=3Demail" rel=3D"noopener noreferrer nofollow" target=3D"_blank" style=3D"=
 color: #22c55e !important;text-decoration: underline;">https://example.test/redacted-link-26
-app/</a> =C2=B7 Docs: <a href=3D"https://example.test/redacted-link-27
-herald-mail.app&amp;utm_medium=3Demail" rel=3D"noopener noreferrer nofollow=
+app/</a> =C2=B7 Docs: <a href=3D"https://example.test/redacted-link-27=
+" rel=3D"noopener noreferrer nofollow=
 " target=3D"_blank" style=3D"color: #22c55e !important;text-decoration: und=
 erline;">https://example.test/redacted-link-28</a></p>
 <p style=3D"color: #000;margin: 16px 0!important;font-size: 16px!important;=
@@ -738,11 +739,13 @@ n: underline">
                 <div class=3D"email-actions--unsubscribe" style=3D"color: #=
 666;max-width: 600px;margin-top: 8px;margin-left: auto;margin-right: auto;f=
 ont-size: 13px;line-height: 18px;">You can <a href=3D"https://example.test/redacted-link-30
-m/unsubscribe/fixture-id-redacted?email=3Dc674584b-ef13-4a=
-23-8c15-8a7a9f0773f7" target=3D"_blank" style=3D"color: #22c55e !important;=
+m/unsubscribe/fixture-id-redacted?email=3D=
+fixture-id-redacted-1=
+" target=3D"_blank" style=3D"color: #22c55e !important;=
 text-decoration: underline;">unsubscribe</a> or <a href=3D"https://example.test/redacted-link-31
-wn.com/herald-mail.app/management/subscribers/68fa7079-9012-4ea6-a2db-bb707=
-3165084/" target=3D"_blank" style=3D"color: #22c55e !important;text-decorat=
+wn.com/herald-mail.app/management/subscribers/=
+fixture-id-redacted-2=
+/" target=3D"_blank" style=3D"color: #22c55e !important;text-decorat=
 ion: underline;">manage your subscription</a>.</div>
            =20
             <div class=3D"social-links" style=3D"color: #000;text-align: ce=
@@ -761,8 +764,9 @@ to;">
                                 <div class=3D"powered-by" style=3D"color: #=
 666;text-align: center;margin-bottom: 16px;max-width: 600px;margin-top: 8px=
 ;margin-left: auto;margin-right: auto;font-size: 13px;line-height: 18px;">
-                                    <a class=3D"powered-by-link" href=3D"ht=
-tps://buttondown.com/refer/herald-mail.app" style=3D"color: #0069ff!importa=
+                                    <a class=3D"powered-by-link" href=3D"=
+https://example.test/redacted-link-801=
+" style=3D"color: #0069ff!importa=
 nt;text-decoration: none;">
                                         <img class=3D"powered-by-icon" src=3D=
 "https://example.test/redacted-link-32" height=3D=

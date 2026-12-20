@@ -53,6 +53,8 @@ Herald local backend <-> Google Gmail / Calendar APIs over TLS
 - [ ] Resolve optional recipients, written contracts and policy disclosures. A disabled-by-default toggle or a test with synthetic content cannot establish a vendor's eligibility.
 - [ ] Obtain confirmation of the applicable route from Google and the assigned assessor. [Restricted-scope guidance](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification) covers annual assessments where restricted data can be accessed through a third-party server. Include server-capable modes and forwarding to other providers in this discussion. Do not assume a desktop-only exception.
 - [ ] Record the assessment boundary, assigned assessor, applicable CASA requirements, milestones, remediation, retesting, evidence of acceptance and renewal date. Retain any required letter of assessment and Google's final decision separately.
+- [ ] Map the [Workspace security measures](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) to evidence for this build. Include protection of off-host copies, token and key custody, recovery, and prompt injection controls for untrusted text and tool outputs. Distinguish the CASA requirements from the decision on periodic third-party assessment and a letter of assessment.
+- [ ] For the [reviewed service routes](GOOGLE_PROVIDER_ELIGIBILITY.md), identify when a user sees each recipient and purpose. Record the user action that authorizes a read, a background operation, an agent tool call and an MCP action. Resolve with Google whether standing read grants cover the proposed use cases before enabling those routes.
 
 ## Synthetic checks and reviewer handoff
 

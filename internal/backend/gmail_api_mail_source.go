@@ -1173,8 +1173,12 @@ func (s *GmailAPIMailSource) doJSON(req *http.Request, out any) error {
 			return err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-			resp.Body.Close()
+			const maxErrorBody = 1024
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
+			if closeErr := resp.Body.Close(); readErr != nil || closeErr != nil || len(body) > maxErrorBody {
+				// Keep the HTTP status and Retry-After header, never partial details.
+				body = nil
+			}
 			lastErr = gmailAPIHTTPError{Method: req.Method, Path: req.URL.Path, StatusCode: resp.StatusCode, Body: trimGmailAPIErrorBody(string(body))}
 			if isGmailAPIRetryableStatus(resp.StatusCode) && attempt < 2 {
 				delay := gmailAPIRetryDelay(attempt+1, resp.Header.Get("Retry-After"), string(body), time.Now())
@@ -1187,7 +1191,7 @@ func (s *GmailAPIMailSource) doJSON(req *http.Request, out any) error {
 		}
 		defer resp.Body.Close()
 		if out == nil {
-			io.Copy(io.Discard, resp.Body) //nolint:errcheck
+			discardAcknowledgement(resp.Body)
 			return nil
 		}
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -1596,14 +1600,12 @@ func buildGmailAPIRawMessage(from, to, cc, bcc, subject, body string) (string, e
 }
 
 func buildGmailAPIComposeRaw(req ComposeSendRequest) (string, error) {
-	htmlBody, inlines, inlineErr := appsmtp.BuildInlineImages(req.MarkdownBody)
-	if inlineErr != nil {
-		htmlBody, _ = appsmtp.MarkdownToHTMLAndPlain(req.MarkdownBody)
-		inlines = nil
+	body, err := appsmtp.BuildComposeBody(req.MarkdownBody, req.Attachments)
+	if err != nil {
+		return "", err
 	}
-	_, plainText := appsmtp.MarkdownToHTMLAndPlain(req.MarkdownBody)
-	if htmlBody == "" && len(req.Attachments) == 0 && len(inlines) == 0 {
-		return buildGmailAPIRawMessage(req.From, req.To, req.CC, req.BCC, req.Subject, plainText)
+	if body.HTML == "" && len(body.Attachments) == 0 && len(body.Inlines) == 0 {
+		return buildGmailAPIRawMessage(req.From, req.To, req.CC, req.BCC, req.Subject, body.Plain)
 	}
 	fromHeader, err := appsmtp.NormalizeMailboxHeader("From", req.From)
 	if err != nil {
@@ -1643,19 +1645,19 @@ func buildGmailAPIComposeRaw(req ComposeSendRequest) (string, error) {
 	msg.WriteString(fmt.Sprintf("Content-Type: multipart/related; boundary=%q\r\n\r\n", relatedBoundary))
 	msg.WriteString(fmt.Sprintf("--%s\r\n", relatedBoundary))
 	msg.WriteString(fmt.Sprintf("Content-Type: multipart/alternative; boundary=%q\r\n\r\n", altBoundary))
-	msg.WriteString(fmt.Sprintf("--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", altBoundary, plainText))
-	if strings.TrimSpace(htmlBody) != "" {
-		msg.WriteString(fmt.Sprintf("--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n", altBoundary, htmlBody))
+	msg.WriteString(fmt.Sprintf("--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", altBoundary, body.Plain))
+	if strings.TrimSpace(body.HTML) != "" {
+		msg.WriteString(fmt.Sprintf("--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n", altBoundary, body.HTML))
 	}
 	msg.WriteString(fmt.Sprintf("--%s--\r\n", altBoundary))
 
-	for i, img := range inlines {
+	for i, img := range body.Inlines {
 		filename := fmt.Sprintf("inline%03d%s", i+1, gmailAPIExtFromMIME(img.MIMEType))
 		writeGmailAPIBinaryPart(&msg, relatedBoundary, img.MIMEType, "inline", filename, img.ContentID, img.Data)
 	}
 	msg.WriteString(fmt.Sprintf("--%s--\r\n", relatedBoundary))
 
-	for _, att := range req.Attachments {
+	for _, att := range body.Attachments {
 		if att.Filename == "" || len(att.Data) == 0 {
 			continue
 		}

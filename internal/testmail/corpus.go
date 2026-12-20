@@ -1,9 +1,9 @@
 package testmail
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,7 +37,12 @@ var (
 // LoadCorpus reads sanitized fixture scenarios from root. Each immediate child
 // directory is a scenario; each .eml or .ics file inside it is a message.
 func LoadCorpus(root string) (map[string]CorpusScenario, error) {
-	entries, err := os.ReadDir(root)
+	base, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	entries, err := fs.ReadDir(base.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +53,7 @@ func LoadCorpus(root string) (map[string]CorpusScenario, error) {
 		}
 		name := entry.Name()
 		dir := filepath.Join(root, name)
-		files, err := os.ReadDir(dir)
+		files, err := fs.ReadDir(base.FS(), name)
 		if err != nil {
 			return nil, err
 		}
@@ -58,7 +63,14 @@ func LoadCorpus(root string) (map[string]CorpusScenario, error) {
 				continue
 			}
 			path := filepath.Join(dir, file.Name())
-			data, err := os.ReadFile(path)
+			info, err := file.Info()
+			if err != nil {
+				return nil, err
+			}
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("expected a regular corpus file in %s", name)
+			}
+			data, err := base.ReadFile(filepath.Join(name, file.Name()))
 			if err != nil {
 				return nil, err
 			}
@@ -99,42 +111,36 @@ func ValidateCorpus(root string) error {
 
 // ValidateSanitizedBytes checks a single sanitized mail fixture.
 func ValidateSanitizedBytes(label string, data []byte) error {
-	if err := validateMailSecrets(data); err != nil {
+	if err := validateMailFixture(data); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
-	var failures []string
+	return nil
+}
+
+// Enforce the same allowlist on the source bytes, decoded headers and each
+// decoded MIME part. Return categories only, never matching strings.
+func validateFixtureIdentifiers(data []byte) error {
 	for _, match := range emailPattern.FindAll(data, -1) {
-		addr := strings.ToLower(string(match))
-		_, domain, ok := strings.Cut(addr, "@")
+		_, domain, ok := strings.Cut(string(match), "@")
 		if !ok || !allowedTestDomain(domain) {
-			failures = append(failures, fmt.Sprintf("%s: non-test email address", label))
+			return errors.New("non-test email address")
 		}
 	}
 	for _, match := range urlPattern.FindAll(data, -1) {
 		rawURL := strings.TrimRight(string(match), ".,;")
 		parsed, err := url.Parse(rawURL)
 		if err != nil || parsed.Hostname() == "" {
-			failures = append(failures, fmt.Sprintf("%s: unparsable URL", label))
-			continue
+			return errors.New("unparsable URL")
 		}
 		if !allowedTestHost(parsed.Hostname()) {
-			failures = append(failures, fmt.Sprintf("%s: external URL", label))
+			return errors.New("external URL")
 		}
 		if trackingParam.MatchString(parsed.RawQuery) {
-			failures = append(failures, fmt.Sprintf("%s: tracking query parameter", label))
+			return errors.New("tracking query parameter")
 		}
 	}
 	if uuidPattern.Match(data) {
-		failures = append(failures, fmt.Sprintf("%s: UUID-like value present", label))
-	}
-	if secretTokenPattern.Match(data) {
-		failures = append(failures, fmt.Sprintf("%s: secret-token-like value present", label))
-	}
-	if bytes.Contains(bytes.ToUpper(data), []byte("BEGIN PRIVATE KEY")) {
-		failures = append(failures, fmt.Sprintf("%s: private-key-like block present", label))
-	}
-	if len(failures) > 0 {
-		return errors.New(strings.Join(failures, "\n"))
+		return errors.New("UUID-like value present")
 	}
 	return nil
 }

@@ -66,6 +66,10 @@ Press `S` from the main UI to open settings. The overlay reads the current confi
 5. For standalone calendars, choose Google Calendar OAuth or a CalDAV provider such as Fastmail, iCloud, Yahoo, or Custom CalDAV.
 6. Save after Herald validates the selected source. Mail saves validate read/send access; calendar saves validate by listing calendars before writing config.
 
+### Disconnect a service
+
+In **Accounts**, select the account and press `d` to review the disconnect confirmation. To keep Gmail and remove only its paired Calendar, edit the account and turn off **Include Google Calendar**. Follow [Disconnect an account](/advanced/account-disconnect/) to review Google access, pending cleanup and local copies.
+
 ### Reclaim Offline Cache Storage
 
 1. Press `S`.
@@ -92,8 +96,8 @@ The `Offline Cache` selector controls how much fetched preview data Herald keeps
 2. Choose `AI`.
 3. Choose an AI provider.
 4. Enter host, model, API key, or compatible base URL as required.
-5. Save.
-6. Watch the AI status chip after returning to the main UI.
+5. Review the accounts, destinations and [four sharing permissions](/security-privacy/#manage-sharing). Choosing a provider alone does not authorize sharing.
+6. Check the save summary, then save. To withdraw access later, reopen **AI**, choose **No** for the relevant permissions and save.
 
 ### Configure Herald Memories
 

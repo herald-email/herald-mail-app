@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -9,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/gofrs/flock"
+	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 )
 
 // WritePID writes the current process PID to the given file, creating parent
@@ -22,21 +25,23 @@ func WritePID(path string) error {
 		return err
 	}
 	defer lock.Close()
-	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("pidfile: expected a regular file")
-		}
-		if _, err := ReadPID(path); err != nil {
-			return err
-		}
-		if IsRunning(path) {
-			return fmt.Errorf("a daemon already owns %s", path)
-		}
-		if err := RemovePID(path); err != nil {
-			return err
-		}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	defer root.Close()
+	name := filepath.Base(path)
+	if pid, err := readPID(root, name); err == nil {
+		if processRunning(pid) {
+			return errors.New("a daemon already owns this PID file")
+		}
+		if err := root.Remove(name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -49,18 +54,32 @@ func WritePID(path string) error {
 
 // ReadPID reads and returns the PID stored in path.
 func ReadPID(path string) (int, error) {
-	data, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return 0, err
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	defer root.Close()
+	return readPID(root, filepath.Base(path))
+}
+
+func readPID(root *os.Root, name string) (int, error) {
+	f, err := daemonapi.OpenPrivateRecord(root, name)
 	if err != nil {
-		return 0, fmt.Errorf("pidfile: malformed pid in %s: %w", path, err)
+		return 0, err
 	}
-	if pid <= 1 {
-		return 0, fmt.Errorf("pidfile: invalid pid")
+	defer f.Close()
+	const maxPIDBytes = 64
+	data, err := io.ReadAll(io.LimitReader(f, maxPIDBytes+1))
+	if err != nil {
+		return 0, err
 	}
-	return pid, nil
+	// PIDs are passed to the OS as signed 32-bit values. Never truncate
+	// a larger integer or accept a valid prefix of an oversized record.
+	pid, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 32)
+	if err != nil || pid <= 1 || len(data) > maxPIDBytes {
+		return 0, errors.New("pidfile: invalid pid")
+	}
+	return int(pid), nil
 }
 
 // RemovePID deletes the pid file, ignoring "not found" errors.
@@ -72,13 +91,18 @@ func RemovePID(path string) error {
 	return err
 }
 
-// IsRunning returns true if a process with the pid stored in path is alive.
-// Returns false when the file does not exist or the pid is stale.
+// IsRunning is the migration interlock. Only a missing file or a verified
+// stale PID is evidence that the old daemon is stopped. An unsafe or unreadable
+// record must block migration without using its contents to signal a process.
 func IsRunning(path string) bool {
 	pid, err := ReadPID(path)
 	if err != nil {
-		return false
+		return !os.IsNotExist(err)
 	}
+	return processRunning(pid)
+}
+
+func processRunning(pid int) bool {
 	proc, err := os.FindProcess(pid)
 	if err != nil {
 		return false

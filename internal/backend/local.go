@@ -1546,14 +1546,11 @@ func (b *LocalBackend) SendCompose(req ComposeSendRequest) error {
 		}
 		return mailer.SendPreserved(preserved)
 	}
-	htmlBody, inlines, inlineErr := appsmtp.BuildInlineImages(req.MarkdownBody)
-	if inlineErr != nil {
-		logger.Warn("inline image embedding failed: %v", inlineErr)
-		htmlBody, _ = appsmtp.MarkdownToHTMLAndPlain(req.MarkdownBody)
-		inlines = nil
+	body, err := appsmtp.BuildComposeBody(req.MarkdownBody, req.Attachments)
+	if err != nil {
+		return err
 	}
-	_, plainText := appsmtp.MarkdownToHTMLAndPlain(req.MarkdownBody)
-	return mailer.SendWithInlineImages(from, req.To, req.Subject, plainText, htmlBody, req.CC, req.BCC, req.Attachments, inlines)
+	return mailer.SendWithInlineImages(from, req.To, req.Subject, body.Plain, body.HTML, req.CC, req.BCC, body.Attachments, body.Inlines)
 }
 
 func (b *LocalBackend) UpdateUnsubscribeHeaders(messageID, listUnsub, listUnsubPost string) error {

@@ -96,18 +96,16 @@ func (s *FileStore) Append(ctx context.Context, memory Memory) (Memory, string, 
 		return Memory{}, "", err
 	}
 	path := s.pathFor(memory)
-	if err := storageguard.Check(path); err != nil {
+	name, err := filepath.Rel(s.root, path)
+	if err != nil {
 		return Memory{}, "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return Memory{}, "", fmt.Errorf("create memory directory: %w", err)
 	}
 	data, err := json.MarshalIndent(memory, "", "  ")
 	if err != nil {
 		return Memory{}, "", fmt.Errorf("marshal memory: %w", err)
 	}
 	data = append(data, '\n')
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := openRootedFile(s.root, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return memory, path, ErrMemoryExists

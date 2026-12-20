@@ -13,7 +13,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
 	"github.com/herald-email/herald-mail-app/internal/backend"
-	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
 )
@@ -1000,7 +999,7 @@ func (m *Model) handleAttachmentPathKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		m.attachmentPathInput.SetValue("")
 		m.attachmentPathInput.Blur()
 		m.clearAttachmentCompletions()
-		return m, addAttachmentCmd(expandTilde(path))
+		return m, addAttachmentCmd(expandTilde(path), m.composeSession)
 	case tea.KeyEsc:
 		m.attachmentInputActive = false
 		m.attachmentPathInput.SetValue("")
@@ -1429,9 +1428,8 @@ func firstNonEmptyString(values ...string) string {
 
 // sendCompose sends the composed message via SMTP as multipart/alternative
 // (HTML + plain-text fallback). The body textarea is treated as Markdown.
-// Any staged attachments are sent as multipart/mixed parts.
-// Local inline images referenced as ![alt](~/path) or ![alt](/path) are
-// embedded as multipart/related parts with cid: references.
+// Selected attachments referenced as Markdown images are embedded as
+// multipart/related parts. Other attachments remain multipart/mixed parts.
 func (m *Model) sendCompose() tea.Cmd {
 	if m.composeSending {
 		return nil
@@ -1531,15 +1529,11 @@ func (m *Model) sendCompose() tea.Cmd {
 			}
 			return result(ComposeStatusMsg{Message: "Message sent!"})
 		}
-		htmlBody, inlines, inlineErr := appsmtp.BuildInlineImages(markdownBody)
-		if inlineErr != nil {
-			// Log and fall back to plain markdown conversion without inline images.
-			logger.Warn("inline image embedding failed: %v", inlineErr)
-			htmlBody, _ = appsmtp.MarkdownToHTMLAndPlain(markdownBody)
-			inlines = nil
+		body, err := appsmtp.BuildComposeBody(markdownBody, attachments)
+		if err != nil {
+			return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 		}
-		_, plainText := appsmtp.MarkdownToHTMLAndPlain(markdownBody)
-		err := mailer.SendWithInlineImages(from, to, subject, plainText, htmlBody, cc, bcc, attachments, inlines)
+		err = mailer.SendWithInlineImages(from, to, subject, body.Plain, body.HTML, cc, bcc, body.Attachments, body.Inlines)
 		if err != nil {
 			return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 		}

@@ -92,6 +92,40 @@ memories:
 	}
 }
 
+func TestStorageCheckExplainsObsidianFailureWithoutPaths(t *testing.T) {
+	file := legacyCLIProfile(t)
+	dir := filepath.Dir(file)
+	for _, tc := range []struct {
+		name, vault, want string
+	}{
+		{"unset", "  ", "no vault path is configured"},
+		{"unverified volume", "~/private-notes", "could not verify the vault volume"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("memories:\n  enabled: true\n  obsidian:\n    enabled: true\n    vault_path: '" + tc.vault + "'\n")
+			if err := os.WriteFile(file, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, diag bytes.Buffer
+			code := runStorageCheck([]string{"-config", file}, &out, &diag, func(p string) error {
+				if p == filepath.Join(dir, "private-notes") {
+					return errors.New("private volume details")
+				}
+				return nil
+			})
+			if code != 1 || !strings.Contains(out.String(), "UNVERIFIED Obsidian vault\n") ||
+				!strings.Contains(diag.String(), tc.want) || !strings.Contains(out.String(), "VERIFIED default downloads") {
+				t.Fatalf("expected category, actionable reason and continued checks, got %d %q %q", code, out.String(), diag.String())
+			}
+			for _, sensitive := range []string{dir, "private-notes", "private volume details"} {
+				if strings.Contains(diag.String()+out.String(), sensitive) {
+					t.Fatal("diagnostic included private details")
+				}
+			}
+		})
+	}
+}
+
 func TestStorageCheckDefaultsAndInvalidProfile(t *testing.T) {
 	file := legacyCLIProfile(t)
 	var buf bytes.Buffer

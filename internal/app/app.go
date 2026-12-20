@@ -443,6 +443,7 @@ type AttachmentSavedMsg struct {
 
 // AttachmentAddedMsg signals a compose attachment was loaded from disk
 type AttachmentAddedMsg struct {
+	Session    uint64
 	Attachment models.ComposeAttachment
 	Err        error
 }
@@ -3287,6 +3288,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case AttachmentAddedMsg:
+		if msg.Session != m.composeSession || m.activeTab != tabCompose {
+			return m, nil
+		}
 		if msg.Err != nil {
 			m.composeStatus = fmt.Sprintf("Attach error: %v", msg.Err)
 		} else {

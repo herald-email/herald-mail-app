@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/accountcheck"
@@ -562,40 +564,62 @@ func daemonClient(command string, args []string) (*config.Config, *http.Client, 
 }
 
 func configNeedsOnboarding(path string) (bool, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if info.IsDir() {
-		return false, fmt.Errorf("config path is a directory: %s", path)
+	// Match migration's regular-file requirement even for an empty profile.
+	if !info.Mode().IsRegular() {
+		return false, errors.New("config must be a regular file")
 	}
-
-	data, err := os.ReadFile(path)
+	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(string(data)) == "", nil
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return false, errors.New("config changed during onboarding")
+	}
+
+	// Stop at the first non-space character instead of copying a profile
+	// containing credentials just to determine whether it is empty.
+	r := bufio.NewReader(f)
+	for {
+		ch, _, err := r.ReadRune()
+		if err == io.EOF {
+			return true, nil
+		}
+		if err != nil || !unicode.IsSpace(ch) {
+			return false, err
+		}
+	}
 }
 
 func ensurePrivateConfigDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-
-	info, err := os.Stat(dir)
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("config directory path is not a directory: %s", dir)
+		return errors.New("default config directory must be a real directory")
 	}
-	if info.Mode().Perm() != 0o700 {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return err
-		}
+	f, err := os.OpenInRoot(filepath.Dir(dir), filepath.Base(dir))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return errors.New("config directory changed during setup")
+	}
+	if opened.Mode().Perm() != 0o700 {
+		return f.Chmod(0o700)
 	}
 	return nil
 }
@@ -643,7 +667,9 @@ func Main() {
 		runServe(args)
 		return
 	case rootCommandStatus:
-		runStatus(args)
+		if err := runStatus(args); err != nil {
+			log.Fatal(err)
+		}
 		return
 	case rootCommandStop:
 		runStop(args)
@@ -685,11 +711,11 @@ func runServe(args []string) {
 	if err := daemon.WritePID(cfg.Daemon.PidFile); err != nil {
 		log.Fatalf("pidfile: %v", err)
 	}
-	defer daemon.RemovePID(cfg.Daemon.PidFile)
+	defer removeDaemonPID(cfg.Daemon.PidFile)
 
 	srv, err := daemon.New(cfg, resolvedConfig)
 	if err != nil {
-		daemon.RemovePID(cfg.Daemon.PidFile)
+		removeDaemonPID(cfg.Daemon.PidFile)
 		log.Fatalf("daemon: %v", err)
 	}
 
@@ -713,25 +739,47 @@ func runServe(args []string) {
 		_ = srv.Shutdown(ctx)
 	}
 	if err != nil && err != http.ErrServerClosed {
-		daemon.RemovePID(cfg.Daemon.PidFile)
+		removeDaemonPID(cfg.Daemon.PidFile)
 		log.Fatalf("server: %v", err)
 	}
 }
 
-func runStatus(args []string) {
+func removeDaemonPID(path string) {
+	// During shutdown the original record may have disappeared or been replaced.
+	pid, err := daemon.ReadPID(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil || pid != os.Getpid() {
+		log.Print("daemon: leaving unverified PID record in place")
+		return
+	}
+	if err := daemon.RemovePID(path); err != nil {
+		log.Print("daemon: could not remove PID record")
+	}
+}
+
+func runStatus(args []string) error {
 	_, client, baseURL, _ := daemonClient("status", args)
 	resp, err := client.Get(baseURL + "/v1/status")
 	if err != nil {
-		fmt.Printf("daemon unavailable: %v\n", err)
-		return
+		return errors.New("daemon unavailable")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		fmt.Printf("daemon status failed (HTTP %d)\n", resp.StatusCode)
-		return
+		return fmt.Errorf("daemon status failed (HTTP %d)", resp.StatusCode)
 	}
-	io.Copy(os.Stdout, resp.Body)
-	fmt.Println()
+	return writeDaemonStatus(os.Stdout, resp.Body)
+}
+
+func writeDaemonStatus(out io.Writer, body io.Reader) error {
+	if _, err := io.Copy(out, body); err != nil {
+		return errors.New("daemon status output incomplete")
+	}
+	if _, err := fmt.Fprintln(out); err != nil {
+		return errors.New("daemon status output incomplete")
+	}
+	return nil
 }
 
 func runStop(args []string) {
@@ -847,6 +895,12 @@ func buildRuleAction(actionType, actionValue string) models.RuleAction {
 		a.NotifyBody = actionValue
 	}
 	return a
+}
+
+func closeImportCache(c io.Closer) {
+	if err := c.Close(); err != nil {
+		logger.Warn("Failed to close cache after config import")
+	}
 }
 
 func runTUI() {
@@ -986,7 +1040,7 @@ func runTUI() {
 					})
 				}
 			}
-			emailCache.Close()
+			closeImportCache(emailCache)
 		}
 	}
 
@@ -1016,7 +1070,7 @@ func runTUI() {
 					}
 				}
 			}
-			emailCache.Close()
+			closeImportCache(emailCache)
 		}
 	}
 

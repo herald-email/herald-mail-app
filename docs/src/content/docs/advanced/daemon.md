@@ -20,9 +20,11 @@ Use the same configuration file for each command.
 | Command | Result |
 | --- | --- |
 | `serve` | Starts the daemon in the foreground, writes pidfile, initializes backend, and listens on the configured socket or HTTPS endpoint. |
-| `status` | Reads pidfile, checks process state, and calls `/v1/status`. |
+| `status` | Requests `/v1/status` from the authenticated endpoint and writes the result to standard output. |
 | `stop` | Sends SIGTERM to the pidfile process and waits for pidfile removal. |
 | `sync` | Calls `/v1/sync` for `INBOX` by default or a folder argument when provided. |
+
+Scripts should check the exit code of `herald status` before using its output. The command exits with a nonzero status if it cannot reach the daemon, receives an unsuccessful response or cannot finish reading or writing the response. Discard any partial output on failure.
 
 <!-- HERALD_SCREENSHOT id="daemon-status-output" page="daemon" alt="Herald daemon status output" state="local shell, daemon running" desc="Shows status command output with pid, uptime, version, or HTTP reachability details." capture="terminal; ./bin/herald serve in one terminal; ./bin/herald status in another" deferred="true" reason="requires live daemon process" -->
 
@@ -49,7 +51,9 @@ Treat the socket and its adjacent bearer file as full mailbox access. Keep them 
 
 ## Troubleshooting
 
-If `status` reports a stale pidfile, remove it through `stop` behavior or delete the configured pidfile after verifying no daemon is running.
+An unreadable or unsafe PID file can block migration. Verify that the old daemon is stopped using your service manager before repairing a stale record. If you cannot confirm that it is stopped, leave the file in place.
+
+The configured `daemon.pid_file` and bearer token must be regular files owned by the daemon user, with no group or public permissions or additional links. After confirming the daemon is stopped, remove only the stale PID record and restart Herald to create a new one. Keep the token private and use the same token for authorized clients.
 
 If `sync` fails, compare the profile path, file ownership and permissions used by each process.
 

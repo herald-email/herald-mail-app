@@ -33,6 +33,8 @@ The command reads the YAML and checks volumes without opening SQLite, running pa
 
 The check covers the profile and parent, credential and migration directories, explicit or default SQLite destination and recovery files, enabled memory and vault directories, daemon token and configured TCP private key, logs, temporary directory and default downloads. Directory checks do not traverse nested mounts or attest historical copies, custom exports or external backups. Existing per-file runtime checks still apply. Run `herald migrate --check` separately for credential and profile compatibility.
 
+For `UNVERIFIED Obsidian vault`, read the accompanying diagnostic on standard error. When sync is enabled without a vault path, there is no volume to inspect. Configure a protected vault in `memories.obsidian.vault_path` or disable unused Obsidian sync and repeat the check. For a configured destination, confirm the path is accessible, the expected volume is mounted and its encryption can be verified. A successful memory directory check does not cover an independently configured vault.
+
 ### Evidence for the assessor
 
 Record the deployment and residual exposure before signing off on the release. Keep names, paths, screenshots of private files, keys and recovery material out of shared records.
@@ -40,6 +42,7 @@ Record the deployment and residual exposure before signing off on the release. K
 - [ ] Attach the protected-volume summary for each deployed profile and process environment. Document every unknown volume separately with the operator’s evidence and remediation decision.
 - [ ] Record how the operator verifies backup encryption and separates volume recovery material from credentials. Exercise restore and key recovery with synthetic data.
 - [ ] Record the assessor’s decision and date for OS-managed encryption, any application-level encryption requirement and any conditions on unlocked hosts. An exit code of 0 cannot establish that decision.
+- [ ] For each transfer and copy, including portable media, off-host backups and exports, identify the encryption mechanism and who controls recovery. For volume, credential-store and headless keys, retain evidence of key custody, access limits, separation, rotation, recovery and audit. Compare these controls with the key management examples in the [Google Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy), including a hardware security module or an equivalent system. The volume check does not evaluate key custody.
 
 ## Where user data resides
 

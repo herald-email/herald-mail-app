@@ -3,9 +3,22 @@ title: Security & Privacy
 description: Understand what Herald stores locally and when data leaves your machine.
 ---
 
-Herald is designed around local-first email access. The TUI connects to your configured IMAP and SMTP servers, caches metadata and selected body text in SQLite, and does not require AI for the core app.
+Herald connects to your mail and calendar providers through the Gmail and Google Calendar APIs, IMAP, SMTP or CalDAV. Mail sync, reading, compose, search, cleanup and Calendar work with AI and MCP sharing off. When you use SSH or a daemon, the host running Herald can hold the profile and cached data.
 
-AI is optional. Mail sync, reading, compose, search, cleanup, Calendar, and settings work without Ollama or cloud model keys. When AI is enabled, Ollama is the local default; external providers are opt-in.
+## Manage sharing
+
+Press `S`, open **Settings → AI** and check the accounts and destinations shown before saving. The four choices start at **No**. Signing in to Google or choosing an AI provider does not grant these permissions. They cover the profile, including retained history. Use separate profiles and caches when only some accounts should be available.
+
+| Settings prompt | What Allow permits |
+| --- | --- |
+| Allow AI data sharing? | AI features can send private context to the listed chat, embedding and agent services. Review each destination, including local servers that may forward requests to cloud models. |
+| Allow background AI processing? | With AI sharing enabled, Herald can index, classify and enrich mail or contacts automatically. |
+| Allow MCP clients to read all accounts? | Every attached MCP client can read data through the enabled tools and may send results to its own providers. |
+| Also allow MCP actions? | With MCP reads enabled, clients can request actions such as sending mail or saving files. Each action also requires [local approval](/advanced/mcp/#authorize-a-client). |
+
+To stop future requests, choose **No** for the permissions you want to revoke, check the four choices on the save screen and select **Save**. Review them again after changing accounts or destinations. Requests already sent cannot be recalled. Manage existing copies with each recipient.
+
+Review [automation rules](/features/rules-automation/) separately in **Settings → Sync & Cleanup**. Notifications, webhooks and commands can share message details even when AI and MCP are off.
 
 ## Local files
 
@@ -31,6 +44,12 @@ The default SQLite cache under `~/.herald/cached/` includes mail, indexes, embed
 
 Herald Memories are local immutable records under `~/.herald/memories` by default. They store compact claims, evidence pointers, bounded snippets, prompt version, confidence, freshness, and optional Obsidian target metadata.
 
+## Local file access after upgrading
+
+Use the real default profile directory and a regular configuration file. If a legacy daemon PID file blocks startup, follow the [daemon recovery steps](/advanced/daemon/#troubleshooting). If you use an external editor, save the draft as a regular file in its private temporary directory.
+
+Compose requires [explicit attachment selection for local images](/features/attachments/#embed-a-local-image-in-markdown). [Memories](/features/memories/#vault-and-memory-file-boundaries) checks note locations during preview and again during sync.
+
 ## Local mail and contacts
 
 Both IMAP and SMTP verify the server certificate before authenticating a Proton Mail Bridge connection. See [Bridge trust and upgrades](/custom-imap/#proton-mail-bridge-trust) for importing, checking and replacing a self-signed certificate.
@@ -39,7 +58,7 @@ On macOS, Herald can import system Contacts into the active mail cache when the 
 
 ## Logs
 
-Herald writes logs to files only, never to the terminal. Default locations:
+Herald stores diagnostic logs on the host running the app. The TUI log viewer can also display entries. Review logs and terminal captures for private data before sharing them.
 
 | Platform | Location |
 | --- | --- |
@@ -51,11 +70,9 @@ Set `HERALD_LOG_DIR` to override the log directory.
 
 ## AI behavior
 
-Open Settings → AI and review each account and destination after upgrading. Interactive AI can send prompts, mail, calendar, contacts, images, attachments and retained history to the configured chat, embedding and agent services. A local Ollama service is the default destination. A custom URL can point off the device.
+Interactive AI can send prompts, mail, calendar data, contacts, images, attachments, agent tool results and retained history. Embedding requests can include the source text. Ollama on the local host is the default destination when AI is enabled.
 
-Background processing needs additional permission and can classify, index and enrich mail or contacts without an interactive request. Choose No and save to revoke future calls. Data already dispatched remains subject to the recipient's policies. Changes to the account set or destination require renewed consent.
-
-An API key or HTTPS connection alone does not establish a provider's retention or training policy. For Google data, keep remote AI disabled until your deployment has documented provider eligibility.
+An API key or HTTPS connection alone does not establish a provider's retention or training policy. For Google data, leave sharing off until your deployment has verified each recipient and any downstream services.
 
 Semantic search stores embeddings in the local SQLite cache. Embeddings are tied to the configured embedding model so Herald can invalidate stale vectors when the model changes.
 
@@ -65,7 +82,7 @@ Herald Memories source expansion is opt-in. Calendar memories use cached events,
 
 ## MCP behavior
 
-MCP read permission applies to every client attached over stdio. Clients can read the whole profile and may forward data to their providers. Use separate profiles and caches to isolate accounts. Actions require an additional grant and a trusted `mcp_approval_command` for each request. See [MCP permissions](/advanced/mcp/).
+Stdio does not identify individual MCP clients. A trusted `mcp_approval_command` reviews the tool, accounts and arguments for each action. Those arguments can contain private data. See [MCP permissions](/advanced/mcp/).
 
 The daemon uses an authenticated private Unix socket by default. Keep its bearer file private. SSH serves sessions under the server user's account. Authorize only users who should have that access.
 
@@ -73,4 +90,4 @@ The current UI-first Herald Memories release does not expose a memory API throug
 
 ## Deletion and archive
 
-Message deletion and archive use provider-specific operations. Disconnecting an account in Settings is a separate action. Follow [account disconnect](/advanced/account-disconnect/) to remove local copies, check Google revocation retries and understand which shared data and exports can remain. Review old backups, exported notes, downloads and copies held by other providers separately.
+Deleting or archiving a message can change the provider's mailbox. [Disconnecting an account](/advanced/account-disconnect/) removes its link to this profile and starts local cleanup while leaving provider mail and events intact. Check for cleanup warnings and pending Google revocation. To retire an entire profile, follow the [uninstall guide](/uninstall/) before removing the configuration file.

@@ -4,7 +4,6 @@ package notifications
 
 import (
 	"context"
-	"os/exec"
 )
 
 type platformNotifier struct {
@@ -16,7 +15,7 @@ func newPlatformNotifier(opts Options) Notifier {
 }
 
 func (n platformNotifier) Notify(ctx context.Context, req Request) error {
-	return exec.CommandContext(ctx, "notify-send", req.Title, req.Body).Run()
+	return SendCommand(ctx, req)
 }
 
 func (n platformNotifier) Responses() <-chan string { return nil }

@@ -70,3 +70,29 @@ func TestComposeFilePickerHints(t *testing.T) {
 		t.Fatalf("retry should add only the chosen file and clear stale errors, status %q", m.composeStatus)
 	}
 }
+
+func TestComposeFileSelectionBelongsToCurrentDraft(t *testing.T) {
+	m := makeSizedModel(t, 80, 24)
+	m.Update(keyCtrl('n'))
+	root := t.TempDir()
+	chosen := writeCompletionFixture(t, root, "notes.txt")
+	selectFile := func(path string) tea.Cmd {
+		m.Update(keyCtrl('a'))
+		m.attachmentPathInput.SetValue(path)
+		_, cmd := m.handleComposeKey(keyCode(tea.KeyEnter))
+		return cmd
+	}
+	delayed := selectFile(chosen)
+	missing := selectFile(filepath.Join(root, "missing.txt"))
+	m.clearComposeFieldsForBlankMessage()
+	m.composeStatus = "new message"
+	m.Update(delayed())
+	m.Update(missing())
+	if len(m.composeAttachments) != 0 || m.composeStatus != "new message" {
+		t.Fatal("delayed attachment result changed the next draft")
+	}
+	m.Update(selectFile(chosen)())
+	if len(m.composeAttachments) != 1 || m.composeAttachments[0].Path != chosen {
+		t.Fatal("current draft lost its own selection")
+	}
+}
