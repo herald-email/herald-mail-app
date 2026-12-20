@@ -15,6 +15,7 @@ import (
 )
 
 const privateMask = "?????????"
+const closeWarning = "Could not close the log file. Some entries may be missing."
 
 var (
 	stateMu     sync.RWMutex
@@ -96,9 +97,10 @@ func Init(debug bool, opts ...Option) error {
 	}
 	path := filepath.Join(logDir, filename)
 
+	var closeErr error
 	stateMu.Lock()
 	if logFile != nil {
-		logFile.Close()
+		closeErr = logFile.Close()
 	}
 	logFile, logPath = file, path
 	debugMode, unsafeLogs = debug, settings.unsafeLogs
@@ -108,6 +110,10 @@ func Init(debug bool, opts ...Option) error {
 	stateMu.Unlock()
 
 	Info("=== Herald Started ===")
+	if closeErr != nil {
+		// A file error can include the full private path.
+		Warn(closeWarning)
+	}
 	Info("Logging to file: %s", path)
 	if debug {
 		Info("Debug mode enabled - detailed logging active")
@@ -171,11 +177,14 @@ func Close() {
 	const message = "=== Herald Finished ==="
 	infoLogger.Print(message)
 	callback := logCallback
-	logFile.Close()
+	closeErr := logFile.Close()
 	logFile, infoLogger, errorLogger, debugLogger = nil, nil, nil, nil
 	debugMode, unsafeLogs = false, false
 	stateMu.Unlock()
 	if callback != nil {
+		if closeErr != nil {
+			callback("WARN", closeWarning)
+		}
 		callback("INFO", message)
 	}
 }

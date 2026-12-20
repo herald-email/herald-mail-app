@@ -11,6 +11,7 @@ import (
 
 func (m *Model) startClassification() tea.Cmd {
 	folder := m.currentFolder
+	b := m.backend
 	ch := m.classifyCh // capture the current channel
 	classifier := ai.WithTaskKind(ai.WithPriority(m.classifier, ai.PriorityBackground), ai.TaskKindClassification)
 	return func() tea.Msg {
@@ -18,13 +19,14 @@ func (m *Model) startClassification() tea.Cmd {
 		if classifier == nil {
 			return ClassifyDoneMsg{}
 		}
-		ids, err := m.backend.GetUnclassifiedIDs(folder)
+		ids, err := b.GetUnclassifiedIDs(folder)
 		if err != nil || len(ids) == 0 {
 			return ClassifyDoneMsg{}
 		}
 		total := len(ids)
-		for i, id := range ids {
-			email, err := m.backend.GetEmailByID(id)
+		saved := 0
+		for _, id := range ids {
+			email, err := b.GetEmailByID(id)
 			if err != nil {
 				continue
 			}
@@ -34,12 +36,16 @@ func (m *Model) startClassification() tea.Cmd {
 				continue
 			}
 			ref := email.MessageRef()
-			setClassification(m.backend, ref, id, cat)
+			if err := setClassification(b, ref, id, cat); err != nil {
+				logger.Warn("Failed to save classification")
+				continue
+			}
+			saved++
 			ch <- ClassifyProgressMsg{
 				MessageRef: ref,
 				MessageID:  id,
 				Category:   cat,
-				Done:       i + 1,
+				Done:       saved,
 				Total:      total,
 			}
 		}
@@ -100,7 +106,9 @@ func (m *Model) autoClassifyEmailCmd(email *models.EmailData) tea.Cmd {
 		if err != nil {
 			return AutoClassifyResultMsg{MessageRef: ref, MessageID: messageID, Err: err}
 		}
-		_ = setClassification(b, ref, messageID, cat)
+		if err := setClassification(b, ref, messageID, cat); err != nil {
+			return AutoClassifyResultMsg{MessageRef: ref, MessageID: messageID, Err: err}
+		}
 		return AutoClassifyResultMsg{MessageRef: ref, MessageID: messageID, Category: string(cat)}
 	}
 }

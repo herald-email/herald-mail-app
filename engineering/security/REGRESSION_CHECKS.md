@@ -37,7 +37,7 @@ A maintainer must record the owner, affected build, evidence, compensating contr
 
 ## December 2026 baseline review
 
-The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The first pass through `e191216` removed 19 recorded fingerprints and the additional layout alert. The follow-up retired the seven remaining high fingerprints. The review at `27ff7fe` left 84 locations. The medium review retired 20 more without adding any fingerprints. Run the checks again on the exact release commit.
+The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The first pass through `e191216` removed 19 recorded fingerprints and the additional layout alert. The follow-up retired the seven remaining high fingerprints. The review at `27ff7fe` left 84 locations. The medium review at `605080f` retired 20 more. The low review retired 21, leaving 43 with no new fingerprints. Run the checks again on the exact release commit.
 
 | Rating or area | Disposition and owner |
 | --- | --- |
@@ -48,7 +48,8 @@ The December 20 review started at `ff5fce2` with 111 locations, including one ou
 | 1 high G704 warning | Calendar maintainers validate the initial request and every redirect against the configured origin, using the validated URL directly. Recheck the Apple exception, header allowlist and request replay on any routing change. See #138. |
 | 17 medium file and permission alerts | Compose requires selected bytes, vault and memory operations stay rooted, the editor has a private directory, and the fixture loader rejects linked files. Check daemon records, profile permissions, onboarding and log creation on every supported OS. |
 | 3 medium process alerts | Notification text is passed as data, with a constant AppleScript program and an explicit Linux option terminator. The external editor remains operator-selected. Three G204 annotations cover those invocations. Check the command arguments whenever these paths change. |
-| 34 remaining medium and 30 low warnings | Keep existing fingerprints active under #33. Repeat the boundary checks below after changes to callers, inputs or permissions. Low alerts still need separate review. |
+| 21 low unchecked errors | Mail, daemon and CLI maintainers should check failed classification saves, HTTP requests and response delivery, PID cleanup, cache closure and log rotation. Four sites explicitly discard a probe body or acknowledged mutation response. A connection cleanup failure must never trigger a second send. |
+| 34 remaining medium and nine low warnings | Keep existing fingerprints active under #33. Repeat the checks below after changes to callers, inputs or permissions. |
 
 To audit the annotations, compare a private `gosec -nosec -quiet -no-fail -fmt=json ./...` scan with the ordinary run. With gosec v2.30.0 on macOS, the difference must be exactly the four G101 constants and three G204 invocations above. No TLS, calendar, SQL or file warning is suppressed.
 
@@ -63,6 +64,18 @@ The 34 remaining locations matched the earlier snapshot exactly. The review foun
 | 15 SQL | Table names and contact ordering come from fixed choices. Generated clauses contain predicates and placeholders. Values are bound separately. | Cache query binding, scope, account purge, search and FTS5 tests. Include punctuation in account, folder and message values. |
 | 10 process | Six browser calls use fixed platform programs and separate URL arguments. Operators choose the password helper, approval program and rule command. Printing uses the app helper. | Check scheme selection and argument boundaries, password resolution timing, reviewer stdin, rule environment data and print helper flags. Message content must never select a program. |
 | 9 file | Users select the keymap, attachment and profile. Credential record identifiers are validated. Cache and export creation is exclusive. Device metadata comes from the OS. | Verify picker selection, configuration and sharing reloads, encrypted token references, collision refusal and storage probes. Keep the operator-controlled directories private. |
+
+## Low findings retained for change detection
+
+Eight G104 alerts cover secondary cleanup errors and one G602 alert covers a clamped color index. Retain these fingerprints for the next release review under #33. Recheck the outcome observed by the caller before changing how a cleanup error is handled.
+
+| Count and owner | Behavior to preserve | Checks to repeat |
+| --- | --- | --- |
+| 2 AI policy | A rejected request stays blocked and a withheld response stays empty even if closing the body fails. | Recipient, host and path checks. Never return sensitive transport diagnostics on denial. |
+| 3 profile and daemon records | Failed writes of encrypted tokens, PID records and daemon tokens return the write failure. A close failure cannot turn it into success. | Token storage, private record validation, migration and restart. Never replace an existing credential after a failed write. |
+| 2 daemon sockets | Closing a successful probe does not authorize removing the socket. A permission failure during setup returns an error and no listener. | Start a second daemon against a live private socket and confirm the first remains reachable. |
+| 1 MCP | A status probe uses the authenticated HTTP status. Discarding its body cannot grant access to a tool. | Probe and reconnect with separate profiles. Verify the endpoint still authorizes each request. |
+| 1 color picker | The conversion clamps integers to 0 through 255 before indexing. | Exercise all 256 colors, band boundaries and both integer extremes with `TestXterm256ToRGBBounds`. |
 
 ## Transport and cancellation checks
 

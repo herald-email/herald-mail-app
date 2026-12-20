@@ -667,7 +667,9 @@ func Main() {
 		runServe(args)
 		return
 	case rootCommandStatus:
-		runStatus(args)
+		if err := runStatus(args); err != nil {
+			log.Fatal(err)
+		}
 		return
 	case rootCommandStop:
 		runStop(args)
@@ -709,11 +711,11 @@ func runServe(args []string) {
 	if err := daemon.WritePID(cfg.Daemon.PidFile); err != nil {
 		log.Fatalf("pidfile: %v", err)
 	}
-	defer daemon.RemovePID(cfg.Daemon.PidFile)
+	defer removeDaemonPID(cfg.Daemon.PidFile)
 
 	srv, err := daemon.New(cfg, resolvedConfig)
 	if err != nil {
-		daemon.RemovePID(cfg.Daemon.PidFile)
+		removeDaemonPID(cfg.Daemon.PidFile)
 		log.Fatalf("daemon: %v", err)
 	}
 
@@ -737,25 +739,47 @@ func runServe(args []string) {
 		_ = srv.Shutdown(ctx)
 	}
 	if err != nil && err != http.ErrServerClosed {
-		daemon.RemovePID(cfg.Daemon.PidFile)
+		removeDaemonPID(cfg.Daemon.PidFile)
 		log.Fatalf("server: %v", err)
 	}
 }
 
-func runStatus(args []string) {
+func removeDaemonPID(path string) {
+	// During shutdown the original record may have disappeared or been replaced.
+	pid, err := daemon.ReadPID(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil || pid != os.Getpid() {
+		log.Print("daemon: leaving unverified PID record in place")
+		return
+	}
+	if err := daemon.RemovePID(path); err != nil {
+		log.Print("daemon: could not remove PID record")
+	}
+}
+
+func runStatus(args []string) error {
 	_, client, baseURL, _ := daemonClient("status", args)
 	resp, err := client.Get(baseURL + "/v1/status")
 	if err != nil {
-		fmt.Printf("daemon unavailable: %v\n", err)
-		return
+		return errors.New("daemon unavailable")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		fmt.Printf("daemon status failed (HTTP %d)\n", resp.StatusCode)
-		return
+		return fmt.Errorf("daemon status failed (HTTP %d)", resp.StatusCode)
 	}
-	io.Copy(os.Stdout, resp.Body)
-	fmt.Println()
+	return writeDaemonStatus(os.Stdout, resp.Body)
+}
+
+func writeDaemonStatus(out io.Writer, body io.Reader) error {
+	if _, err := io.Copy(out, body); err != nil {
+		return errors.New("daemon status output incomplete")
+	}
+	if _, err := fmt.Fprintln(out); err != nil {
+		return errors.New("daemon status output incomplete")
+	}
+	return nil
 }
 
 func runStop(args []string) {
@@ -871,6 +895,12 @@ func buildRuleAction(actionType, actionValue string) models.RuleAction {
 		a.NotifyBody = actionValue
 	}
 	return a
+}
+
+func closeImportCache(c io.Closer) {
+	if err := c.Close(); err != nil {
+		logger.Warn("Failed to close cache after config import")
+	}
 }
 
 func runTUI() {
@@ -1010,7 +1040,7 @@ func runTUI() {
 					})
 				}
 			}
-			emailCache.Close()
+			closeImportCache(emailCache)
 		}
 	}
 
@@ -1040,7 +1070,7 @@ func runTUI() {
 					}
 				}
 			}
-			emailCache.Close()
+			closeImportCache(emailCache)
 		}
 	}
 

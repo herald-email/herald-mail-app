@@ -20,9 +20,11 @@ Use the same configuration file for each command.
 | Command | Result |
 | --- | --- |
 | `serve` | Starts the daemon in the foreground, writes pidfile, initializes backend, and listens on the configured socket or HTTPS endpoint. |
-| `status` | Reads pidfile, checks process state, and calls `/v1/status`. |
+| `status` | Requests `/v1/status` from the authenticated endpoint and writes the result to standard output. |
 | `stop` | Sends SIGTERM to the pidfile process and waits for pidfile removal. |
 | `sync` | Calls `/v1/sync` for `INBOX` by default or a folder argument when provided. |
+
+Scripts should check the exit code of `herald status` before using its output. The command exits with a nonzero status if it cannot reach the daemon, receives an unsuccessful response or cannot finish reading or writing the response. Discard any partial output on failure.
 
 <!-- HERALD_SCREENSHOT id="daemon-status-output" page="daemon" alt="Herald daemon status output" state="local shell, daemon running" desc="Shows status command output with pid, uptime, version, or HTTP reachability details." capture="terminal; ./bin/herald serve in one terminal; ./bin/herald status in another" deferred="true" reason="requires live daemon process" -->
 

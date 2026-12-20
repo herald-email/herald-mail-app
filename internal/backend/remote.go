@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -31,6 +32,8 @@ type RemoteBackend struct {
 	validIDsCh   chan map[string]bool
 	sseCancel    context.CancelFunc
 	closeOnce    sync.Once
+	loadMu       sync.Mutex // protects Load failure delivery against Close
+	closed       bool
 	wg           sync.WaitGroup
 }
 
@@ -55,7 +58,7 @@ func NewRemote(endpoint daemonapi.Endpoint) (*RemoteBackend, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close() // Only the probe status matters, never its payload.
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("daemon probe returned HTTP %d", resp.StatusCode)
 	}
@@ -185,34 +188,13 @@ func (b *RemoteBackend) get(path string, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		json.NewDecoder(resp.Body).Decode(&e) //nolint:errcheck
-		return fmt.Errorf("daemon: %s", e.Error)
+		return daemonHTTPError(resp)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
 func (b *RemoteBackend) post(path string, body any) error {
-	var buf bytes.Buffer
-	if body != nil {
-		json.NewEncoder(&buf).Encode(body) //nolint:errcheck
-	}
-	resp, err := b.httpClient.Post(b.baseURL+path, "application/json", &buf)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		json.NewDecoder(resp.Body).Decode(&e) //nolint:errcheck
-		return fmt.Errorf("daemon: %s", e.Error)
-	}
-	io.Copy(io.Discard, resp.Body) //nolint:errcheck
-	return nil
+	return b.postOut(path, body, nil)
 }
 
 type daemonResponseError struct {
@@ -222,10 +204,37 @@ type daemonResponseError struct {
 
 func (e *daemonResponseError) Error() string { return "daemon: " + e.message }
 
+// Decode only a complete, bounded error object. A failed decode may have
+// populated fields with partial response data. Preserve the status for
+// callers that recognize older daemons by HTTP 404.
+func daemonHTTPError(resp *http.Response) error {
+	const maxErrorBody = 64 << 10
+	result := &daemonResponseError{status: resp.StatusCode, message: fmt.Sprintf("HTTP %d", resp.StatusCode)}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
+	if err != nil || len(data) > maxErrorBody || !utf8.Valid(data) {
+		return result
+	}
+	var e struct {
+		Error *string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &e); err == nil && e.Error != nil && strings.TrimSpace(*e.Error) != "" {
+		result.message = *e.Error
+	}
+	return result
+}
+
+// The server already acknowledged this mutation. Draining is only for
+// connection reuse. A read error must not prompt a duplicate mutation.
+func discardAcknowledgement(body io.Reader) {
+	_, _ = io.Copy(io.Discard, body)
+}
+
 func (b *RemoteBackend) postOut(path string, body any, out any) error {
 	var buf bytes.Buffer
 	if body != nil {
-		json.NewEncoder(&buf).Encode(body) //nolint:errcheck
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			return fmt.Errorf("daemon: encode request: %w", err)
+		}
 	}
 	resp, err := b.httpClient.Post(b.baseURL+path, "application/json", &buf)
 	if err != nil {
@@ -233,11 +242,11 @@ func (b *RemoteBackend) postOut(path string, body any, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		json.NewDecoder(resp.Body).Decode(&e) //nolint:errcheck
-		return &daemonResponseError{status: resp.StatusCode, message: e.Error}
+		return daemonHTTPError(resp)
+	}
+	if out == nil {
+		discardAcknowledgement(resp.Body)
+		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
@@ -252,14 +261,10 @@ func (b *RemoteBackend) delete(path string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 && resp.StatusCode != 404 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		json.NewDecoder(resp.Body).Decode(&e) //nolint:errcheck
-		return fmt.Errorf("daemon: %s", e.Error)
+	if resp.StatusCode >= 400 && resp.StatusCode != http.StatusNotFound {
+		return daemonHTTPError(resp)
 	}
-	io.Copy(io.Discard, resp.Body) //nolint:errcheck
+	discardAcknowledgement(resp.Body)
 	return nil
 }
 
@@ -299,8 +304,11 @@ func (b *RemoteBackend) Close() error {
 		b.sseCancel()
 		b.wg.Wait()
 		b.httpClient.CloseIdleConnections()
+		b.loadMu.Lock()
+		b.closed = true
 		close(b.progressCh)
 		close(b.syncEventsCh)
+		b.loadMu.Unlock()
 		close(b.newEmailsCh)
 		close(b.validIDsCh)
 	})
@@ -311,7 +319,28 @@ func (b *RemoteBackend) Close() error {
 
 // Load triggers background email synchronisation on the daemon for the given folder.
 func (b *RemoteBackend) Load(folder string) {
-	b.post("/v1/sync", map[string]string{"folder": folder}) //nolint:errcheck
+	if err := b.post("/v1/sync", map[string]string{"folder": folder}); err == nil {
+		return
+	}
+
+	// A rejected request will produce no SSE completion. Notify both
+	// listeners without forwarding daemon text or blocking shutdown.
+	b.loadMu.Lock()
+	defer b.loadMu.Unlock()
+	if b.closed {
+		return
+	}
+	const message = "Could not start daemon sync"
+	select {
+	case b.progressCh <- models.ProgressInfo{Phase: "error", CollectionID: folder, Message: message}:
+	default:
+	}
+	select {
+	case b.syncEventsCh <- withDefaultFolderSyncScope(models.FolderSyncEvent{
+		Folder: folder, Phase: models.SyncPhaseError, Message: message, Error: message,
+	}):
+	default:
+	}
 }
 
 // ── Folders ───────────────────────────────────────────────────────────────────

@@ -350,7 +350,10 @@ func (s *Server) broadcastJSON(event string, v any) {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		// Headers are committed. Do not retry a mutation or log payload data.
+		logger.Warn("daemon could not write the JSON response")
+	}
 }
 
 // writeError writes a JSON error object.
@@ -1956,8 +1959,7 @@ func (s *Server) handleRunCleanupRules(w http.ResponseWriter, r *http.Request) {
 	for _, n := range results {
 		total += n
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"results": results, "total": total})
+	writeJSON(w, http.StatusOK, map[string]any{"results": results, "total": total})
 }
 
 // handleUpdateRawDraft exposes the optional provider update capability without
