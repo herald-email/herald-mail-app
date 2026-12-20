@@ -44,6 +44,10 @@ rm -f ~/.herald/conf.yaml
 
 If you used custom config files, remove those paths too.
 
+## Review recovery files
+
+Check the `<config>.migration/` directory beside each profile before removing it. This contains the protected rollback record and can include a full SQLite backup with private mail. Keep the original keychain or headless key available until you no longer need recovery. Include these files in your normal secure backup disposal process.
+
 ## Remove cache files
 
 Check `cache.database_path` in your config before deleting it. Generated cache files usually live under `~/.herald/cached/`.

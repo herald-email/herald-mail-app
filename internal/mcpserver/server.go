@@ -23,6 +23,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/cleanup"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/daemonapi"
+	"github.com/herald-email/herald-mail-app/internal/migration"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/retrieval"
 	rulesengine "github.com/herald-email/herald-mail-app/internal/rules"
@@ -236,10 +237,12 @@ func Run(commandName string, args []string) error {
 		return fmt.Errorf("failed to resolve config path: %w", err)
 	}
 
-	cfg, err := config.Load(expanded)
+	cfg, release, err := migration.Open(expanded)
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
+
+	defer release()
 
 	if err := cfg.CheckSharing("mcp"); err != nil {
 		return err

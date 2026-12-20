@@ -5,6 +5,27 @@ description: Reference for Herald YAML config fields, defaults, provider presets
 
 Herald reads YAML config from `~/.herald/conf.yaml` by default or from the path passed with `-config`. The first-run wizard and settings overlay write the same config shape, but account setup writes or applies account fields only after the selected mail and calendar provider validation passes.
 
+## Upgrade and recover a profile
+
+Stop older Herald clients, including the daemon, and keep a separate encrypted backup before upgrading. The first TUI, daemon, SSH or MCP launch migrates the selected profile automatically before connecting to mail. Demo, help, version and daemon management commands do not trigger migration.
+
+| Command | Result |
+| --- | --- |
+| `herald migrate --check` | Checks the readable profile, existing credential references, storage, configured cache header and any recovery record. Does not create lock files, open SQLite or contact a provider. |
+| `herald migrate --dry-run` | Shows the planned actions without writing anything or printing account or credential values. |
+| `herald migrate` | Creates a protected recovery record, upgrades and verifies the profile and any existing mail cache, or resumes after interruption. Repeating a completed upgrade leaves the backup intact. |
+| `herald migrate --rollback` | Restores the previous YAML and the original cache snapshot if safe. Stops when a client still holds the profile or later changes would be lost. |
+
+Add `-config /path/to/profile.yaml` to any command to select a different profile. Run each command as the same user, from the same working directory for relative cache paths. Stop every older client first because older binaries do not participate in the new locking protocol. Separate profiles need separate caches.
+
+Read-only checks cannot establish that a new secret can be written, that there is enough space to stage a full cache copy or that the entire database passes integrity checks. Allow room for the original, a backup and a temporary working copy. Check the OS keychain is unlocked or supply the same secret-manager key in `HERALD_TOKEN_STORE_KEY` for each headless process. Leave disk encryption and key provisioning to the host administrator.
+
+The private `<config>.migration/` directory contains an authenticated, encrypted profile recovery record in `state.json` and an owner-only SQLite snapshot when a cache already existed. The snapshot relies on the same [protected volume requirements](/security-privacy/) as the live cache. Keep recovery files, the profile at its original absolute path, any `.tokens` directory and the original credential store available. Recovery files may retain disconnected account data. Account removal and ordinary cache cleanup do not erase backups.
+
+**Rollback can restore older plaintext passwords or tokens.** Keep the restored file private. Rollback checks the profile, resolved credentials and the upgraded cache before replacing them. It refuses to discard newer mail, changed permissions or a cache now using a newly generated path. In that case preserve the current profile and recover from a separate backup. A rollback does not reverse remote mail operations or restore revoked provider access.
+
+If power is lost during rollback, rerun the rollback command. The next launch also finishes an interrupted restore and stops. Run the previous binary with the restored profile or explicitly use `herald migrate` to upgrade again. Review AI and MCP permissions in Settings. The upgrade never grants access or turns on a TCP listener from legacy bind or port settings.
+
 ## Core Example
 
 ```yaml

@@ -32,6 +32,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/imagefx"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/mcpserver"
+	"github.com/herald-email/herald-mail-app/internal/migration"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/notifications"
 	"github.com/herald-email/herald-mail-app/internal/printing"
@@ -367,15 +368,7 @@ func newWizardPreferencesSettings(existing *config.Config, configPath string, ex
 	})
 }
 
-// runDemo starts the app with synthetic data and no real IMAP connection.
-func runDemo(imageStyle string, imageMode app.PreviewImageMode, dryRun bool, demoKeys bool, demoMultiAccount bool, themeValue string, unsafeLogs bool, openDeepLink string, configPath string) {
-	if err := logger.Init(false, logger.WithUnsafeLogs(unsafeLogs)); err != nil && !errors.Is(err, storageguard.ErrUnverified) {
-		log.Fatalf("Failed to initialize logging: %v", err)
-	}
-	defer logger.Close()
-
-	logger.Info("Starting Herald in demo mode...")
-
+func newDemoModel(configPath string, demoMultiAccount, dryRun bool) *app.Model {
 	// Fake config — no real credentials needed
 	cfg := &config.Config{}
 	cfg.Credentials.Username = "demo@demo.local"
@@ -384,7 +377,9 @@ func runDemo(imageStyle string, imageMode app.PreviewImageMode, dryRun bool, dem
 	cfg.Sync.Background = false
 	cfg.Semantic.Enabled = false
 	cfg.AI.Provider = "disabled"
-	demoConfigPath := applyDemoConfigOverrides(cfg, configPath)
+	if source := applyDemoConfigOverrides(cfg, configPath); source != "" {
+		logger.Info("Demo loaded user preferences from %s", source)
+	}
 	logger.Info("Demo resource policy: offline fixtures only; no IMAP, SMTP, Ollama, or external HTTP connections are opened on startup")
 	logger.Info("Demo resource policy: sync listeners and background semantic indexing disabled; localhost image links start only while previewing embedded MIME images")
 
@@ -408,13 +403,27 @@ func runDemo(imageStyle string, imageMode app.PreviewImageMode, dryRun bool, dem
 
 	// Build the TUI model
 	model := app.New(demoBackend, mailer, cfg.Credentials.Username, classifier, dryRun)
+	// Keep demo settings in memory. An optional profile supplies preferences
+	// only, and even a fixed fallback filename could be an existing profile.
+	model.SetConfig(cfg)
+	return model
+}
+
+// runDemo starts the app with synthetic data and no real IMAP connection.
+func runDemo(imageStyle string, imageMode app.PreviewImageMode, dryRun bool, demoKeys bool, demoMultiAccount bool, themeValue string, unsafeLogs bool, openDeepLink string, configPath string) {
+	if err := logger.Init(false, logger.WithUnsafeLogs(unsafeLogs)); err != nil && !errors.Is(err, storageguard.ErrUnverified) {
+		log.Fatalf("Failed to initialize logging: %v", err)
+	}
+	defer logger.Close()
+
+	logger.Info("Starting Herald in demo mode...")
+
+	model := newDemoModel(configPath, demoMultiAccount, dryRun)
 	model.SetPreviewImageMode(imageMode)
 	if imageStyle != "" {
 		_ = model.SetPreviewImageStyle(imageStyle)
 	}
 	model.SetDemoKeyOverlay(demoKeys)
-	model.SetConfigPath(demoConfigPath)
-	model.SetConfig(cfg)
 	if strings.TrimSpace(openDeepLink) != "" {
 		if err := model.SetInitialDeepLink(openDeepLink); err != nil {
 			logger.Error("Invalid deep link: %v", err)
@@ -453,6 +462,7 @@ const (
 	rootCommandSync
 	rootCommandMCP
 	rootCommandSSH
+	rootCommandMigrate
 )
 
 type tuiFlagOptions struct {
@@ -503,6 +513,8 @@ func rootCommandFromArgs(args []string) (rootCommand, []string) {
 		return rootCommandTUI, nil
 	}
 	switch args[1] {
+	case "migrate":
+		return rootCommandMigrate, args[2:]
 	case "serve":
 		return rootCommandServe, args[2:]
 	case "status":
@@ -528,7 +540,7 @@ func daemonClient(command string, args []string) (*config.Config, *http.Client, 
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.Inspect(path)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -606,6 +618,11 @@ func Main() {
 	}
 	cmd, args := rootCommandFromArgs(os.Args)
 	switch cmd {
+	case rootCommandMigrate:
+		if code := runMigrate(args, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
 	case rootCommandServe:
 		runServe(args)
 		return
@@ -642,10 +659,12 @@ func runServe(args []string) {
 		log.Fatalf("Failed to resolve config path: %v", err)
 	}
 
-	cfg, err := config.Load(resolvedConfig)
+	cfg, release, err := migration.Open(resolvedConfig)
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+
+	defer release()
 
 	if err := daemon.WritePID(cfg.Daemon.PidFile); err != nil {
 		log.Fatalf("pidfile: %v", err)
@@ -768,6 +787,7 @@ func printRootHelp(w io.Writer, executable string, fs *flag.FlagSet) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintf(w, "  %s mcp     # Start the stdio MCP server (legacy wrapper: herald-mcp-server)\n", executable)
 	fmt.Fprintf(w, "  %s ssh     # Serve the Herald TUI over SSH (legacy wrapper: herald-ssh-server)\n", executable)
+	fmt.Fprintf(w, "  %s migrate # Upgrade or recover a profile (--check, --dry-run, --rollback)\n", executable)
 	fmt.Fprintf(w, "  %s serve   # Start the Herald daemon\n", executable)
 	fmt.Fprintf(w, "  %s status  # Show daemon status\n", executable)
 	fmt.Fprintf(w, "  %s stop    # Stop the running daemon\n", executable)
@@ -906,11 +926,12 @@ func runTUI() {
 	}
 
 	// Load configuration
-	cfg, err := config.Load(resolvedConfig)
+	cfg, release, err := migration.Open(resolvedConfig)
 	if err != nil {
 		logger.Error("Failed to load config: %v", err)
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	defer release()
 	cachePath, err := config.EnsureCacheDatabasePath(resolvedConfig, cfg)
 	if err != nil {
 		logger.Error("Failed to resolve cache database path: %v", err)
@@ -1056,23 +1077,22 @@ func runTUI() {
 }
 
 func applyDemoConfigOverrides(cfg *config.Config, configPath string) string {
-	const demoConfigPath = "demo-config.yaml"
 	if cfg == nil {
-		return demoConfigPath
+		return ""
 	}
 	configPath = strings.TrimSpace(configPath)
 	if configPath == "" || configPath == "~/.herald/conf.yaml" {
-		return demoConfigPath
+		return ""
 	}
 	resolved, err := config.ExpandPath(configPath)
 	if err != nil {
 		logger.Warn("Demo config path failed: %v", err)
-		return demoConfigPath
+		return ""
 	}
-	loaded, err := config.Load(resolved)
+	loaded, err := config.Inspect(resolved)
 	if err != nil {
 		logger.Warn("Demo config failed to load; using demo defaults: %v", err)
-		return demoConfigPath
+		return ""
 	}
 	cfg.Keyboard = loaded.Keyboard
 	cfg.Theme = loaded.Theme
@@ -1082,7 +1102,6 @@ func applyDemoConfigOverrides(cfg *config.Config, configPath string) string {
 	if strings.TrimSpace(loaded.Vendor) != "" {
 		cfg.Vendor = loaded.Vendor
 	}
-	logger.Info("Demo loaded user preferences from %s", resolved)
 	return resolved
 }
 

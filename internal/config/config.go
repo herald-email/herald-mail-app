@@ -678,15 +678,27 @@ func EnsureCacheDatabasePath(configPath string, c *Config) (string, error) {
 		return expanded, nil
 	}
 
+	candidate, err := DefaultCacheCandidate(configPath)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(candidate), 0700); err != nil {
+		return "", fmt.Errorf("failed to create cache directory: %w", err)
+	}
+	c.Cache.DatabasePath = candidate
+	if err := c.Save(configPath); err != nil {
+		return "", fmt.Errorf("failed to persist generated cache path: %w", err)
+	}
+	return candidate, nil
+}
+
+// DefaultCacheCandidate chooses an unused per-profile path without creating it.
+func DefaultCacheCandidate(configPath string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("could not determine home directory: %w", err)
 	}
 	cacheDir := filepath.Join(home, ".herald", "cached")
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return "", fmt.Errorf("failed to create cache directory: %w", err)
-	}
-
 	stem := sanitizeCacheStem(strings.TrimSuffix(filepath.Base(configPath), filepath.Ext(configPath)))
 	candidate := filepath.Join(cacheDir, stem+".db")
 	exists, err := fileExists(candidate)
@@ -700,10 +712,6 @@ func EnsureCacheDatabasePath(configPath string, c *Config) (string, error) {
 		}
 	}
 
-	c.Cache.DatabasePath = candidate
-	if err := c.Save(configPath); err != nil {
-		return "", fmt.Errorf("failed to persist generated cache path: %w", err)
-	}
 	return candidate, nil
 }
 
@@ -950,76 +958,118 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-// Load reads and parses the configuration file
+// Load retains legacy credential migration for existing library callers.
+// Application entry points first acquire a profile lease through migration.Open.
 func Load(configPath string) (*Config, error) {
-	if err := storageguard.Check(configPath); err != nil {
-		return nil, err
-	}
-	// Check file permissions for security
 	if err := checkFilePermissions(configPath); err != nil {
 		return nil, fmt.Errorf("config file permission check failed: %w", err)
+	}
+	cfg, legacy, err := readProfile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if legacy {
+		if err := cfg.Save(configPath); err != nil {
+			return nil, fmt.Errorf("credential migration: %w", err)
+		}
+	} else if len(cfg.PendingServiceCleanup) > 0 {
+		cfg.retryServiceCleanup(configPath)
+	}
+	return cfg, nil
+}
+
+// Inspect validates and resolves existing references without saving credentials,
+// retrying cleanup, running password commands or contacting providers.
+func Inspect(configPath string) (*Config, error) {
+	cfg, _, err := readProfile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("cannot inspect profile: check storage protection, configuration and credential access")
+	}
+	return cfg, nil
+}
+
+// NeedsMigration recognizes an imported legacy profile even when a previous
+// configuration at the same path already completed migration.
+func NeedsMigration(path string) (bool, error) {
+	_, legacy, err := readProfile(path)
+	return legacy, err
+}
+
+// LoadCurrent never migrates inline secrets. If the file was replaced between
+// admission and load, the next open has to back up the new profile first.
+func LoadCurrent(path string) (*Config, error) {
+	c, legacy, err := readProfile(path)
+	if err != nil {
+		return nil, err
+	}
+	if legacy {
+		return nil, fmt.Errorf("profile needs credential migration")
+	}
+	if len(c.PendingServiceCleanup) > 0 {
+		c.retryServiceCleanup(path)
+	}
+	return c, nil
+}
+
+func readProfile(configPath string) (*Config, bool, error) {
+	if err := storageguard.Check(configPath); err != nil {
+		return nil, false, err
 	}
 
 	// Read the config file
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
+		return nil, false, fmt.Errorf("failed to read config file: %w", err)
 	}
+	return decodeProfile(configPath, data)
+}
 
-	// Parse YAML
+func decodeProfile(configPath string, data []byte) (*Config, bool, error) {
 	var config Config
 	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
+		return nil, false, fmt.Errorf("failed to parse config file: %w", err)
 	}
-
 	// Check configured destinations before migrating credentials or opening
 	// a provider. Cache and memory operations also recheck their actual paths.
 	if config.Cache.DatabasePath != "" && config.Cache.DatabasePath != ":memory:" {
 		db, err := ExpandPath(config.Cache.DatabasePath)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := storageguard.Check(db); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	legacyTokens, err := config.hydrateTokens(configPath)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	config.ApplyVendorPreset()
 	config.applyDefaults()
 	if config.Memories.Enabled {
 		dir, err := config.EffectiveMemoryDirectory()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := storageguard.Check(dir); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	legacyServices, err := config.hydrateServices(configPath)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// Validate required fields
 	if err := config.validate(); err != nil {
-		return nil, fmt.Errorf("config validation failed: %w", err)
+		return nil, false, fmt.Errorf("config validation failed: %w", err)
 	}
 
 	config.googleBase = config.googleVersions()
 	config.sharingPath = configPath
 	config.sharingBase = config.Sharing
 	config.sharingScope = config.SharingFingerprint("ai")
-	if legacyTokens || legacyServices {
-		if err := config.Save(configPath); err != nil {
-			return nil, fmt.Errorf("credential migration: %w", err)
-		}
-	} else if len(config.PendingServiceCleanup) > 0 {
-		config.retryServiceCleanup(configPath)
-	}
-	return &config, nil
+	return &config, legacyTokens || legacyServices, nil
 }
 
 // validate checks that all required configuration fields are present

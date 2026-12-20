@@ -28,6 +28,7 @@ import (
 	demodata "github.com/herald-email/herald-mail-app/internal/demo"
 	"github.com/herald-email/herald-mail-app/internal/imagefx"
 	"github.com/herald-email/herald-mail-app/internal/logger"
+	"github.com/herald-email/herald-mail-app/internal/migration"
 	"github.com/herald-email/herald-mail-app/internal/printing"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
 	"github.com/herald-email/herald-mail-app/internal/storageguard"
@@ -74,7 +75,7 @@ func Run(commandName string, args []string) error {
 	}
 	defer logger.Close()
 
-	resolvedConfig := "demo-config.yaml"
+	var resolvedConfig string
 	cfg := &config.Config{}
 	cfg.Credentials.Username = "demo@demo.local"
 	cfg.Sync.Interval = 60
@@ -88,10 +89,12 @@ func Run(commandName string, args []string) error {
 			return fmt.Errorf("failed to resolve config path: %w", err)
 		}
 
-		cfg, err = config.Load(resolvedConfig)
+		var release func()
+		cfg, release, err = migration.Open(resolvedConfig)
 		if err != nil {
 			return fmt.Errorf("failed to load config: %w", err)
 		}
+		defer release()
 		if _, err := config.EnsureCacheDatabasePath(resolvedConfig, cfg); err != nil {
 			return fmt.Errorf("failed to resolve cache path: %w", err)
 		}
@@ -234,7 +237,9 @@ func newSessionModel(s ssh.Session, opts sshServerOptions) (tea.Model, []tea.Pro
 	m.SetTerminalLinkBrowserFallbackEnabled(false)
 	m.SetPreviewPrinter(printing.UnsupportedPrinter{Reason: "SSH remote session"})
 	m.SetPreviewImageMode(opts.ImageMode)
-	m.SetConfigPath(opts.ResolvedConfig)
+	if !opts.DemoMode {
+		m.SetConfigPath(opts.ResolvedConfig)
+	}
 	m.SetConfig(opts.Config)
 	if opts.ImageStyle != "" {
 		_ = m.SetPreviewImageStyle(opts.ImageStyle)

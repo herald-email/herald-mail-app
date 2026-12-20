@@ -201,8 +201,7 @@ func (c *Cache) initDB() error {
 
 	// Triggers to keep FTS index in sync with emails table — only when FTS5 is available.
 	if ftsAvailable {
-		c.dropFTSTriggers()
-		for _, trigSQL := range []string{
+		triggers := []string{
 			`CREATE TRIGGER emails_ai AFTER INSERT ON emails BEGIN
 				INSERT INTO emails_fts(rowid, sender, subject, body_text, source_id, account_id, local_id)
 				VALUES (new.rowid, new.sender, new.subject, new.body_text, new.source_id, new.account_id, new.local_id);
@@ -217,9 +216,21 @@ func (c *Cache) initDB() error {
 				INSERT INTO emails_fts(rowid, sender, subject, body_text, source_id, account_id, local_id)
 				VALUES (new.rowid, new.sender, new.subject, new.body_text, new.source_id, new.account_id, new.local_id);
 			END`,
-		} {
-			if _, err := c.db.Exec(trigSQL); err != nil {
-				logger.Debug("FTS trigger creation: %v", err)
+		}
+		// Replacing unchanged triggers on every open rewrites the database
+		// and prevents a clean profile rollback after an ordinary restart.
+		var current int
+		err := c.db.QueryRow(`SELECT count(*) FROM sqlite_master
+			WHERE type='trigger' AND sql IN (?,?,?)`, triggers[0], triggers[1], triggers[2]).Scan(&current)
+		if err != nil {
+			return err
+		}
+		if current != len(triggers) {
+			c.dropFTSTriggers()
+			for _, trigSQL := range triggers {
+				if _, err := c.db.Exec(trigSQL); err != nil {
+					logger.Debug("FTS trigger creation: %v", err)
+				}
 			}
 		}
 		if ftsNeedsRebuild {

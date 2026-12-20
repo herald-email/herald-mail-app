@@ -11,7 +11,7 @@ required = {
     "docs/src/content/docs/advanced/mcp.md": ["mcp_approval_command", "Unix socket", "read"],
     "docs/src/content/docs/advanced/ssh-mode.md": ["-daemon auto"],
     "docs/src/content/docs/advanced/daemon.md": ["daemon.tcp", "Unix socket", "bearer"],
-    "docs/src/content/docs/reference/config.md": ["service_ref", "daemon.tcp", "mcp_approval_command"],
+    "docs/src/content/docs/reference/config.md": ["service_ref", "daemon.tcp", "mcp_approval_command", "herald migrate --check", "herald migrate --dry-run", "herald migrate --rollback", ".migration/"],
     "engineering/security/GOOGLE_DATA_CONTROLS.md": ["mcp_approval_command", "service_ref", "background"],
 }
 errors = []

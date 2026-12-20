@@ -323,7 +323,17 @@ selection, then press `m` again to restore Herald's mouse capture.
 
 ## Upgrading a private profile
 
-Stop older clients and back up the profile securely before upgrading. Herald checks that mailbox storage is on a protected volume. [Storage protection](engineering/STORAGE_PROTECTION.md) covers moving the cache and checking the new volume.
+Stop older clients and keep a separate secure backup before upgrading. The first TUI, daemon, SSH or MCP launch upgrades the selected profile before opening mail. Herald verifies storage, saves a protected recovery record and snapshots an existing SQLite cache. [Storage protection](engineering/STORAGE_PROTECTION.md) covers moving a cache and checking a volume.
+
+For a controlled upgrade, run these commands with the same `-config` path and credential store as your clients. The first two are read-only.
+
+```sh
+herald migrate --check
+herald migrate --dry-run
+herald migrate
+```
+
+If an upgrade stops, restart Herald or repeat `herald migrate`. To return to an unchanged earlier profile, stop every client and run `herald migrate --rollback`. **The previous YAML can contain inline passwords and tokens.** After rollback, the new version waits for explicit `herald migrate` before reopening the profile. See [recovery and rollback limits](docs/src/content/docs/reference/config.md#upgrade-and-recover-a-profile).
 
 On first load, Herald moves inline Google tokens, service passwords and AI keys into the OS credential store. Headless installations need a stable secret-manager key in `HERALD_TOKEN_STORE_KEY`. Existing password commands still run only at authentication. [Credential and sharing controls](engineering/security/GOOGLE_DATA_CONTROLS.md) covers recovery and permission changes.
 

@@ -657,3 +657,9 @@ An optional MailLabelBackend capability retrieves current user-label memberships
 
 - [x] Route label reads and mutations through LocalBackend and MultiBackend to the owning source; the synthetic demo implements the same contract.
 - [x] Keep user-label changes separate from MoveEmail, AI classifications and system labels such as INBOX, UNREAD and STARRED. Unsupported transports expose a bounded explanation; label creation/rename/deletion controls are not advertised.
+
+## Private profile migration
+
+The migration coordinator runs before the first writable configuration load in each application entry point. It separates read-only inspection from protected backup, upgrade, verification and explicit recovery so normal startup can resume interrupted work.
+
+- [x] Serialize profile transitions across processes, keep credential protection in the configuration package and use SQLite-aware cache recovery. Validate the existing account and sharing boundaries before admitting clients.

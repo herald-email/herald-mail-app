@@ -152,9 +152,17 @@ func readStoredPair(path, ref string) (tokenPair, error) {
 }
 
 func (c *Config) protectedCopy(path string) (*Config, error) {
+	return c.protectOAuthCopy(path, false)
+}
+
+func (c *Config) protectOAuthCopy(path string, preserveExisting bool) (*Config, error) {
 	copy := *c
 	copy.Sources = append([]SourceConfig(nil), c.Sources...)
 	protect := func(identity string, access, refresh, ref *string) error {
+		if preserveExisting && *ref != "" {
+			*access, *refresh = "", ""
+			return nil
+		}
 		if *access == "" && *refresh == "" {
 			*ref = ""
 			return nil

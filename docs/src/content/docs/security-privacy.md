@@ -15,6 +15,8 @@ Default config:
 ~/.herald/conf.yaml
 ```
 
+On first launch, Herald saves a protected [migration and rollback record](/reference/config/#upgrade-and-recover-a-profile) in `<config>.migration/`. Its encrypted profile copy and private SQLite snapshot can retain older account data. Keep the directory on protected storage and include it in backup retention and disposal decisions.
+
 Herald moves Google tokens, service passwords and AI keys from older profiles to the OS credential store on first successful load. A headless host can use the same stable, secret-manager supplied `HERALD_TOKEN_STORE_KEY` in each process. Use a random base64-encoded 32-byte key and protect it separately from the encrypted `.tokens` directory. Keep `password.command` free of literal secrets. An unavailable store stops migration and leaves the old file in place. Protect any older copies.
 
 The YAML file still contains account names, endpoints, paths, commands and credential references. Keep it private.

@@ -3122,3 +3122,13 @@ Use two sessions and a synthetic profile. Confirm that access stays within the r
 - [ ] Add a second account or change the provider URL. Verify earlier approvals no longer cover the new scope. Remove one service and verify the retained account still works.
 - [ ] Enable MCP actions with a private synthetic reviewer. Check denial, one successful approved operation and revocation while waiting.
 - [ ] Use the same profile for the daemon, SSH and MCP. Confirm unauthenticated status, events and writes fail and approved clients work over the private socket.
+
+## TC-SEC-MIG — First launch and profile recovery
+
+Use synthetic profiles from older releases, temporary credential storage and a local mail fixture. Validate that the first real startup can finish an upgrade without silently expanding access.
+
+- [x] Compare the entire profile before and after `herald migrate --check` and `--dry-run`. Neither command writes files, starts a provider or prints secret values.
+- [x] Start a real profile using the TUI, SSH, daemon or MCP. Confirm that migration precedes credential and cache writes, that persisted mail survives and that subsequent starts do not repeat migration.
+- [x] Interrupt migration before and after the configuration change. Restart and check that a single recoverable original remains and credentials work.
+- [x] Exercise explicit rollback, including a changed or damaged backup and later consent changes. Verify no later changes are silently lost and no sharing grant is resurrected.
+- [x] Keep new-profile setup, demo, version, help and the minimum-size guard working without migration side effects.

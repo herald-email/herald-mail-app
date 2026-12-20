@@ -34,39 +34,15 @@ func prepareCache(path string) error {
 	if path == ":memory:" {
 		return nil
 	}
-	// The configured cache is a filesystem path. A URI or DSN can cause
-	// SQLite to open a different path from the one verified below.
-	if path == "" || strings.HasPrefix(path, "file:") || strings.ContainsAny(path, "?\x00") {
-		return errors.New("cache requires a file path without SQLite URI options")
-	}
-	if err := storageguard.Check(path); err != nil {
+	files, err := inspectCacheFiles(path)
+	if err != nil {
 		return err
 	}
-	if err := storageguard.Check(filepath.Dir(path)); err != nil {
-		return err
-	}
-	var existing []string
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		file := path + suffix
-		info, err := os.Lstat(file)
-		if errors.Is(err, os.ErrNotExist) {
+	for _, file := range files {
+		if file.info.Mode().Perm()&0o077 == 0 {
 			continue
 		}
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("expected a regular cache file: %s", file)
-		}
-		if err := storageguard.Check(file); err != nil {
-			return err
-		}
-		if info.Mode().Perm()&0o077 != 0 {
-			existing = append(existing, file)
-		}
-	}
-	for _, file := range existing {
-		if err := os.Chmod(file, 0o600); err != nil {
+		if err := os.Chmod(file.path, 0o600); err != nil {
 			return fmt.Errorf("secure cache file: %w", err)
 		}
 	}
@@ -80,4 +56,44 @@ func prepareCache(path string) error {
 		return err
 	}
 	return f.Close()
+}
+
+type cacheFile struct {
+	path string
+	info os.FileInfo
+}
+
+// Inspect the full file set before opening SQLite or changing permissions.
+func inspectCacheFiles(path string) ([]cacheFile, error) {
+	// The configured cache is a filesystem path. A URI or DSN can cause
+	// SQLite to open a different path from the one verified below.
+	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") || strings.ContainsAny(path, "?\x00") {
+		return nil, errors.New("cache requires a file path without SQLite URI options")
+	}
+	if err := storageguard.Check(path); err != nil {
+		return nil, err
+	}
+	if err := storageguard.Check(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	var existing []cacheFile
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		file := path + suffix
+		info, err := os.Lstat(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("expected a regular cache file: %s", file)
+		}
+		if err := storageguard.Check(file); err != nil {
+			return nil, err
+		}
+		existing = append(existing, cacheFile{file, info})
+	}
+
+	return existing, nil
 }

@@ -1105,3 +1105,9 @@ Mail provider labels represent multiple mailbox memberships independently of AI 
 
 - [x] Show provider label memberships in a dedicated picker with filtering and multiple toggles, distinct from AI tags.
 - [x] Apply user-label deltas through scoped Gmail/local/multi-account backends, with unsupported-provider feedback and no implicit move.
+
+## Automatic private profile upgrades
+
+Existing users should be able to upgrade before the first mailbox connection and recover safely if setup stops halfway.
+
+- [x] Check or preview the upgrade without writes, migrate automatically or via the CLI, and roll back an unchanged upgraded profile from a protected backup.
