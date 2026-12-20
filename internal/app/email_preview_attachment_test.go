@@ -25,50 +25,77 @@ func TestRenderEmailPreview_AttachmentsHaveDividerAndBodyGap(t *testing.T) {
 	m.timeline.body = &models.EmailBody{
 		TextPlain: "Body starts here.\n\nSecond paragraph.",
 		Attachments: []models.Attachment{
+			{Filename: "invoice.pdf", MIMEType: "application/pdf", Size: 1024},
 			{Filename: "report.pdf", MIMEType: "application/pdf", Size: 2048},
 		},
 	}
 
-	raw := m.renderEmailPreview()
-	rendered := stripANSI(raw)
-	lines := strings.Split(rendered, "\n")
-
-	dividerIdx := indexLineContaining(lines, "Attachments ( [ and ] for selection, s for save )")
-	if dividerIdx < 0 {
-		t.Fatalf("expected attachment divider label, got:\n%s", rendered)
-	}
-	attachIdx := indexLineContaining(lines, "[attach] report.pdf")
-	if attachIdx < 0 {
-		t.Fatalf("expected attachment row, got:\n%s", rendered)
-	}
-	bodyIdx := indexLineContaining(lines, "Body starts here")
-	if bodyIdx < 0 {
-		t.Fatalf("expected body content, got:\n%s", rendered)
-	}
-	if dividerIdx != attachIdx+1 {
-		t.Fatalf("attachment divider should be directly below attachment rows, divider=%d attach=%d:\n%s", dividerIdx, attachIdx, rendered)
-	}
-	if bodyIdx < dividerIdx+2 {
-		t.Fatalf("expected a blank content row between divider and body, divider=%d body=%d:\n%s", dividerIdx, bodyIdx, rendered)
-	}
-
-	rawDivider := rawLineContaining(raw, "Attachments ( [ and ] for selection, s for save )")
-	for _, muted := range []string{"\x1b[2m", "\x1b[90m"} {
-		if strings.Contains(rawDivider, muted) {
-			t.Fatalf("attachment divider should render bright like the header rule, got raw line %q", rawDivider)
+	m.theme = ThemeByName("sonokai-signal")
+	for _, full := range []bool{false, true} {
+		m.timeline.fullScreen = full
+		render := m.renderEmailPreview
+		if full {
+			render = m.renderFullScreenEmail
+		}
+		raw := render()
+		lines := strings.Split(stripANSI(raw), "\n")
+		title := indexLineContaining(lines, "Attachments (2)")
+		last := indexLineContaining(lines, "report.pdf")
+		body := indexLineContaining(lines, "Body starts here")
+		if title < 0 || last != title+2 || body < last+2 || !strings.Contains(lines[last+1], "──────") {
+			t.Errorf("full=%v: expected a titled list and lower rule before the body: %q", full, lines[:min(10, len(lines))])
+			continue
+		}
+		if !full && body < last+3 {
+			t.Error("wide split lost the gap between the rule and the message")
+		}
+		for _, word := range []string{"Attachments (2)", "invoice.pdf", "report.pdf", "save"} {
+			line := rawLineContaining(raw, word)
+			if line == stripANSI(line) {
+				t.Errorf("full=%v: %s needs visible styling", full, word)
+			}
 		}
 	}
 }
 
-func TestPreviewAttachmentDivider_UsesRuleGlyphsAtNarrowSplitWidth(t *testing.T) {
-	line := previewAttachmentDivider(37)
-	if ansi.StringWidth(line) > 37 {
-		t.Fatalf("divider width = %d, want <= 37: %q", ansi.StringWidth(line), line)
-	}
-	for _, want := range []string{"─", "Attachments", "[/]", "s"} {
-		if !strings.Contains(line, want) {
-			t.Fatalf("expected compact divider to include %q, got %q", want, line)
+func TestReaderFileControlsFollowFocus(t *testing.T) {
+	m := makeSizedModel(t, 80, 24)
+	m.activeTab = tabTimeline
+	m.theme = ThemeByName("sonokai-signal")
+	m.timeline.selectedEmail = &models.EmailData{MessageID: "files"}
+	m.timeline.bodyMessageID = "files"
+	m.timeline.body = &models.EmailBody{Attachments: []models.Attachment{{Filename: "一.pdf"}, {Filename: "two.txt"}}}
+	check := func(want, absent string) {
+		t.Helper()
+		lines := m.timelineAttachmentLines(35, false)
+		if len(lines) == 0 {
+			t.Fatal("missing attachments")
 		}
+		heading := ansi.Strip(lines[0])
+		if !strings.Contains(heading, want) || strings.Contains(heading, absent) || !strings.Contains(ansi.Strip(lines[len(lines)-1]), "──────") {
+			t.Errorf("want %q, no %q and a bottom rule, got %q", want, absent, ansi.Strip(strings.Join(lines, "\n")))
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > 35 || strings.Contains(line, "\n") {
+				t.Fatalf("wrapped row %q", line)
+			}
+		}
+	}
+	m.focusedPanel = panelTimeline
+	check("Tab", "save")
+	m.focusedPanel = panelPreview
+	check("[/]", "Tab")
+	m.timeline.body.Attachments = m.timeline.body.Attachments[:1]
+	check("save", "[/]")
+	m.currentFolder = virtualFolderAllMailOnly
+	check("read only", "save")
+	m.currentFolder = "INBOX"
+	m.timeline.attachmentSavePrompt = true
+	check("cancel", "[/]")
+	m.timeline.attachmentSavePrompt = false
+	m.timeline.body.Attachments = nil
+	if lines := m.timelineAttachmentLines(35, false); len(lines) > 0 {
+		t.Errorf("unexpected empty file block: %v", lines)
 	}
 }
 

@@ -419,7 +419,7 @@ Replies and forwards preserve original formatting, inline images, and attachment
 		`Step 3 gives you a safe attachment message to practice with.
 
 Try now
-- Open this preview and look for the attachment list below the message body.
+- Look for Attachments above the message. If the list has focus, press Tab to read.
 - Use [ and ] to move between attachments.
 - Press s to save the selected attachment.
 - In the Save to prompt, choose a path such as /tmp/herald-demo-attachment.txt.

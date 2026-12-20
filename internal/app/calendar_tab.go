@@ -3395,6 +3395,9 @@ func (m *Model) renderCalendarEventDetail(width, height int, full bool) string {
 }
 
 func (m *Model) calendarEditFooterHint(state calendarEventEditState) string {
+	if state.PickerMode != calendarEditPickerNone || (state.Field == calendarEditFieldAttendees && len(state.ContactSuggestions) > 0) {
+		return m.calendarEditorHints()
+	}
 	hint := "tab/shift+tab: fields & sections · ctrl+s: save · esc: cancel"
 	if !state.Create {
 		hint += " · ctrl+d: delete"
@@ -3918,8 +3921,14 @@ func (m *Model) renderCalendarEditValidationStatus(width int) string {
 	if strings.TrimSpace(state.Error) != "" {
 		return m.theme.Severity.Error.Style().Render(calendarFit("Validation: "+state.Error, width))
 	}
-	if _, err := state.Draft.Apply(state.Base); err != nil {
+	event, err := state.Draft.Apply(state.Base)
+	if err != nil {
 		return m.theme.Severity.Warning.Style().Render(calendarFit("Warning: "+err.Error(), width))
+	}
+	if !state.Saving {
+		if conflict := m.calendarEditOverlap(event); conflict != "" {
+			return m.theme.Severity.Warning.Style().Render(calendarFit("Can save · "+conflict, width))
+		}
 	}
 	status := "✓ No validation issues"
 	if state.Dirty {
@@ -3946,7 +3955,15 @@ func (m *Model) calendarEditConflictSummary() string {
 	if event.Start.IsZero() {
 		return "No scheduled time"
 	}
+	if conflict := m.calendarEditOverlap(event); conflict != "" {
+		return conflict
+	}
+	return "No conflicts"
+}
+
+func (m *Model) calendarEditOverlap(event models.CalendarEvent) string {
 	event.Ref = event.Ref.WithDefaults()
+	first, count := "", 0
 	eventEnd := event.End
 	if eventEnd.IsZero() {
 		eventEnd = event.Start
@@ -3964,10 +3981,22 @@ func (m *Model) calendarEditConflictSummary() string {
 			existingEnd = existing.Start
 		}
 		if event.Start.Before(existingEnd) && existing.Start.Before(eventEnd) {
-			return existing.Title + " overlaps"
+			if count == 0 {
+				first = strings.TrimSpace(existing.Title)
+				if first == "" {
+					first = "Untitled event"
+				}
+			}
+			count++
 		}
 	}
-	return "No conflicts"
+	if count == 0 {
+		return ""
+	}
+	if count > 1 {
+		return fmt.Sprintf("Overlaps %s and %d more", first, count-1)
+	}
+	return "Overlaps " + first
 }
 
 func calendarEditRecurrencePreview(draft models.CalendarEventEditDraft) string {

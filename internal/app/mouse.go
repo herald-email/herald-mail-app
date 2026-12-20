@@ -619,7 +619,7 @@ func (m *Model) contactsDetailMouseRect(plan LayoutPlan, top int) mouseRect {
 
 func (m *Model) handleContactsMouse(msg tea.Mouse, plan LayoutPlan, top int) (tea.Model, tea.Cmd, bool) {
 	rect := m.contactsDetailMouseRect(plan, top)
-	if !rect.contains(msg.X, msg.Y) {
+	if (m.contactDetail == nil && m.contactPreviewEmail == nil) || !rect.contains(msg.X, msg.Y) {
 		return m, nil, false
 	}
 	m.contactFocusPanel = 1

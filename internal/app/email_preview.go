@@ -117,7 +117,7 @@ func newPreviewHeaderStylesForTheme(theme Theme, active bool) previewHeaderStyle
 }
 
 func renderPreviewHeaderLine(label, value string, innerW int, styles previewHeaderStyles, valueStyle lipgloss.Style) string {
-	line := truncate(label+" "+value, innerW)
+	line := truncateVisual(label+" "+value, innerW)
 	return stylePreviewHeaderLine(line, label, styles, valueStyle)
 }
 
@@ -155,59 +155,75 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 
 	styles := newPreviewHeaderStylesForTheme(theme, active)
 	var lines []string
+	compact := innerW < 52
 	if email.IsDraft {
 		lines = append(lines, renderPreviewHeaderLine("State:", draftStateText(email), innerW, styles, styles.action))
 	}
-	if email.IsStarred {
-		lines = append(lines, renderPreviewHeaderLine("Starred:", "Yes", innerW, styles, theme.Severity.Warning.Style().Bold(true)))
-	}
-	lines = append(lines, renderPreviewHeaderLine("From:", email.Sender, innerW, styles, styles.from))
+	lines = append(lines, renderPreviewHeaderLine("From:", mailHeaderText(email.Sender), innerW, styles, styles.from))
 	if body != nil {
-		if to := strings.TrimSpace(body.To); to != "" {
-			lines = append(lines, renderPreviewHeaderWrapped("To:", to, innerW, styles, styles.from)...)
-		}
-		if cc := strings.TrimSpace(body.CC); cc != "" {
-			lines = append(lines, renderPreviewHeaderWrapped("Cc:", cc, innerW, styles, styles.from)...)
+		for _, field := range [][2]string{{"To:", body.To}, {"Cc:", body.CC}} {
+			value := mailHeaderText(field[1])
+			if value == "" {
+				continue
+			}
+			if compact {
+				lines = append(lines, renderPreviewHeaderLine(field[0], value, innerW, styles, styles.from))
+			} else {
+				lines = append(lines, renderPreviewHeaderWrapped(field[0], value, innerW, styles, styles.from)...)
+			}
 		}
 	}
-	lines = append(lines,
-		renderPreviewHeaderLine("Date:", formatPreviewHeaderDate(email.Date), innerW, styles, styles.date),
-		renderPreviewHeaderLine("Subj:", email.Subject, innerW, styles, styles.subj),
-	)
-	lines = append(lines, renderPreviewHeaderWrapped("AI tags:", previewTagText(category), innerW, styles, styles.tag)...)
-	lines = append(lines, renderPreviewHeaderWrapped("Actions:", previewActionText(hasUnsubscribe, calendarBodyHasInvitation(body)), innerW, styles, styles.action)...)
+	date := formatPreviewHeaderDate(email.Date)
+	if compact && !email.Date.IsZero() {
+		date = email.Date.Local().Format("Jan 2 3:04 PM")
+	}
+	lines = append(lines, renderPreviewHeaderLine("Date:", date, innerW, styles, styles.date))
+	// Share a row where labels fit, without dropping content on a tight split.
+	appendField := func(line string) {
+		last := len(lines) - 1
+		if ansi.StringWidth(lines[last])+2+ansi.StringWidth(line) <= innerW {
+			lines[last] += "  " + line
+		} else {
+			lines = append(lines, line)
+		}
+	}
+	if email.IsStarred {
+		appendField(renderPreviewHeaderLine("Starred:", "Yes", innerW, styles, theme.Severity.Warning.Style().Bold(true)))
+	}
+	subject := mailHeaderText(email.Subject)
+	if compact && ansi.StringWidth("Subj: "+subject) > innerW {
+		// Let a typical subject finish on a second line without pushing the
+		// body off-screen. Long headers can still use the wider full reader.
+		wrapped := strings.Split(ansi.Wrap("Subj: "+subject, innerW, ""), "\n")
+		lines = append(lines, stylePreviewHeaderLine(wrapped[0], "Subj:", styles, styles.subj))
+		if len(wrapped) > 1 {
+			lines = append(lines, styles.subj.Render(truncateVisual(strings.Join(wrapped[1:], " "), innerW)))
+		}
+	} else {
+		lines = append(lines, renderPreviewHeaderLine("Subj:", subject, innerW, styles, styles.subj))
+	}
+	metadataStart := len(lines)
+	if !compact || strings.TrimSpace(category) != "" {
+		lines = append(lines, renderPreviewHeaderWrapped("AI tags:", previewTagText(category), innerW, styles, styles.tag)...)
+	}
+	if hasUnsubscribe || calendarBodyHasInvitation(body) || !compact {
+		actions := renderPreviewHeaderWrapped("Actions:", previewActionText(hasUnsubscribe, calendarBodyHasInvitation(body)), innerW, styles, styles.action)
+		if len(actions) == 1 && len(lines) > metadataStart {
+			appendField(actions[0])
+		} else {
+			lines = append(lines, actions...)
+		}
+	}
 	if strings.TrimSpace(loadTag) != "" {
-		lines = append(lines, renderPreviewHeaderLine("Load:", loadTag, innerW, styles, styles.date))
+		load := renderPreviewHeaderLine("Load:", loadTag, innerW, styles, styles.date)
+		if len(lines) > metadataStart {
+			appendField(load)
+		} else {
+			lines = append(lines, load)
+		}
 	}
 	lines = append(lines, strings.Repeat("─", innerW))
 	return lines
-}
-
-func previewAttachmentDivider(innerW int) string {
-	if innerW <= 0 {
-		return ""
-	}
-	labels := []string{
-		"Attachments ( [ and ] for selection, s for save )",
-		"Attachments ([/]: select, s: save)",
-		"Attachments ([/]: sel, s: save)",
-	}
-	label := labels[len(labels)-1]
-	for _, candidate := range labels {
-		if ansi.StringWidth(" "+candidate+" ") < innerW {
-			label = candidate
-			break
-		}
-	}
-	title := " " + label + " "
-	titleW := ansi.StringWidth(title)
-	if titleW >= innerW {
-		return truncateVisual(label, innerW)
-	}
-	fill := innerW - titleW
-	left := fill / 2
-	right := fill - left
-	return strings.Repeat("─", left) + title + strings.Repeat("─", right)
 }
 
 func sameTimelineMessage(a, b *models.EmailData) bool {
@@ -340,20 +356,7 @@ func (m *Model) renderEmailPreviewFrame() emailPreviewRender {
 	// Header block
 	email := m.timeline.selectedEmail
 	bodyMatchesSelected := email != nil && m.timeline.bodyMessageID == email.MessageID
-	category := ""
-	if email != nil {
-		category = m.previewCategory(email.MessageID)
-	}
-	var headerBody *models.EmailBody
-	if bodyMatchesSelected {
-		headerBody = m.timeline.body
-	}
-	loadTag := ""
-	if email != nil {
-		loadTag = previewLoadTag(m.timeline.previewLoad, email.MessageID)
-	}
-	headerLines := renderPreviewHeaderLinesWithTheme(m.theme, email, headerBody, category, bodyMatchesSelected && previewHasUnsubscribe(m.timeline.body), loadTag, innerW, headerActive)
-	headerRows := selectableRowsFromRendered(headerLines)
+	headerRows := m.timelinePreviewHeaderRows(innerW, headerActive)
 	renderedHeaderLines := renderPreviewSelectableRows(m.theme, headerRows, previewSelectionTimeline, m.previewSelection, 0)
 	selectionRowOffset := len(headerRows)
 	for _, line := range renderedHeaderLines {
@@ -362,7 +365,7 @@ func (m *Model) renderEmailPreviewFrame() emailPreviewRender {
 
 	panelHeight := m.timelinePreviewInnerHeight()
 	// Reserve 1 row for scroll indicator beneath the dynamic header block.
-	maxBodyLines := panelHeight - len(headerLines) - 1
+	maxBodyLines := panelHeight - len(headerRows) - 1
 	if maxBodyLines < 1 {
 		maxBodyLines = 1
 	}
@@ -407,65 +410,12 @@ func (m *Model) renderEmailPreviewFrame() emailPreviewRender {
 	if m.timeline.bodyLoading || !bodyMatchesSelected {
 		sb.WriteString(dimStyle.Render("Loading…"))
 	} else if m.timeline.body != nil {
-		bodyChromeLines := 0
-		imageMode := m.currentPreviewImageMode()
-		if nImg := len(m.timeline.body.InlineImages); nImg > 0 {
-			label := splitInlineImageHint(nImg, imageMode)
-			sb.WriteString(dimStyle.Render(truncate(label, innerW)) + "\n")
-			bodyChromeLines++
-			selectionRowOffset++
-		}
-		if nRemote := m.timelineRemoteImageCount(); nRemote > 0 {
-			sb.WriteString(m.renderSplitRemoteImageHint(nRemote, imageMode, m.timelineRemoteRevealAvailable(), innerW) + "\n")
-			bodyChromeLines++
-			selectionRowOffset++
-		}
-
-		// Show downloadable attachments
-		attachStyle := m.theme.Text.Primary.Style()
-		selectedAttachStyle := m.theme.Focus.SelectionActive.Style()
-		for i, att := range m.timeline.body.Attachments {
-			sizeStr := fmt.Sprintf("%.1f KB", float64(att.Size)/1024)
-			if att.Size >= 1024*1024 {
-				sizeStr = fmt.Sprintf("%.1f MB", float64(att.Size)/(1024*1024))
-			}
-			label := fmt.Sprintf("[attach] %s  %s  %s", att.Filename, att.MIMEType, sizeStr)
-			label = truncate(label, innerW)
-			if i == m.timeline.selectedAttachment {
-				sb.WriteString(selectedAttachStyle.Render(label) + "\n")
-			} else {
-				sb.WriteString(attachStyle.Render(label) + "\n")
-			}
-			bodyChromeLines++
-			selectionRowOffset++
-		}
-
-		for _, line := range m.renderCalendarInvitationPrompt(innerW) {
+		bodyChrome := m.timelinePreviewBodyChromeRows(innerW)
+		for _, line := range renderPreviewSelectableRows(m.theme, bodyChrome, previewSelectionTimeline, m.previewSelection, selectionRowOffset) {
 			sb.WriteString(line + "\n")
-			bodyChromeLines++
-			selectionRowOffset++
 		}
-
-		// Save-path prompt
-		if m.timeline.attachmentSavePrompt {
-			promptStyle := m.theme.Severity.Info.Style()
-			if m.timeline.attachmentSaveWarning != "" {
-				sb.WriteString(promptStyle.Render(truncate(m.timeline.attachmentSaveWarning, innerW)) + "\n")
-				bodyChromeLines++
-				selectionRowOffset++
-			}
-			sb.WriteString(promptStyle.Render("Save to: ") + m.timeline.attachmentSaveInput.View() + "\n")
-			bodyChromeLines++
-			selectionRowOffset++
-		}
-		if len(m.timeline.body.Attachments) > 0 {
-			sb.WriteString(previewAttachmentDivider(innerW) + "\n")
-			sb.WriteString("\n")
-			bodyChromeLines += 2
-			selectionRowOffset += 2
-		}
-
-		visibleLines := maxBodyLines - bodyChromeLines
+		selectionRowOffset += len(bodyChrome)
+		visibleLines := maxBodyLines - len(bodyChrome)
 		if visibleLines < 1 {
 			visibleLines = 1
 		}
@@ -551,74 +501,16 @@ func renderBodyLinesWithTheme(theme Theme, lines []string, start, end int, visua
 }
 
 func (m *Model) renderFullScreenEmail() string {
-	innerW, maxBodyLines := m.timelineFullScreenDocumentBudget()
+	innerW, headerRows, maxBodyLines := m.timelineFullScreenChrome()
 
 	var sb strings.Builder
 	var nativeImageTail string
-
-	email := m.timeline.selectedEmail
-	category := ""
-	if email != nil {
-		category = m.previewCategory(email.MessageID)
-	}
-	var headerBody *models.EmailBody
-	if email != nil && m.timeline.bodyMessageID == email.MessageID {
-		headerBody = m.timeline.body
-	}
-	loadTag := ""
-	if email != nil {
-		loadTag = previewLoadTag(m.timeline.previewLoad, email.MessageID)
-	}
-	headerLines := renderPreviewHeaderLinesWithLoad(email, headerBody, category, previewHasUnsubscribe(headerBody), loadTag, innerW, true)
-	headerRows := selectableRowsFromRendered(headerLines)
 	selectionRowOffset := len(headerRows)
 	for _, line := range renderPreviewSelectableRows(m.theme, headerRows, previewSelectionTimeline, m.previewSelection, 0) {
 		sb.WriteString(line + "\n")
 	}
-	bodyStartRow := len(headerLines) + 1
-	promptLines := m.renderCalendarInvitationPrompt(innerW)
-	if len(promptLines) > 0 {
-		for _, line := range renderPreviewSelectableLines(m.theme, promptLines, previewSelectionTimeline, m.previewSelection, selectionRowOffset) {
-			sb.WriteString(line + "\n")
-		}
-		maxBodyLines -= len(promptLines)
-		if maxBodyLines < 1 {
-			maxBodyLines = 1
-		}
-		bodyStartRow += len(promptLines)
-		selectionRowOffset += len(promptLines)
-	}
-
+	bodyStartRow := len(headerRows) + 1
 	dimStyle := m.theme.Text.Muted.Style()
-	threadContextLines := m.renderDraftThreadContextLines(email, innerW, 6)
-	if len(threadContextLines) > 0 {
-		maxBodyLines -= len(threadContextLines)
-		if maxBodyLines < 1 {
-			maxBodyLines = 1
-		}
-		renderedThreadLines := make([]string, 0, len(threadContextLines))
-		for _, line := range threadContextLines {
-			renderedThreadLines = append(renderedThreadLines, dimStyle.Render(line))
-		}
-		for _, line := range renderPreviewSelectableLines(m.theme, renderedThreadLines, previewSelectionTimeline, m.previewSelection, selectionRowOffset) {
-			sb.WriteString(line + "\n")
-		}
-		bodyStartRow += len(threadContextLines)
-		selectionRowOffset += len(threadContextLines)
-	}
-	threadMemoryLines := m.timelineThreadMemoryDossierLines(innerW, 6)
-	if len(threadMemoryLines) > 0 {
-		maxBodyLines -= len(threadMemoryLines)
-		if maxBodyLines < 1 {
-			maxBodyLines = 1
-		}
-		for _, line := range renderPreviewSelectableLines(m.theme, threadMemoryLines, previewSelectionTimeline, m.previewSelection, selectionRowOffset) {
-			sb.WriteString(line + "\n")
-		}
-		bodyStartRow += len(threadMemoryLines)
-		selectionRowOffset += len(threadMemoryLines)
-	}
-
 	if m.timeline.bodyLoading {
 		sb.WriteString(dimStyle.Render("Loading…"))
 	} else if m.timeline.body != nil {
@@ -636,17 +528,8 @@ func (m *Model) renderFullScreenEmail() string {
 		sb.WriteString(viewport.Content)
 		nativeImageTail = renderNativeImageOverlayTail(viewport.NativeOverlays, bodyStartRow, 1)
 
-		if layout.TotalRows > maxBodyLines {
-			maxOffset := layout.TotalRows - maxBodyLines
-			pct := 0
-			if maxOffset > 0 {
-				pct = m.timeline.bodyScrollOffset * 100 / maxOffset
-			}
-			indicator := fmt.Sprintf(" ↑↓ j/k  line %d/%d  %d%%  │  z/esc: exit full-screen", m.timeline.bodyScrollOffset+1, layout.TotalRows, pct)
-			sb.WriteString("\n" + dimStyle.Render(truncateVisual(indicator, innerW)))
-		} else {
-			sb.WriteString("\n" + dimStyle.Render(truncateVisual(" z/esc: exit full-screen", innerW)))
-		}
+		footer := m.theme.Chrome.HintBar.Style().Width(innerW)
+		sb.WriteString("\n" + footer.Render(m.timelineFullScreenFooter(innerW, layout.TotalRows, maxBodyLines)))
 	}
 
 	// Quick reply picker overlay at the bottom of full-screen view.
@@ -669,42 +552,29 @@ func (m *Model) currentPreviewImageMode() previewImageMode {
 	return detectPreviewImageMode(m.previewImageMode, m.localImageLinks, !m.localImageLinks)
 }
 
-func (m *Model) timelineFullScreenDocumentBudget() (int, int) {
-	innerW := m.windowWidth - 2
-	if innerW < 10 {
-		innerW = 10
+// The on-screen rows, document budget and mouse copy all include the
+// same header, files, calendar prompt and thread context.
+func (m *Model) timelineFullScreenChrome() (int, []previewSelectableRow, int) {
+	innerW := max(10, m.windowWidth-2)
+	rows := m.timelinePreviewHeaderRows(innerW, true)
+	rows = append(rows, selectableRowsFromRendered(m.timelineAttachmentLines(innerW, true))...)
+	rows = append(rows, selectableRowsFromRendered(m.renderCalendarInvitationPrompt(innerW))...)
+	drafts := m.renderDraftThreadContextLines(m.timeline.selectedEmail, innerW, 6)
+	for i, line := range drafts {
+		drafts[i] = m.theme.Text.Muted.Style().Render(line)
 	}
-
-	email := m.timeline.selectedEmail
-	category := ""
-	if email != nil {
-		category = m.previewCategory(email.MessageID)
-	}
-	var headerBody *models.EmailBody
-	if email != nil && m.timeline.bodyMessageID == email.MessageID {
-		headerBody = m.timeline.body
-	}
-	loadTag := ""
-	if email != nil {
-		loadTag = previewLoadTag(m.timeline.previewLoad, email.MessageID)
-	}
-	headerLines := renderPreviewHeaderLinesWithLoad(email, headerBody, category, previewHasUnsubscribe(headerBody), loadTag, innerW, true)
-
-	maxBodyLines := m.windowHeight - len(headerLines) - 1
+	rows = append(rows, selectableRowsFromRendered(drafts)...)
+	rows = append(rows, selectableRowsFromRendered(m.timelineThreadMemoryDossierLines(innerW, 6))...)
+	available := m.windowHeight - len(rows) - 1
 	if m.timeline.quickReplyOpen {
-		pickerRows := 2 + len(m.timeline.quickReplies)
-		if len(m.timeline.quickReplies) == 0 {
-			pickerRows = 3
-		}
-		if pickerRows > 12 {
-			pickerRows = 12
-		}
-		maxBodyLines -= pickerRows
+		available -= m.quickReplyPickerHeight(innerW)
 	}
-	if maxBodyLines < 1 {
-		maxBodyLines = 1
-	}
-	return innerW, maxBodyLines
+	return innerW, rows, max(1, available)
+}
+
+func (m *Model) timelineFullScreenDocumentBudget() (int, int) {
+	innerW, _, visible := m.timelineFullScreenChrome()
+	return innerW, visible
 }
 
 func (m *Model) timelineFullScreenDocumentLayout() previewDocumentLayout {

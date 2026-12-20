@@ -60,6 +60,7 @@ func TestHandleOverlayKey_ChatEscapeRestoresTimelineFocus(t *testing.T) {
 
 func TestChatToggleFocusesInputAndAcceptsTyping(t *testing.T) {
 	m := makeSizedModel(t, 140, 40)
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.activeTab = tabTimeline
 	m.loading = false
 

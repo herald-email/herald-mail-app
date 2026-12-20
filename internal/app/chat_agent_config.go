@@ -14,6 +14,7 @@ import (
 
 func (m *Model) applyChatAgentConfig(cfg *config.Config) {
 	m.chatAgent = nil
+	m.chatTools = ""
 	if cfg == nil || strings.EqualFold(strings.TrimSpace(cfg.AI.Provider), "disabled") {
 		return
 	}
@@ -30,11 +31,13 @@ func (m *Model) applyChatAgentConfig(cfg *config.Config) {
 	model = &sharingModel{Model: model, cfg: cfg, fingerprint: cfg.SharingFingerprint("ai")}
 	runnerOptions := agent.RunnerOptionsForProviderConfig(providerCfg)
 	if m.backend != nil {
+		m.chatTools = "mail"
 		emailOptions := agent.EmailToolOptions{
 			MaxResults:      20,
 			MaxContextChars: 1200,
 		}
 		if memorySource, ok := m.backend.(agent.MemoryToolSource); ok {
+			m.chatTools = "mail and memories"
 			logger.Debug("Chat agent configured: provider=%s email_tools=true memory_tools=true max_email_results=%d max_memory_results=%d", providerCfg.Provider, emailOptions.MaxResults, 12)
 			m.chatAgent = agent.NewGollemRunnerWithEmailAndMemoryToolsAndOptions(model, m.backend, emailOptions, memorySource, agent.MemoryToolOptions{
 				MaxResults:      12,

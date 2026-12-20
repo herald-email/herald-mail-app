@@ -343,6 +343,16 @@ func (m *Model) renderAccountSwitcherOverlayView() string {
 	return overlayCentered(backdrop, panel, w, h)
 }
 
+func switcherAccountName(account backend.AccountInfo) string {
+	if name := strings.TrimSpace(account.DisplayName); name != "" {
+		return name
+	}
+	if account.Address != "" {
+		return account.Address
+	}
+	return string(account.SourceID)
+}
+
 func (m *Model) renderAccountSwitcherPanel() string {
 	width := accountSwitcherMaxWidth
 	if m.windowWidth > 0 && m.windowWidth-6 < width {
@@ -353,10 +363,15 @@ func (m *Model) renderAccountSwitcherPanel() string {
 	}
 	contentW := width - 4
 	var lines []string
-	lines = append(lines, m.theme.Text.Primary.Style().Bold(true).Render("Accounts"))
-	lines = append(lines, m.theme.Text.Dim.Style().Render("Select an account to switch mail or sign in again."))
-	lines = append(lines, "")
 	accounts := m.accountSwitcherAccounts()
+	title := "Accounts"
+	for _, account := range accounts {
+		if account.SourceID == m.activeSourceID || len(accounts) == 1 {
+			title += "   ·   Active: " + switcherAccountName(account)
+			break
+		}
+	}
+	lines = append(lines, m.theme.Text.Primary.Style().Bold(true).Render(truncateVisual(title, contentW)), "")
 	for i, account := range accounts {
 		status := m.accountStatuses[account.SourceID]
 		state := strings.TrimSpace(status.State)
@@ -376,16 +391,13 @@ func (m *Model) renderAccountSwitcherPanel() string {
 		if i == m.accountSwitcherCursor {
 			cursor = "> "
 		}
-		active := " "
-		if account.SourceID == m.activeSourceID {
-			active = "*"
-		}
 		counts := ""
 		if status.Total > 0 {
-			counts = fmt.Sprintf(" %d/%d", status.Unread, status.Total)
+			counts = fmt.Sprintf("  %d/%d unread", status.Unread, status.Total)
 		}
-		line := fmt.Sprintf("%s%s %-18s %-8s%s", cursor, active, truncateSidebarLabel(formatAccountLabel(account), 18), state, counts)
-		line = safeChromeLine(line, contentW)
+		labelWidth := contentW / 2
+		label := truncateVisual(switcherAccountName(account), labelWidth)
+		line := safeChromeLine(cursor+padANSIToWidth(label, labelWidth)+"  "+state+counts, contentW)
 		if accountNeedsSignIn(status) {
 			line = m.theme.Severity.Destructive.Style().Bold(true).Underline(i == m.accountSwitcherCursor).Render(line)
 		} else if i == m.accountSwitcherCursor {
@@ -396,34 +408,15 @@ func (m *Model) renderAccountSwitcherPanel() string {
 			lines = append(lines, m.theme.Severity.Caution.Style().Render("    "+truncateVisual(status.Error, contentW-4)))
 		}
 	}
-	lines = append(lines, "")
-	selected := backend.AccountInfo{}
 	if m.accountSwitcherCursor >= 0 && m.accountSwitcherCursor < len(accounts) {
-		selected = accounts[m.accountSwitcherCursor]
-	}
-	if selected.SourceID != "" {
-		status := m.accountStatuses[selected.SourceID]
-		details := []string{
-			"Source: " + string(selected.SourceID),
-			"Account: " + string(selected.AccountID),
-			"Provider: " + selected.Provider,
+		selected := accounts[m.accountSwitcherCursor]
+		if selected.SourceID == backend.AllAccountsSourceID {
+			lines = append(lines, "", m.theme.Text.Muted.Style().Render("Browse mail from every account."))
+		} else if selected.Provider != "" || selected.Address != "" {
+			detail := strings.TrimSpace(selected.Address + "   " + selected.Provider)
+			lines = append(lines, "", m.theme.Text.Muted.Style().Render(truncateVisual(detail, contentW)))
 		}
-		if selected.Address != "" {
-			details = append(details, "Address: "+selected.Address)
-		}
-		if status.Error != "" {
-			details = append(details, "Status: "+status.Error)
-		} else if status.State != "" {
-			details = append(details, "Status: "+status.State)
-		}
-		lines = append(lines, details...)
 	}
-	lines = append(lines, "")
-	hint := "up/down move  enter switch  esc close"
-	if selected.SourceID != "" && selected.SourceID != backend.AllAccountsSourceID {
-		hint += "  " + m.commandHelpKey("accounts", CommandAccountSignIn) + " sign in / credentials"
-	}
-	lines = append(lines, wrapLines(hint, contentW)...)
 	body := strings.Join(lines, "\n")
 	return m.baseStyle.
 		Width(width).

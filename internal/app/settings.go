@@ -93,6 +93,8 @@ const (
 	settingsThemeForegroundPickerKey = "theme.foreground_picker"
 	settingsThemeBackgroundKey       = "theme.background"
 	settingsThemeBackgroundPickerKey = "theme.background_picker"
+	settingsSetupProviderKey         = "setup.provider"
+	settingsSetupVerifyKey           = "setup.verify"
 
 	settingsCleanupToolNone       = ""
 	settingsCleanupToolAutomation = "automation-rules"
@@ -458,10 +460,11 @@ func (f *conditionalSettingsField) GetValue() any {
 }
 
 type settingsPanelLayout struct {
-	panelWidth  int
-	panelHeight int
-	formWidth   int
-	formHeight  int
+	panelWidth   int
+	panelHeight  int
+	formWidth    int
+	formHeight   int
+	themePreview bool
 }
 
 // NewSettings creates a Settings component, pre-filling fields from an existing config.
@@ -1058,7 +1061,8 @@ func (s *Settings) accountTypeDescription() string {
 	if s.mode == SettingsModePanel {
 		return "Recommended: Gmail OAuth. Supported: Standard IMAP and Gmail App Password. Experimental: ProtonMail Bridge, Fastmail, iCloud, Outlook."
 	}
-	return "Recommended: Gmail OAuth. Supported: Standard IMAP and Gmail App Password."
+	// The wizard already explains the highlighted route above the list.
+	return ""
 }
 
 func (s *Settings) accountTypeOptions() []huh.Option[string] {
@@ -1319,6 +1323,7 @@ func (s *Settings) buildForm() {
 	accountGroup := huh.NewGroup(
 		huh.NewSelect[string]().
 			Title(accountTitle).
+			Key(settingsSetupProviderKey).
 			Description(s.accountTypeDescription()).
 			Options(s.accountTypeOptions()...).
 			Value(&s.provider),
@@ -1327,9 +1332,6 @@ func (s *Settings) buildForm() {
 	credentialsIntro := huh.NewNote().
 		TitleFunc(s.formLabel(func() string {
 			if s.provider == "imap" {
-				if s.mode == SettingsModeWizard && s.firstRunAccountOnly {
-					return "Custom IMAP"
-				}
 				return "Standard IMAP"
 			}
 			if s.mode == SettingsModeWizard {
@@ -1350,10 +1352,9 @@ func (s *Settings) buildForm() {
 
 	// Group 2a — Credentials for Standard IMAP and experimental vendor presets
 	credentialsGroup := huh.NewGroup(
-		credentialsIntro,
+		hideSettingsFieldWhen(credentialsIntro, func() bool { return s.firstRunAccountOnly && s.provider == "imap" }),
 		huh.NewInput().Title("Email address").Inline(true).Value(&s.email).Validate(s.validateSetupEmail),
 		huh.NewInput().Title("Password").Inline(true).EchoMode(huh.EchoModePassword).Value(&s.password),
-		s.passwordCommandField(),
 		huh.NewInput().Title("IMAP Host").Inline(true).Value(&s.imapHost).
 			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "imap-host") }), &s.provider),
 		huh.NewInput().Title("IMAP Port").Inline(true).Value(&s.imapPort).
@@ -1382,6 +1383,7 @@ func (s *Settings) buildForm() {
 				}
 				return nil
 			}),
+		s.passwordCommandField(),
 	).WithHideFunc(func() bool { return s.mailSettingsHidden() || s.provider == "gmail" || s.provider == "gmail-oauth" })
 
 	// Group 2b — Gmail IMAP fallback guidance and credentials
@@ -2113,6 +2115,7 @@ func (s *Settings) buildForm() {
 	)
 	connectGroup := huh.NewGroup(
 		huh.NewConfirm().
+			Key(settingsSetupVerifyKey).
 			Title("Verify access").
 			Affirmative("Connect").
 			Negative("Cancel").
@@ -2444,7 +2447,6 @@ func (s *Settings) buildForm() {
 	} else if s.mode == SettingsModeWizard && s.firstRunPreferencesOnly {
 		enterGroup := huh.NewGroup(
 			huh.NewNote().
-				Title("Advanced settings").
 				Description("Memories: On with local defaults\nTheme: Inherited\nAI: Disabled\nKeyboard: Default\nOffline Cache: Message bodies without attachments\nSignature: None"),
 			huh.NewSelect[string]().
 				Title("Next").
@@ -2833,6 +2835,33 @@ func (s *Settings) syncThemeRoleFields(prevRole, prevFG, prevBG string) {
 		return
 	}
 	s.storeThemeFieldsForRole(s.themeRole, s.themeFG, s.themeBG)
+}
+
+const themePickerPreviewRows = 5
+
+// Keep the sample local to the picker. Changing the highlighted theme should
+// neither recolor the controls nor write a preference before Save.
+func (s *Settings) themePickerPreview(width int) string {
+	cfg := &config.Config{}
+	cfg.Theme.Name = s.themeName
+	cfg.Theme.Overrides = s.themeOverrides
+	theme, warning := ResolveThemeForConfig(cfg, "")
+	if warning == "" {
+		warning = "Warning  ·  Mail sync paused"
+	}
+	row := func(style ThemeStyle, text string) string {
+		if style.Background == nil {
+			style.Background = theme.Text.Primary.Background
+		}
+		return style.Style().Width(width).Render(truncateVisual(text, width))
+	}
+	return strings.Join([]string{
+		row(theme.Chrome.TitleBar, " Preview  ·  "+themeDisplayName(s.themeName)),
+		row(theme.Focus.SelectionActive, " > Mara      Project notes"),
+		row(theme.Focus.SelectionInactive, "   Team      Weekly update"),
+		row(theme.Severity.Warning, "   "+warning),
+		row(theme.Chrome.HintBar, "   Enter: open    R: reply"),
+	}, "\n")
 }
 
 func (s *Settings) themePreviewDescription() string {
@@ -3634,15 +3663,20 @@ func (s *Settings) panelLayout() settingsPanelLayout {
 	// huh reserves spacer/help rows outside the viewport in addition to our
 	// border and vertical padding, so leave them in the outer panel budget.
 	formH := panelH - 6
+	themePreview := isThemeSelectionSection(s.panelSection) && formH >= themePickerPreviewRows+6
+	if themePreview {
+		formH -= themePickerPreviewRows
+	}
 	if formH < 4 {
 		formH = 4
 	}
 
 	return settingsPanelLayout{
-		panelWidth:  panelW,
-		panelHeight: panelH,
-		formWidth:   formW,
-		formHeight:  formH,
+		panelWidth:   panelW,
+		panelHeight:  panelH,
+		formWidth:    formW,
+		formHeight:   formH,
+		themePreview: themePreview,
 	}
 }
 
@@ -4024,6 +4058,9 @@ func (s *Settings) panelFormView() string {
 }
 
 func (s *Settings) panelFormViewFrom(formView string) string {
+	if layout := s.panelLayout(); layout.themePreview {
+		formView = s.themePickerPreview(layout.formWidth) + "\n" + formView
+	}
 	if s.panelSection == settingsPanelSectionMenu {
 		formView = strings.Replace(formView, "enter submit", "enter open • esc exit", 1)
 	}
@@ -5421,17 +5458,30 @@ func (s *Settings) renderWizardSummary(width int) string {
 }
 
 func (s *Settings) wizardSummaryLines() []string {
+	account := strings.Join(strings.Fields(ansi.Strip(s.email)), " ")
 	if s.firstRunPreferencesOnly {
-		return []string{
-			wizardSummaryLine("Account:", "verified. Enter Herald now or customize optional preferences."),
-			wizardSummaryLine("Defaults:", "AI off, message bodies without attachments, Default keyboard, inherited theme, no signature."),
+		return []string{wizardSummaryLine("Account verified", account)}
+	}
+	if s.firstRunAccountOnly && s.form != nil && s.form.GetFocusedField() != nil {
+		step := s.form.GetFocusedField().GetKey()
+		if step == settingsSetupVerifyKey {
+			for _, option := range s.accountTypeOptions() {
+				if option.Value == s.provider {
+					return []string{wizardSummaryLine(option.Key, "·  "+account)}
+				}
+			}
+		}
+		if s.provider == "imap" && step != settingsSetupProviderKey {
+			return []string{
+				wizardSummaryLine("Standard IMAP", "·  Enter your incoming and outgoing server settings."),
+				wizardSummaryLine("Sign in with", "your email address and password or app password."),
+			}
 		}
 	}
-	if s.firstRunAccountOnly && s.provider == "gmail-oauth" && !s.firstRunOtherProvider {
+	if s.firstRunAccountOnly && s.provider == "gmail-oauth" {
 		return []string{
-			wizardSummaryLine("Recommended:", "Google account in a browser."),
-			wizardSummaryLine("Includes:", "Gmail now and Google Calendar by default."),
-			wizardSummaryLine("Next:", "choose an account type, then verify access."),
+			wizardSummaryLine("Recommended", "·  Sign in to your Google account in a browser."),
+			wizardSummaryLine("Includes", "Gmail and optional Google Calendar."),
 		}
 	}
 	switch s.provider {
@@ -5448,7 +5498,7 @@ func (s *Settings) wizardSummaryLines() []string {
 		return []string{
 			wizardSummaryLine("Recommended:", "Gmail OAuth in a browser."),
 			wizardSummaryLine("Validates:", "Gmail IMAP and SMTP XOAUTH2 before saving."),
-			wizardSummaryLine("Best with:", "Homebrew or release binaries, which include OAuth defaults."),
+			wizardSummaryLine("Supported builds:", "Homebrew and release binaries include OAuth defaults."),
 			wizardSummaryLine("Source builds:", "use .herald-dev.env or set HERALD_GOOGLE_CLIENT_ID and HERALD_GOOGLE_CLIENT_SECRET."),
 		}
 	case "protonmail":
@@ -5463,8 +5513,8 @@ func (s *Settings) wizardSummaryLines() []string {
 		}
 	default:
 		return []string{
-			wizardSummaryLine("Recommended:", "Google account for the fastest setup."),
-			wizardSummaryLine("Supported:", "Custom IMAP, Gmail App Password, ProtonMail Bridge, Fastmail, iCloud, Outlook."),
+			wizardSummaryLine("Mail servers", "·  Use your provider’s IMAP and SMTP settings."),
+			wizardSummaryLine("Sign in with", "your email address and password or app password."),
 		}
 	}
 }

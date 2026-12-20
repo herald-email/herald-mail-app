@@ -27,11 +27,31 @@ func chatAgentAssistantContent(result agent.ChatResult, err error) string {
 	return content
 }
 
+func chatCitedSources(summary *agent.EmailSummary) ([]string, map[string]int) {
+	var ids []string
+	numbers := make(map[string]int)
+	cite := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" && numbers[id] == 0 {
+			ids = append(ids, id)
+			numbers[id] = len(ids)
+		}
+	}
+	for _, id := range summary.CitedIDs {
+		cite(id)
+	}
+	for _, person := range summary.People {
+		cite(person.EvidenceID)
+	}
+	return ids, numbers
+}
+
 func formatChatAgentSummary(summary *agent.EmailSummary) string {
 	if summary == nil {
 		return ""
 	}
 	var lines []string
+	ids, numbers := chatCitedSources(summary)
 	if value := strings.TrimSpace(summary.Summary); value != "" {
 		lines = append(lines, "Summary: "+value)
 	}
@@ -43,11 +63,11 @@ func formatChatAgentSummary(summary *agent.EmailSummary) string {
 				continue
 			}
 			detail := strings.TrimSpace(person.Role)
-			if person.EvidenceID != "" {
+			if source := numbers[strings.TrimSpace(person.EvidenceID)]; source != 0 {
 				if detail != "" {
 					detail += ", "
 				}
-				detail += "source " + person.EvidenceID
+				detail += fmt.Sprintf("[%d]", source)
 			}
 			if detail != "" {
 				label = fmt.Sprintf("%s (%s)", label, detail)
@@ -74,8 +94,11 @@ func formatChatAgentSummary(summary *agent.EmailSummary) string {
 			}
 		}
 	}
-	if len(summary.CitedIDs) > 0 {
-		lines = append(lines, "Sources: "+strings.Join(summary.CitedIDs, ", "))
+	if len(ids) > 0 {
+		lines = append(lines, "Sources:")
+		for i, id := range ids {
+			lines = append(lines, fmt.Sprintf("[%d] %s", i+1, id))
+		}
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
@@ -237,4 +260,71 @@ func normalizeChatAgentTimelineMode(mode string) string {
 	default:
 		return ""
 	}
+}
+
+type chatMatchOrigin struct {
+	tab    int
+	cursor int
+}
+
+// Only an explicit /matches action leaves Chat, never an asynchronous answer.
+func (m *Model) viewChatMatches() tea.Cmd {
+	intent := m.chatProposal
+	origin := &chatMatchOrigin{tab: m.activeTab, cursor: m.timelineTable.Cursor()}
+	if m.activeTab == tabCompose {
+		m.statusMessage = "Leave Compose before viewing matches."
+		return nil
+	}
+	cmd := m.applyChatAgentTimelineIntent(intent)
+	if m.activeTab == tabTimeline && (m.timeline.chatFilterMode || m.timeline.searchMode) {
+		m.chatProposal = nil
+		m.chatMatchReturn = origin
+		m.showChat = false
+		m.setFocusedPanel(panelTimeline)
+		m.updateTableDimensions(m.windowWidth, m.windowHeight)
+	}
+	return cmd
+}
+
+func (m *Model) finishChatMatches() {
+	origin := m.chatMatchReturn
+	if origin == nil {
+		return
+	}
+	m.chatMatchReturn = nil
+	m.activeTab = origin.tab
+	m.timelineTable.SetCursor(origin.cursor)
+	m.showChat = m.canRenderChat(m.windowWidth)
+	if m.showChat {
+		m.setFocusedPanel(panelChat)
+	}
+	m.updateTableDimensions(m.windowWidth, m.windowHeight)
+}
+
+// Source details stay local and are never added to the provider's chat history.
+type chatSourceView struct {
+	text     string
+	returnTo *chatPosition
+}
+
+func (m *Model) openChatSources() {
+	known := make(map[string]*models.EmailData)
+	for _, row := range m.chatAgentEmailsByIDs(m.chatCitations) {
+		known[row.MessageID] = row
+	}
+	var lines []string
+	for i, id := range m.chatCitations {
+		label := fmt.Sprintf("[%d] ", i+1)
+		if email := known[id]; email != nil {
+			label += email.Sender
+			if !email.Date.IsZero() {
+				label += " · " + email.Date.Format("2006-01-02")
+			}
+			label += "\n"
+		}
+		lines = append(lines, label+id)
+	}
+	m.chatSourceView = &chatSourceView{text: strings.Join(lines, "\n\n"), returnTo: m.chatAnchor}
+	m.chatAnchor = &chatPosition{}
+	m.chatWrappedLines = nil
 }

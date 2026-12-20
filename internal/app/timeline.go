@@ -212,7 +212,7 @@ func timelineSenderIndicatorWidth(email *models.EmailData) int {
 	if email == nil {
 		return 0
 	}
-	return 1 + timelineStarIndicatorWidth(email.IsStarred)
+	return 1 + timelineStarIndicatorWidth
 }
 
 func draftLabel(count int) string {
@@ -361,25 +361,22 @@ func senderAddress(raw string) string {
 }
 
 func senderDisplayLabel(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = mailHeaderText(raw)
 	if raw == "" {
 		return "(unknown)"
 	}
 	if addr, err := mail.ParseAddress(raw); err == nil {
-		if name := sanitizeText(addr.Name); name != "" {
+		if name := mailHeaderText(addr.Name); name != "" {
 			return name
 		}
 		if addr.Address != "" {
-			return addr.Address
+			return mailHeaderText(addr.Address)
 		}
 	}
 	if lt := strings.Index(raw, " <"); lt > 0 {
-		if name := sanitizeText(raw[:lt]); name != "" {
+		if name := mailHeaderText(raw[:lt]); name != "" {
 			return name
 		}
-	}
-	if cleaned := sanitizeText(raw); cleaned != "" {
-		return cleaned
 	}
 	return raw
 }
@@ -417,7 +414,7 @@ func styledThreadParticipants(theme Theme, labels []string, maxWidth int) string
 	if len(labels) == 0 {
 		labels = []string{"(unknown)"}
 	}
-	joined := truncate(strings.Join(labels, ", "), maxWidth)
+	joined := truncateVisual(strings.Join(labels, ", "), maxWidth)
 	return lipgloss.NewStyle().Foreground(theme.Text.Primary.ForegroundColor()).Render(joined)
 }
 
@@ -461,7 +458,7 @@ func formatPreviewHeaderDate(date time.Time) string {
 }
 
 func timelineSubjectText(theme Theme, subject string, hasAttachments bool) string {
-	subject = sanitizeText(subject)
+	subject = mailHeaderText(subject)
 	if subject == "" {
 		subject = "(no subject)"
 	}
@@ -1111,13 +1108,13 @@ func timelineCollapsedGroupLabel(theme Theme, g *threadGroup, fromAddress string
 		return styledThreadParticipants(theme, nil, maxWidth)
 	}
 	if g.groupingMode == timelineGroupingSender || g.groupingMode == timelineGroupingDomain {
-		label := sanitizeText(g.label)
+		label := mailHeaderText(g.label)
 		if label == "" {
 			label = "(unknown)"
 		}
 		return lipgloss.NewStyle().
 			Foreground(theme.Text.Primary.ForegroundColor()).
-			Render(truncate(label, maxWidth))
+			Render(truncateVisual(label, maxWidth))
 	}
 	return styledThreadParticipants(theme, threadParticipantLabels(g.emails, fromAddress), maxWidth)
 }
@@ -1127,23 +1124,18 @@ func timelineGroupStarred(g *threadGroup) bool {
 }
 
 func timelineStarMarker(theme Theme, starred bool) string {
-	if !starred {
-		return "   "
+	marker := ""
+	if starred {
+		marker = "★"
+		if theme.PlainMailSymbols {
+			marker = "[S]"
+		}
+		marker = theme.Severity.Warning.Style().Bold(true).Render(marker)
 	}
-	if theme.PlainMailSymbols {
-		return theme.Severity.Warning.Style().Bold(true).Render("[S]")
-	}
-	return theme.Severity.Warning.Style().Bold(true).Render("★") + "  "
+	return fitTableLine(marker, timelineStarIndicatorWidth)
 }
 
-func timelineStarIndicatorWidth(_ bool) int { return 3 }
-
-func timelineStarredSubject(theme Theme, subject string, starred bool) string {
-	if !starred {
-		return subject
-	}
-	return theme.Severity.Warning.Style().Bold(true).Render(subject)
-}
+const timelineStarIndicatorWidth = 3
 
 func timelineGroupNewestDate(g *threadGroup) time.Time {
 	if g == nil || len(g.emails) == 0 || g.emails[0] == nil {
@@ -1157,7 +1149,7 @@ func timelineGroupSortSenderLabel(g *threadGroup, fromAddress string) string {
 		return ""
 	}
 	if g.groupingMode == timelineGroupingSender || g.groupingMode == timelineGroupingDomain {
-		label := sanitizeText(g.label)
+		label := mailHeaderText(g.label)
 		if label != "" {
 			return label
 		}
@@ -1287,7 +1279,7 @@ func (m *Model) updateTimelineTable() {
 		if senderAvail < 1 {
 			senderAvail = 1
 		}
-		sender := indicators + senderPrefix + styledSenderWithTheme(m.theme, email.Sender, senderAvail)
+		sender := indicators + senderPrefix + styledSenderWithTheme(m.theme, email.Sender, senderAvail, !email.IsRead)
 		tag := ""
 		tag = m.classificationForEmail(email)
 		row := table.Row{
@@ -1296,7 +1288,7 @@ func (m *Model) updateTimelineTable() {
 		if showAccount {
 			row = append(row, m.accountBadgeForEmail(email))
 		}
-		row = append(row, sender, timelineStarredSubject(m.theme, trunc(subject, maxSubj), email.IsStarred), dateStr, tag)
+		row = append(row, sender, trunc(subject, maxSubj), dateStr, tag)
 		return row
 	}
 
@@ -1335,7 +1327,7 @@ func (m *Model) updateTimelineTable() {
 			}
 			tag := ""
 			tag = m.classificationForEmail(newest)
-			threadSubj := timelineSubjectText(m.theme, fmt.Sprintf("[%d] %s", len(g.emails), sanitizeText(newest.Subject)), anyAtt)
+			threadSubj := timelineSubjectText(m.theme, fmt.Sprintf("[%d] %s", len(g.emails), newest.Subject), anyAtt)
 			if drafts := threadDraftCount(g.emails); drafts > 0 {
 				threadSubj = draftLabel(drafts) + " " + threadSubj
 			}
@@ -1347,14 +1339,18 @@ func (m *Model) updateTimelineTable() {
 			if senderAvail < 1 {
 				senderAvail = 1
 			}
-			threadSender := indicators + mailSymbolPrefix(m.theme, threadCollapsedPrefix) + timelineCollapsedGroupLabel(m.theme, g, m.fromAddress, senderAvail)
+			label := timelineCollapsedGroupLabel(m.theme, g, m.fromAddress, senderAvail)
+			if !newest.IsRead {
+				label = lipgloss.NewStyle().Bold(true).Render(label)
+			}
+			threadSender := indicators + mailSymbolPrefix(m.theme, threadCollapsedPrefix) + label
 			row := table.Row{
 				m.timelineSelectionMark(g.emails),
 			}
 			if showAccount {
 				row = append(row, m.accountBadgeForEmails(g.emails))
 			}
-			row = append(row, threadSender, timelineStarredSubject(m.theme, trunc(threadSubj, maxSubj), newest.IsStarred), dateStr, tag)
+			row = append(row, threadSender, trunc(threadSubj, maxSubj), dateStr, tag)
 			rows = append(rows, row)
 			m.timeline.threadRowMap = append(m.timeline.threadRowMap, timelineRowRef{
 				kind: rowKindThread, group: g,
@@ -1421,7 +1417,8 @@ func (m *Model) renderTimelineViewFrame(mainTopRow int) timelineViewRender {
 			style = style.BorderForeground(m.theme.Focus.PanelBorderFocused.ForegroundColor())
 			tableStyles = m.activeTableStyle
 		}
-		tableView = m.renderTimelineGroupingNotice(style.Render(renderStyledTableViewWithStyles(&m.timelineTable, tableStyles)))
+		opts := tableRenderOptions{cursorMark: mailCursorMark(m.theme)}
+		tableView = m.renderTimelineGroupingNotice(style.Render(renderStyledTableViewWithStylesAndOptions(&m.timelineTable, tableStyles, opts)))
 	}
 
 	var mainContent string
@@ -2782,22 +2779,10 @@ func (m *Model) appendTimelineStatusParts(parts []string) []string {
 		if m.timeline.rangeMode {
 			parts = append(parts, "range select")
 		}
-		if selected := m.timelineSelectedCount(); selected > 0 {
-			parts = append(parts, countLabel(selected, "message selected", "messages selected"))
-		}
-	}
-	if m.timeline.searchMode {
-		if m.timeline.searchFocus == timelineSearchFocusResults {
-			parts = append(parts, fmt.Sprintf("Search results: %d", len(m.timeline.searchResults)))
-		} else if m.timeline.searchResults != nil {
-			parts = append(parts, fmt.Sprintf("Search: %d results", len(m.timeline.searchResults)))
-		} else {
-			parts = append(parts, "Search input")
-		}
 	}
 	if m.activeTab == tabTimeline && m.timeline.body != nil && !m.timelineIsReadOnlyDiagnostic() {
 		if !m.timeline.quickRepliesReady && m.classifier != nil {
-			parts = append(parts, "⚡ generating replies…")
+			parts = append(parts, "Generating replies…")
 		} else if m.timeline.quickRepliesReady && !m.timeline.quickReplyOpen {
 			parts = append(parts, "ctrl+q: quick reply")
 		}
@@ -2808,8 +2793,76 @@ func (m *Model) appendTimelineStatusParts(parts []string) []string {
 	return parts
 }
 
+func (m *Model) timelineSearchStatus(width int) string {
+	query := strings.TrimSpace(m.timeline.searchInput.Value())
+	if query == "" {
+		return "Search input"
+	}
+	scope := displayFolderName(m.currentFolder)
+	if strings.HasPrefix(query, "/*") {
+		scope = "All folders"
+	}
+	label := "Searching"
+	if m.timeline.searchError != "" {
+		label = "Search failed · " + truncateVisual(m.timeline.searchError, max(20, width/3))
+	} else if m.timeline.searchResults != nil && query == strings.TrimSpace(m.timeline.searchResultsQuery) {
+		label = countLabel(len(m.timeline.searchResults), "result", "results")
+	}
+	if m.timeline.searchFocus == timelineSearchFocusResults {
+		label = truncateVisual(query, max(16, width/3)) + " · " + label
+	}
+	return label + " · " + truncateVisual(scope, max(12, width/5))
+}
+
+// Use the resolver for labels, just as we do when handling a key.
+func (m *Model) timelineAction(command, action string) string {
+	if key := m.commandHelpKey("timeline", command); key != "" {
+		return key + ": " + action
+	}
+	return ""
+}
+
+func (m *Model) readerFocusKey() string {
+	if m.keyboard == nil {
+		return "Tab"
+	}
+	if cmd, ok := m.keyboard.Resolve("timeline", keyboardModeNormal, "tab"); ok && cmd == CommandPaneNext && m.keyboard.Profile() != keyboardProfileCustom {
+		return "Tab"
+	}
+	return m.commandHelpKey("timeline", CommandPaneNext)
+}
+
+func (m *Model) timelineBrowseActions() string {
+	first := m.timelineAction(CommandTimelineActivate, "open")
+	if m.timeline.selectedEmail != nil {
+		first = joinHintSegments(m.readerFocusKey()+": read", m.timelineAction(CommandBrowseBack, "close"))
+	} else if m.timeline.searchMode {
+		return joinHintSegments(first, m.timelineAction(CommandBrowseBack, "back to search"), m.timelineAction(CommandMailReplySender, "reply"), m.timelineAction(CommandMailReplyAll, "reply all"), m.timelineAction(CommandMailForward, "forward"), m.timelineAction(CommandMailDeleteConfirm, "delete"))
+	}
+	return joinHintSegments(first, m.timelineAction(CommandComposeNew, "new"), m.timelineAction(CommandMailReplySender, "reply"), m.timelineAction(CommandMailDeleteConfirm, "delete"), m.timelineAction(CommandHelpSearch, "search"))
+}
+
+// The first row scrolls with the input cursor. The second stays reachable
+// even if a long query, a help message or a provider error fills the row.
+func (m *Model) timelineSearchRows(width int) []string {
+	input := m.timeline.searchInput
+	prefix := m.commandHelpKey("timeline", CommandHelpSearch) + " "
+	input.SetWidth(max(1, width-ansi.StringWidth(prefix)-3))
+	input.SetCursor(input.Position())
+	actions := []string{"Enter: results", "Esc: clear"}
+	if m.timelineIsReadOnlyDiagnostic() {
+		actions = append(actions, "read-only local search")
+	} else {
+		actions = append(actions, "Ctrl+I: server search")
+		if !strings.HasPrefix(strings.TrimSpace(input.Value()), "/*") {
+			actions = append(actions, "/* all folders")
+		}
+	}
+	return []string{prefix + input.View(), joinHintSegments(actions...)}
+}
+
 func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
-	if m.activeTab != tabTimeline {
+	if m.activeTab != tabTimeline || chrome.FocusedPanel == panelSidebar {
 		return "", false
 	}
 	if m.timeline.quickReplyOpen {
@@ -2859,23 +2912,16 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 				previewSegments = append(previewSegments, "z: full-screen", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("back to results"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 				return joinHintSegments(previewSegments...), true
 			}
+			if !m.timelineIsReadOnlyDiagnostic() && m.timelineSelectedCount() == 0 {
+				return m.timelineBrowseActions(), true
+			}
 			return joinHintSegments(append(
 				[]string{fmt.Sprintf("%d results", len(m.timeline.threadRowMap)), m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandTimelineGroupCycle, "group")},
 				append(m.timelineMessageActionHintSegments(),
 					fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), m.movementHint("timeline", "results"), "space: select", "enter: open", m.timelineBackHint("back to search"))...,
 			)...), true
 		}
-		if m.timeline.searchError != "" {
-			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "Error: "+m.timeline.searchError, m.timelineBackHint("back")), true
-		}
-		query := m.timeline.searchInput.Value()
-		if !m.timelineIsReadOnlyDiagnostic() && m.timeline.searchResults != nil && len(m.timeline.searchResults) == 0 && query != "" && !strings.HasPrefix(query, "/*") {
-			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), fmt.Sprintf("No results in this folder — try: /* %s", query), "ctrl+i: server search", m.timelineBackHint("back")), true
-		}
-		if m.timelineIsReadOnlyDiagnostic() {
-			return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "read-only local search", "enter: results", m.timelineBackHint("back")), true
-		}
-		return joinHintSegments(fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), "current-folder hybrid search", "enter: results", "ctrl+i: server search", m.timelineBackHint("back")), true
+		return joinHintSegments(m.timelineSearchRows(max(m.windowWidth, 80) - 2)...), true
 	}
 	if m.timeline.chatFilterMode {
 		return joinHintSegments(append(
@@ -2909,7 +2955,14 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 			return joinHintSegments(selectionHints...), true
 		}
 		if m.usesDefaultKeyboardProfile() && (m.timeline.selectedEmail == nil || !m.timeline.selectedEmail.IsDraft) {
-			return joinHintSegments("Esc: close", m.commandHint("timeline", CommandMailArchiveCurrent, "archive"), "Del: delete", "Ctrl+R: reply", "Y: copy"), true
+			files := ""
+			if hasAttachments {
+				files = "s: save attachment"
+				if hasMultipleAttachments {
+					files = joinHintSegments("[ / ]: files", files)
+				}
+			}
+			return joinHintSegments(m.timelineAction(CommandBrowseBack, "close"), files, "z: full-screen", m.timelineAction(CommandMailReplySender, "reply"), m.timelineAction(CommandMailArchiveCurrent, "archive"), m.timelineAction(CommandMailDeleteConfirm, "delete"), "Y: copy"), true
 		}
 		segments := []string{m.timelinePanelSwitchHint(), m.commandHint("timeline", CommandComposeNew, "compose")}
 		segments = append(segments, m.timelineMessageActionHintSegments()...)
@@ -2942,9 +2995,9 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 	}
 	if m.timeline.selectedEmail != nil {
 		if m.usesDefaultKeyboardProfile() {
-			return joinHintSegments("Enter: open", "Ctrl+N: new", "Ctrl+R: reply", "Del: delete", "/: search"), true
+			return m.timelineBrowseActions(), true
 		}
-		segments := append([]string{m.timelinePanelSwitchHint(), m.commandHint("timeline", CommandComposeNew, "compose")}, m.timelineMessageActionHintSegments()...)
+		segments := append([]string{m.readerFocusKey() + ": read", m.timelineAction(CommandBrowseBack, "close"), m.commandHint("timeline", CommandComposeNew, "compose")}, m.timelineMessageActionHintSegments()...)
 		segments = append(segments, m.commandHint("timeline", CommandTimelineGroupCycle, "group"), "V: range", "U: unread")
 		if m.timelinePrintAvailableFromTimeline() {
 			if printHint := m.previewPrintHint("timeline"); printHint != "" {
@@ -2955,20 +3008,21 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		return joinHintSegments(segments...), true
 	}
 	if m.timelineSelectedCount() > 0 {
-		segments := []string{m.primaryTabShortcutHint(), m.commandHint("timeline", CommandComposeNew, "compose")}
-		segments = append(segments, m.timelinePrimaryMessageActionHintSegments()...)
-		segments = append(segments, m.commandHint("timeline", CommandTimelineGroupCycle, "group"), m.commandHint("timeline", CommandTimelineSortCycle, "sort"), "V: toggle", "space: select", "Esc: clear", m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings"), m.movementHint("timeline", "navigate"), "shift+↑/↓: toggle", m.timelineOpenPreviewHint(), m.foldersFocusHint("timeline"), "enter: open", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+		segments := []string{m.timelineAction(CommandBrowseBack, "clear"), "Space: select", m.timelineAction(CommandMailDeleteConfirm, "delete selected")}
+		if len(m.selectedTimelineArchiveEmails()) > 0 {
+			segments = append(segments, m.timelineAction(CommandMailArchiveCurrent, "archive selected"), m.timelineAction(CommandMailMove, "move selected"))
+		}
 		return joinHintSegments(segments...), true
 	}
 	if m.usesDefaultKeyboardProfile() && m.currentTimelineRowEmail() != nil {
-		return joinHintSegments("Enter: open", "Ctrl+N: new", "Ctrl+R: reply", "Del: delete", "/: search"), true
+		return m.timelineBrowseActions(), true
 	}
 	if m.usesDefaultKeyboardProfile() && chrome.FocusedPanel == panelTimeline {
-		return joinHintSegments("Enter: open", "Ctrl+N: new", "Ctrl+R: reply", "Del: delete", "/: search"), true
+		return m.timelineBrowseActions(), true
 	}
-	segments := []string{m.primaryTabShortcutHint(), m.timelinePanelSwitchHint(), m.commandHint("timeline", CommandComposeNew, "compose")}
+	segments := []string{m.timelineAction(CommandTimelineActivate, "open"), m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandHelpSearch, "search"), m.primaryTabShortcutHint(), m.timelinePanelSwitchHint()}
 	if m.hasMultipleAccounts() {
-		segments = append(segments, "A: accounts")
+		segments = append(segments, m.commandHint(keyboardScopeGlobal, CommandAccountSwitcher, "accounts"))
 	}
 	if m.currentTimelineRowEmail() != nil {
 		if m.currentTimelineDraftEmail() != nil {
@@ -2978,19 +3032,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 			}
 			segments = append(segments, m.timelinePrimaryMessageActionHintSegments()...)
 		} else if m.windowWidth > 0 && m.windowWidth <= 80 {
-			segments = []string{
-				m.primaryTabShortcutHint(),
-				m.commandHint("timeline", CommandComposeNew, "compose"),
-				m.commandHint("timeline", CommandMailReplyAll, "all"),
-				m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings"),
-				m.commandHint("timeline", CommandMailDeleteConfirm, "delete"),
-				m.commandHint("timeline", CommandMailDeleteImmediate, "delete now"),
-				m.timelinePanelSwitchHint(),
-				m.commandHint("timeline", CommandMailReplySender, "sender"),
-				m.commandHint("timeline", CommandMailForward, "forward"),
-				m.commandHint("timeline", CommandMailArchiveCurrent, "archive"),
-				m.commandHint("timeline", CommandMailReclassify, "re-classify"),
-			}
+			segments = append(segments, m.commandHint("timeline", CommandMailReplySender, "sender"), m.commandHint("timeline", CommandMailDeleteConfirm, "delete"), m.commandHint("timeline", CommandMailArchiveCurrent, "archive"))
 		} else {
 			segments = append(segments, m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings"), "U: unread")
 			segments = append(segments, m.commandHint("timeline", CommandMailReplyAll, "all"), m.commandHint("timeline", CommandMailReplySender, "sender"), m.commandHint("timeline", CommandMailForward, "forward"), m.commandHint("timeline", CommandMailDeleteConfirm, "delete"), m.commandHint("timeline", CommandMailDeleteImmediate, "delete now"), m.commandHint("timeline", CommandMailArchiveCurrent, "archive"), m.commandHint("timeline", CommandMailReclassify, "re-classify"), "V: range", "*: star")
@@ -2998,10 +3040,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 	} else {
 		segments = append(segments, m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings"))
 	}
-	segments = append(segments, m.foldersFocusHint("timeline"), m.timelineOpenPreviewHint(), m.commandHint("timeline", CommandTimelineGroupCycle, "group"), m.commandHint("timeline", CommandTimelineSortCycle, "sort"), m.movementHint("timeline", "navigate"), "ctrl+d/u: half-page", "space: select", "shift+↑/↓: toggle", "enter: open")
-	if m.timelineSelectedCount() == 0 {
-		segments = append(segments, m.commandHint("timeline", CommandHelpSearch, "hybrid search"))
-	}
+	segments = append(segments, m.foldersFocusHint("timeline"), m.timelineOpenPreviewHint(), m.commandHint("timeline", CommandTimelineGroupCycle, "group"), m.commandHint("timeline", CommandTimelineSortCycle, "sort"), m.movementHint("timeline", "navigate"), "ctrl+d/u: half-page", "space: select", "shift+↑/↓: toggle")
 	segments = append(segments, m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "sidebar"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 	return joinHintSegments(segments...), true
 }
@@ -3035,7 +3074,7 @@ func (m *Model) timelineMessageActionHintSegments() []string {
 func (m *Model) timelinePrimaryMessageActionHintSegments() []string {
 	if m.usesDefaultKeyboardProfile() {
 		if m.timelineSelectedCount() > 0 {
-			segments := []string{"Del: delete selected", "Shift+Del: delete now"}
+			segments := []string{m.timelineAction(CommandMailDeleteConfirm, "delete selected"), m.timelineAction(CommandMailDeleteImmediate, "delete now")}
 			if len(m.selectedTimelineArchiveEmails()) > 0 {
 				segments = append(segments, m.commandHint("timeline", CommandMailArchiveCurrent, "archive selected"), m.commandHint("timeline", CommandMailMove, "move selected"))
 			}
@@ -3778,8 +3817,9 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 		if m.timelineIsReadOnlyDiagnostic() {
 			return m, nil, true
 		}
-		if !m.loading && m.focusedPanel == panelPreview && m.timeline.body != nil &&
-			len(m.timeline.body.Attachments) > 0 && !m.timeline.attachmentSavePrompt {
+		if !m.loading && !m.timeline.bodyLoading && (m.focusedPanel == panelPreview || m.timeline.fullScreen) &&
+			m.timeline.body != nil && (m.timeline.bodyMessageID == "" || m.timelineBodyLoadedFor(m.timeline.selectedEmail)) &&
+			m.timeline.selectedAttachment >= 0 && m.timeline.selectedAttachment < len(m.timeline.body.Attachments) && !m.timeline.attachmentSavePrompt {
 			att := m.timeline.body.Attachments[m.timeline.selectedAttachment]
 			defaultPath := expandTilde("~/Downloads/" + att.Filename)
 			savePath, warning, _ := attachmentSaveCollision(defaultPath)

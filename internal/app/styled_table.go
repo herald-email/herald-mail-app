@@ -24,6 +24,7 @@ func renderStyledTableView(t *table.Model, _ int) string {
 
 type tableRenderOptions struct {
 	compactLeadingCell bool
+	cursorMark         string
 }
 
 func renderStyledTableViewWithStyles(t *table.Model, styles table.Styles) string {
@@ -68,7 +69,17 @@ func renderStyledTableViewWithStylesAndOptions(t *table.Model, styles table.Styl
 	for i := start; i < end; i++ {
 		row := rows[i]
 		sb.WriteByte('\n')
-		sb.WriteString(fitTableLine(renderTableRow(cols, row, i == cursor, styles, opts), targetWidth))
+		line := fitTableLine(renderTableRow(cols, row, styles, opts), targetWidth)
+		if i == cursor {
+			// Apply the complete selection role once, including reverse video,
+			// padding and inter-column gaps. Inner resets would punch holes in it.
+			line = ansi.Strip(line)
+			if opts.cursorMark != "" && strings.HasPrefix(line, " ") {
+				line = opts.cursorMark + line[1:]
+			}
+			line = styles.Selected.Render(line)
+		}
+		sb.WriteString(line)
 	}
 
 	// Pad with blank rows to fill the viewport when data rows < height.
@@ -79,7 +90,7 @@ func renderStyledTableViewWithStylesAndOptions(t *table.Model, styles table.Styl
 		emptyRow := make(table.Row, len(cols))
 		for i := rendered; i < height; i++ {
 			sb.WriteByte('\n')
-			sb.WriteString(fitTableLine(renderTableRow(cols, emptyRow, false, styles, opts), targetWidth))
+			sb.WriteString(fitTableLine(renderTableRow(cols, emptyRow, styles, opts), targetWidth))
 		}
 	}
 
@@ -139,10 +150,7 @@ func renderTableHeader(cols []table.Column, styles table.Styles, opts tableRende
 	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 }
 
-// renderTableRow renders a single data row. When selected is true, the Selected
-// style is applied per-cell to ensure the background color covers the full row
-// (wrapping the joined line doesn't work because inner ANSI codes reset the bg).
-func renderTableRow(cols []table.Column, row table.Row, selected bool, styles table.Styles, opts tableRenderOptions) string {
+func renderTableRow(cols []table.Column, row table.Row, styles table.Styles, opts tableRenderOptions) string {
 	parts := make([]string, 0, len(cols))
 	visibleCol := 0
 	for i, col := range cols {
@@ -157,17 +165,6 @@ func renderTableRow(cols []table.Column, row table.Row, selected bool, styles ta
 		// clipped at the correct visual position.
 		cell := ansi.Truncate(value, col.Width, "…")
 		cellStyle := lipgloss.NewStyle().Width(col.Width).MaxWidth(col.Width).Inline(true)
-		if selected {
-			// Apply selection colors directly to each cell so the background
-			// isn't overridden by inner ANSI codes from styled sender etc.
-			cellStyle = cellStyle.
-				Foreground(styles.Selected.GetForeground()).
-				Background(styles.Selected.GetBackground()).
-				Underline(styles.Selected.GetUnderline()).
-				Bold(styles.Selected.GetBold())
-			// Strip inner ANSI from cell value to prevent color conflicts.
-			cell = ansi.Strip(cell)
-		}
 		cellWrapper := styles.Cell
 		if opts.compactLeadingCell && visibleCol == 0 {
 			cellWrapper = cellWrapper.PaddingLeft(0).PaddingRight(0)

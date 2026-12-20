@@ -176,6 +176,7 @@ func TestChromeHeightBudget_ChatLongAnswerStaysInsideMainView(t *testing.T) {
 	m := makeSizedModel(t, 120, 24)
 	m.activeTab = tabTimeline
 	m.timeline.emails = mockEmails()
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.showChat = true
 	m.focusedPanel = panelChat
 	m.chatMessages = []ai.ChatMessage{
@@ -200,6 +201,7 @@ func TestChromeHeightBudget_ChatWaitingRowStaysInsideMainView(t *testing.T) {
 	m := makeSizedModel(t, 120, 24)
 	m.activeTab = tabTimeline
 	m.timeline.emails = mockEmails()
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.showChat = true
 	m.focusedPanel = panelChat
 	m.chatWaiting = true
@@ -220,8 +222,8 @@ func TestChromeHeightBudget_ChatWaitingRowStaysInsideMainView(t *testing.T) {
 	if !strings.Contains(stripped, "Thinking...") {
 		t.Fatalf("expected waiting row to remain visible after long history, got:\n%s", stripped)
 	}
-	if strings.Contains(stripped, "> Ask about your emails") {
-		t.Fatalf("waiting chat should reserve the input row for Thinking..., got:\n%s", stripped)
+	if !strings.Contains(stripped, "Wait to send") || !strings.Contains(stripped, "> Draft") {
+		t.Fatalf("waiting chat should keep the draft and timer visible, got:\n%s", stripped)
 	}
 }
 

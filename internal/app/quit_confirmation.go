@@ -19,11 +19,19 @@ func (m *Model) requestQuit(confirm bool) tea.Cmd {
 		m.cleanup()
 		return tea.Quit
 	}
+	m.quitFromBrowse = !confirm
 	m.quitDeadline = time.Now().Add(quitConfirmationWindow)
 	deadline := m.quitDeadline
 	return tea.Tick(quitConfirmationWindow, func(time.Time) tea.Msg {
 		return quitConfirmationExpiredMsg{deadline: deadline}
 	})
+}
+
+func (m *Model) quitWarningText() string {
+	if m.quitFromBrowse {
+		return "Press Ctrl+C within 3s to exit."
+	}
+	return quitConfirmationText
 }
 
 func (m *Model) renderQuitWarning() string {
@@ -32,5 +40,5 @@ func (m *Model) renderQuitWarning() string {
 		w = 80
 	}
 	return m.theme.Severity.Caution.Style().Bold(true).Width(w).Padding(0, 1).
-		Render(safeChromeLine(quitConfirmationText, max(0, w-2)))
+		Render(safeChromeLine(m.quitWarningText(), max(0, w-2)))
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,7 +42,22 @@ func (m *Model) submitChat() tea.Cmd {
 		m.resetChatConversation()
 		return nil
 	}
+	if m.chatWaiting {
+		return nil
+	}
+	if question == "/sources" && len(m.chatCitations) > 0 {
+		m.chatInput.SetValue("")
+		m.openChatSources()
+		return nil
+	}
+	if question == "/matches" && m.chatProposal != nil {
+		m.chatInput.SetValue("")
+		return m.viewChatMatches()
+	}
 	m.chatInput.SetValue("")
+	m.chatCitations = nil
+	m.chatProposal = nil
+	m.chatAnchor = nil
 	m.chatWaiting = true
 	startedAt := time.Now()
 	m.chatStartedAt = startedAt
@@ -87,6 +103,10 @@ func isChatResetCommand(value string) bool {
 
 func (m *Model) resetChatConversation() {
 	m.chatGeneration++
+	m.chatCitations = nil
+	m.chatSourceView = nil
+	m.chatAnchor = nil
+	m.chatProposal = nil
 	m.chatWaiting = false
 	m.chatMessages = nil
 	m.chatMessageTimes = nil
@@ -277,84 +297,147 @@ func (m *Model) chatWaitingLabel() string {
 	return "Thinking... " + chatElapsedLabel(elapsed)
 }
 
-// renderChatPanel renders the chat panel content (without border)
-func (m *Model) renderChatPanel() string {
-	w := m.effectiveChatPanelWidth(m.windowWidth)
-	contentHeight := m.chatPanelContentHeight()
-	rows := make([]string, 0, contentHeight)
+const chatHiddenWarning = "Chat hidden at this size — widen terminal to open it"
 
-	// Title
-	titleStyle := lipgloss.NewStyle().
-		Foreground(m.theme.Severity.Info.ForegroundColor()).
-		Bold(true)
-	rows = append(rows, chatPanelFitRow(titleStyle.Render("Chat"), w))
-	rows = append(rows, strings.Repeat("─", w))
-
-	// Message history — show last messages that fit in height
-	userStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Primary.ForegroundColor())
-	aiStyle := lipgloss.NewStyle().Foreground(m.theme.Severity.Info.ForegroundColor())
-
-	historyLines := chatHistoryLineCapacity(contentHeight)
-
-	// Rebuild wrap cache if stale
-	m.ensureChatWrappedLines(w)
-
-	// Collect rendered message lines (newest-last)
-	var msgLines []string
-	for i, msg := range m.chatMessages {
-		style := aiStyle
-		if msg.Role == "user" {
-			style = userStyle
+// Reconcile the table with the drawer when status hints wrap to a new height.
+// The chat panel reads the layout on every render, but the table caches it.
+func (m *Model) syncChatTimelineHeight() {
+	if m.activeTab == tabTimeline && m.showChat && m.focusedPanel == panelChat && m.windowWidth > 0 {
+		// The table viewport excludes its single rendered header row.
+		if height := m.chatPanelContentHeight(); height != m.timelineTable.Height()+1 {
+			m.timelineTable.SetHeight(height + 1)
 		}
-		for _, line := range m.chatWrappedLines[i] {
-			for _, visualLine := range strings.Split(style.Render(line), "\n") {
-				msgLines = append(msgLines, chatPanelFitRow(visualLine, w))
-			}
-		}
-		msgLines = append(msgLines, "")
 	}
-
-	maxScroll := chatMaxScrollOffset(len(msgLines), historyLines)
-	m.chatScrollOffset = clampInt(m.chatScrollOffset, 0, maxScroll)
-	start := len(msgLines) - historyLines - m.chatScrollOffset
-	if start < 0 {
-		start = 0
-	}
-	end := start + historyLines
-	if end > len(msgLines) {
-		end = len(msgLines)
-	}
-	msgLines = msgLines[start:end]
-
-	// Pad to fill space
-	for len(msgLines) < historyLines {
-		msgLines = append([]string{chatPanelFitRow("", w)}, msgLines...)
-	}
-	rows = append(rows, msgLines...)
-	rows = append(rows, strings.Repeat("─", w))
-
-	// Input field
-	if m.chatWaiting {
-		waitStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
-		rows = append(rows, chatPanelFitRow(waitStyle.Render(m.chatWaitingLabel()), w))
-	} else {
-		inputWidth := w - lipgloss.Width(m.chatInput.Prompt)
-		if inputWidth < 1 {
-			inputWidth = 1
-		}
-		m.chatInput.SetWidth(inputWidth)
-		rows = append(rows, chatPanelFitRow(m.chatInput.View(), w))
-	}
-
-	return strings.Join(chatPanelFitRows(rows, contentHeight, w), "\n")
 }
 
-func chatPanelFitRows(rows []string, target, width int) []string {
+func (m *Model) chatHints() string {
+	if m.chatSourceView != nil {
+		return joinHintSegments("esc: back to chat", "pgup/pgdn: scroll", "home/end: jump")
+	}
+	action := "enter: send"
+	if m.chatWaiting {
+		return joinHintSegments("Wait to send · draft only, no queue", "esc: close chat", "pgup/pgdn: scroll", "tab: next panel")
+	} else if m.chatAgent == nil {
+		return joinHintSegments("esc: close chat", m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings after closing"), "tab: next panel")
+	} else if m.chatProposal != nil {
+		action = joinHintSegments("/matches: view matches", action)
+	}
+	if len(m.chatCitations) > 0 {
+		action = joinHintSegments(action, "/sources: inspect")
+	}
+	return joinHintSegments(action, "esc: close chat", "pgup/pgdn: scroll", "home/end: jump", "/clear: reset", "tab: next panel", "shift+tab: prev panel")
+}
+
+func (m *Model) chatProviderLabel() string {
+	if m.chatAgent == nil {
+		return "unavailable"
+	}
+	if m.cfg != nil && !strings.EqualFold(m.cfg.AI.Provider, "disabled") {
+		return chatAgentProviderConfig(m.cfg).Provider
+	}
+	return "test runner"
+}
+
+func (m *Model) chatIntroduction() []string {
+	if m.chatAgent == nil {
+		steps := []string{"Set up Chat", ""}
+		if m.demoMode {
+			steps = append(steps, "Start Herald without --demo to connect your own mail.", "")
+		}
+		return append(steps, "Press Esc, then "+m.commandHelpKey(keyboardScopeGlobal, CommandAppSettings)+" to open Settings.", "Choose AI to set up a provider and review sharing.")
+	}
+	lines := []string{"Ask about your mail", "", "Herald shares the folder, active tab, Timeline IDs and recent conversation with the provider."}
+	switch m.activeTab {
+	case tabCompose:
+		lines = append(lines, "The current draft is included.")
+	case tabContacts, tabCalendar, tabMemories:
+		lines = append(lines, "The highlighted item is not attached.")
+	}
+	if m.chatTools != "" {
+		lines = append(lines, "", "Available tools · "+m.chatTools, "Citations appear with the answer.")
+	}
+	return lines
+}
+
+// renderChatPanel draws just the visible rows. The same visual lines supply
+// Home, End, paging, mouse scrolling and the location indicator.
+func (m *Model) renderChatPanel() string {
+	w := m.effectiveChatPanelWidth(m.windowWidth)
+	h := m.chatPanelContentHeight()
+	visible := chatHistoryLineCapacity(h)
+	start, end := m.chatRange(w, visible)
+	titleStyle := lipgloss.NewStyle().Foreground(m.theme.Severity.Info.ForegroundColor()).Bold(true)
+	body := m.theme.Text.Primary.Style()
+	muted := m.theme.Text.Muted.Style()
+	title := "Chat · " + m.chatProviderLabel()
+	if m.chatSourceView != nil {
+		title = "Sources"
+	}
+	if len(m.chatWrappedLines) > visible {
+		title += fmt.Sprintf("  %d–%d/%d", start+1, end, len(m.chatWrappedLines))
+	}
+	scope := "No provider connected"
+	if m.demoMode {
+		scope = "Demo mode · Sample mail only"
+	}
+	if m.chatAgent != nil {
+		counts := fmt.Sprintf(" · %d emails · %d selected", len(m.chatVisibleMessageIDs(chatAgentMaxVisibleIDs)), len(m.chatSelectedMessageIDs(chatAgentMaxSelectedIDs)))
+		scope = truncateVisual(firstNonEmptyString(m.currentFolder, "Mail"), max(1, w-ansi.StringWidth(counts))) + counts
+	}
+	rows := []string{titleStyle.Render(title), muted.Render(scope), strings.Repeat("─", w)}
+	if len(m.chatMessages) == 0 {
+		for i, line := range m.chatIntroduction() {
+			style := body
+			if i == 0 {
+				style = titleStyle
+			}
+			for _, part := range strings.Split(ansi.Wrap(line, w, ""), "\n") {
+				rows = append(rows, style.Render(part))
+			}
+		}
+	} else {
+		for _, line := range m.chatWrappedLines[start:end] {
+			if line.offset == 0 && m.chatSourceView == nil {
+				prefix := m.chatMessagePrefix(line.message, m.chatMessages[line.message])
+				rows = append(rows, titleStyle.Render(prefix)+body.Render(strings.TrimPrefix(line.text, prefix)))
+			} else {
+				rows = append(rows, body.Render(line.text))
+			}
+		}
+	}
+	rows = chatPanelFitRows(rows, h-2)
+	status := strings.Repeat("─", w)
+	if m.chatWaiting {
+		status = titleStyle.Render(m.chatWaitingLabel() + " · Wait to send")
+	} else if m.chatProposal != nil {
+		status = titleStyle.Render("/matches · View matches in Timeline")
+	}
+	rows = append(rows, status)
+	input := "Esc · Close Chat"
+	if m.chatSourceView != nil {
+		input = "Esc · Back to Chat"
+		status = strings.Repeat("─", w)
+	} else if m.chatAgent != nil {
+		m.chatInput.SetWidth(max(1, w-lipgloss.Width(m.chatInput.Prompt)))
+		field := m.chatInput
+		if m.chatWaiting {
+			field.Placeholder = "Draft only · no queue"
+		}
+		input = field.View()
+	}
+	rows = append(rows, input)
+	for i, line := range rows {
+		rows[i] = chatPanelFitRow(line, w)
+	}
+	return strings.Join(rows, "\n")
+}
+
+func chatPanelFitRows(rows []string, target int) []string {
 	if len(rows) > target {
 		rows = rows[:target]
 	}
 	for len(rows) < target {
-		rows = append(rows, chatPanelFitRow("", width))
+		rows = append(rows, "")
 	}
 	return rows
 }
@@ -376,70 +459,91 @@ func (m *Model) chatPanelContentHeight() int {
 }
 
 func chatHistoryLineCapacity(contentHeight int) int {
-	// Title, top divider, bottom divider, and input/thinking row occupy four rows.
-	if lines := contentHeight - 4; lines >= 1 {
-		return lines
-	}
-	return 1
+	// Title, scope, divider, action and draft.
+	return max(1, contentHeight-5)
+}
+
+// A byte position in a message stays meaningful when the panel rewraps.
+// The blank divider before each subsequent turn has offset -1.
+type chatPosition struct {
+	message int
+	offset  int
+}
+type chatLine struct {
+	chatPosition
+	text string
 }
 
 func (m *Model) ensureChatWrappedLines(width int) {
-	if m.chatWrappedLines != nil && m.chatWrappedWidth == width && len(m.chatWrappedLines) == len(m.chatMessages) {
+	if m.chatWrappedLines != nil && m.chatWrappedWidth == width {
 		return
 	}
 	m.ensureChatMessageTiming()
-	m.chatWrappedLines = make([][]string, len(m.chatMessages))
-	for i, msg := range m.chatMessages {
-		prefix := m.chatMessagePrefix(i, msg)
-		m.chatWrappedLines[i] = wrapText(prefix+msg.Content, width)
+	m.chatWrappedLines = nil
+	messages := m.chatMessages
+	if m.chatSourceView != nil {
+		messages = []ai.ChatMessage{{Content: m.chatSourceView.text}}
+	}
+	for i, msg := range messages {
+		if i > 0 {
+			m.chatWrappedLines = append(m.chatWrappedLines, chatLine{chatPosition: chatPosition{i, -1}})
+		}
+		text := strings.ReplaceAll(ansi.Strip(msg.Content), "\r", "")
+		if m.chatSourceView == nil {
+			text = m.chatMessagePrefix(i, msg) + text
+		}
+		offset := 0
+		for _, line := range strings.Split(ansi.Wrap(text, width, ""), "\n") {
+			if n := strings.Index(text[offset:], line); n >= 0 {
+				offset += n
+			}
+			m.chatWrappedLines = append(m.chatWrappedLines, chatLine{chatPosition{i, offset}, line})
+			offset = min(len(text), offset+len(line))
+			if offset < len(text) && text[offset] == '\n' {
+				offset++
+			}
+		}
 	}
 	m.chatWrappedWidth = width
 }
 
-func chatMaxScrollOffset(totalLines, visibleLines int) int {
-	if totalLines <= visibleLines {
-		return 0
-	}
-	return totalLines - visibleLines
-}
-
-func (m *Model) chatHistoryLineCount(width int) int {
+func (m *Model) chatRange(width, visible int) (int, int) {
 	m.ensureChatWrappedLines(width)
-	total := 0
-	for _, lines := range m.chatWrappedLines {
-		total += len(lines) + 1
+	lines := m.chatWrappedLines
+	bottom := max(0, len(lines)-visible)
+	start := bottom
+	if anchor := m.chatAnchor; anchor != nil {
+		next := sort.Search(len(lines), func(i int) bool {
+			pos := lines[i].chatPosition
+			return pos.message > anchor.message || (pos.message == anchor.message && pos.offset > anchor.offset)
+		})
+		start = clampInt(next-1, 0, bottom)
 	}
-	return total
+	m.chatScrollOffset = bottom - start
+	return start, min(len(lines), start+visible)
 }
 
 func (m *Model) chatHistoryPageStep() int {
-	if step := chatHistoryLineCapacity(m.chatPanelContentHeight()) - 1; step >= 1 {
-		return step
-	}
-	return 1
+	return max(1, chatHistoryLineCapacity(m.chatPanelContentHeight())-1)
 }
 
 func (m *Model) scrollChatHistory(delta int) {
-	if delta == 0 {
-		return
+	visible := chatHistoryLineCapacity(m.chatPanelContentHeight())
+	start, _ := m.chatRange(m.effectiveChatPanelWidth(m.windowWidth), visible)
+	bottom := max(0, len(m.chatWrappedLines)-visible)
+	next := clampInt(start-delta, 0, bottom)
+	m.chatScrollOffset = bottom - next
+	m.chatAnchor = nil
+	if next < bottom {
+		anchor := m.chatWrappedLines[next].chatPosition
+		m.chatAnchor = &anchor
 	}
-	w := m.effectiveChatPanelWidth(m.windowWidth)
-	visibleLines := chatHistoryLineCapacity(m.chatPanelContentHeight())
-	maxScroll := chatMaxScrollOffset(m.chatHistoryLineCount(w), visibleLines)
-	m.chatScrollOffset = clampInt(m.chatScrollOffset+delta, 0, maxScroll)
 }
 
 func (m *Model) jumpChatHistory(top bool) {
-	if !top {
-		m.chatScrollOffset = 0
-		return
+	m.chatAnchor = nil
+	if top {
+		m.chatAnchor = &chatPosition{}
 	}
-	w := m.effectiveChatPanelWidth(m.windowWidth)
-	visibleLines := chatHistoryLineCapacity(m.chatPanelContentHeight())
-	m.chatScrollOffset = chatMaxScrollOffset(m.chatHistoryLineCount(w), visibleLines)
+	m.chatRange(m.effectiveChatPanelWidth(m.windowWidth), chatHistoryLineCapacity(m.chatPanelContentHeight()))
 }
-
-// wrapLines splits text on newlines first, then word-wraps each paragraph to
-// fit within width runes. Consecutive blank lines are collapsed to one blank
-// line, so over-spaced HTML-converted bodies look reasonable.
-// expandTilde replaces a leading "~/" with the user's home directory.

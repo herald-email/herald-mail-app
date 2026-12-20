@@ -128,6 +128,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		switch msg.String() {
 		case "esc":
 			m.clearTimelineSearch()
+			m.finishChatMatches()
 			return m, nil, true
 		case "enter":
 			query := strings.TrimSpace(m.timeline.searchInput.Value())
@@ -169,8 +170,9 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	if m.focusedPanel == panelChat && m.showChat {
 		switch shortcutKey(msg) {
 		case "enter":
-			if !m.chatWaiting {
+			if !m.chatWaiting && m.chatAgent != nil && m.chatSourceView == nil {
 				cmd := m.submitChat()
+				m.syncChatTimelineHeight()
 				if cmd == nil {
 					return m, nil, true
 				}
@@ -181,6 +183,13 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			}
 			return m, nil, true
 		case "esc":
+			if m.chatSourceView != nil {
+				m.chatAnchor = m.chatSourceView.returnTo
+				m.chatSourceView = nil
+				m.chatWrappedLines = nil
+				m.syncChatTimelineHeight()
+				return m, nil, true
+			}
 			m.showChat = false
 			m.chatInput.Blur()
 			if m.windowWidth > 0 {
@@ -211,6 +220,9 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			return m, nil, true
 		case "end":
 			m.jumpChatHistory(false)
+			return m, nil, true
+		}
+		if m.chatAgent == nil || m.chatSourceView != nil {
 			return m, nil, true
 		}
 		var cmd tea.Cmd
@@ -419,7 +431,7 @@ func (m *Model) refreshCurrentFolder() tea.Cmd {
 func (m *Model) toggleChat() tea.Cmd {
 	if !m.loading {
 		if !m.showChat && m.windowWidth > 0 && !m.canRenderChat(m.windowWidth) {
-			m.statusMessage = "Chat hidden at this size — widen terminal to open it"
+			m.statusMessage = chatHiddenWarning
 			return nil
 		}
 		m.showChat = !m.showChat
@@ -429,6 +441,7 @@ func (m *Model) toggleChat() tea.Cmd {
 		if m.showChat {
 			m.focusedPanel = panelChat
 			m.chatInput.Focus()
+			m.syncChatTimelineHeight()
 		} else {
 			m.chatInput.Blur()
 			m.setFocusedPanel(m.defaultFocusPanel())
@@ -547,6 +560,7 @@ func (m *Model) handleEscKey() (tea.Model, tea.Cmd) {
 	}
 	if m.activeTab == tabTimeline && m.timeline.chatFilterMode {
 		m.clearTimelineChatFilter()
+		m.finishChatMatches()
 		return m, nil
 	}
 	if m.activeTab == tabTimeline && m.timeline.selectedEmail != nil {
@@ -567,6 +581,7 @@ func (m *Model) handleEscKey() (tea.Model, tea.Cmd) {
 		}
 		cmd := m.timelineNativeImageClearCmd()
 		m.clearTimelineSearch()
+		m.finishChatMatches()
 		return m, cmd
 	}
 	if m.activeTab == tabTimeline && m.timelineSelectedCount() > 0 {
@@ -629,6 +644,15 @@ func (m *Model) refreshActiveBrowseSurface() tea.Cmd {
 }
 
 func (m *Model) cycleBrowsePanel(forward bool) {
+	if m.activeTab == tabMemories {
+		m.cycleMemoriesFocus(forward)
+		return
+	}
+	if m.activeTab == tabContacts && m.contactDetail != nil && m.contactPreviewEmail == nil {
+		// There are only two contact panes, so both directions switch panes.
+		m.focusContactPane(1 - m.contactFocusPanel)
+		return
+	}
 	if m.activeTab == tabCalendar {
 		if !m.calendarDetailOpen {
 			delta := 1

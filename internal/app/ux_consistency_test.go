@@ -102,9 +102,7 @@ func TestRenderKeyHints_ShowAttachmentNavigationWhenMultipleAttachments(t *testi
 
 	hints := stripANSI(m.renderKeyHints())
 	requireHintSegments(t, hints, "a: archive", "Del: delete", "Ctrl+R: reply", "Y: copy")
-	if strings.Contains(hints, "[") || strings.Contains(hints, "]") {
-		t.Fatalf("expected calm Default preview hints to omit attachment navigation aliases, got %q", hints)
-	}
+	requireHintSegments(t, hints, "[ / ]: files", "s: save attachment")
 	help := m.timelineShortcutHelpSection()
 	if !shortcutHelpSectionsContain([]shortcutHelpSection{help}, "[ / ]", "navigate attachments") {
 		t.Fatalf("expected shortcut help to document attachment navigation, got %#v", help)
@@ -459,7 +457,7 @@ func TestRenderKeyHints_TimelineProtectedActionsStayVisibleAt80Cols(t *testing.T
 				m.timeline.body = &models.EmailBody{TextPlain: "hello world"}
 				m.setFocusedPanel(panelTimeline)
 			},
-			want: []string{"?: help", "Enter: open", "Ctrl+N: new", "Ctrl+R: reply", "Del: delete", "/: search"},
+			want: []string{"?: help", "Tab: read", "Esc: close", "Ctrl+N: new", "Ctrl+R: reply", "Del: delete", "/: search"},
 		},
 		{
 			name: "preview focus",
@@ -490,7 +488,7 @@ func TestRenderKeyHints_TimelineProtectedActionsStayVisibleAt80Cols(t *testing.T
 			setup: func(m *Model) {
 				m.toggleTimelineSelection()
 			},
-			want: []string{"?: help", "Del: delete selected", "Shift+Del: delete now", "a: archive selected"},
+			want: []string{"?: help", "Esc: clear", "Del: delete selected", "a: archive selected"},
 		},
 		{
 			name: "chat filter",
@@ -548,6 +546,7 @@ func TestRenderKeyHints_PrefersChatControlsOverTimelineHints(t *testing.T) {
 	m.activeTab = tabTimeline
 	m.timeline.emails = mockEmails()
 	m.updateTimelineTable()
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.showChat = true
 	m.focusedPanel = panelChat
 	m.updateTableDimensions(220, 50)

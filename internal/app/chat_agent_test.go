@@ -205,7 +205,7 @@ func TestSubmitChatClearCommandResetsConversationWithoutCallingAgent(t *testing.
 			m := &Model{
 				chatAgent:        runner,
 				chatMessages:     []ai.ChatMessage{{Role: "user", Content: "old question"}, {Role: "assistant", Content: "old answer"}},
-				chatWrappedLines: [][]string{{"cached"}},
+				chatWrappedLines: []chatLine{{text: "cached"}},
 				chatWrappedWidth: 72,
 				chatWaiting:      true,
 			}
@@ -267,6 +267,7 @@ func TestChatResetIgnoresStaleInFlightResponse(t *testing.T) {
 
 func TestRenderChatPanelUsesEffectiveWidthForWrappingAndInput(t *testing.T) {
 	m := makeSizedModel(t, 220, 50)
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.showChat = true
 	m.chatMessages = []ai.ChatMessage{{
 		Role:    "assistant",
@@ -337,6 +338,7 @@ func TestRenderChatPanelShowsAssistantElapsedLabel(t *testing.T) {
 
 func TestRenderChatPanelCanScrollOverflowingHistory(t *testing.T) {
 	m := makeSizedModel(t, 120, 24)
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.showChat = true
 	m.focusedPanel = panelChat
 	for i := 1; i <= 24; i++ {
@@ -377,6 +379,7 @@ func TestRenderChatPanelCanScrollOverflowingHistory(t *testing.T) {
 
 func TestRenderChatPanelKeepsInputVisibleAfterLongToolStyleAnswer(t *testing.T) {
 	m := makeSizedModel(t, 120, 24)
+	m.chatAgent = &fakeChatAgentRunner{}
 	m.showChat = true
 	m.focusedPanel = panelChat
 	m.chatMessages = []ai.ChatMessage{
@@ -741,6 +744,11 @@ func TestChatAgentTimelineIntentExplicitIDsProjectsValidatedEmails(t *testing.T)
 		t.Fatalf("explicit ID projection should be synchronous, got command %T", cmd)
 	}
 	updated := updatedModel.(*Model)
+	if updated.timeline.chatFilterMode || updated.activeTab != tabContacts {
+		t.Fatal("agent results should await an explicit request")
+	}
+	updated.chatInput.SetValue("/matches")
+	updated.submitChat()
 	if !updated.timeline.chatFilterMode {
 		t.Fatal("expected typed Timeline intent to enable projected results")
 	}
@@ -779,6 +787,11 @@ func TestChatAgentTimelineIntentKeywordRoutesThroughSearchPipeline(t *testing.T)
 			Label: "invoices",
 		},
 	}})
+	if cmd != nil || m.timeline.searchMode {
+		t.Fatal("keyword Timeline intent should await an explicit request")
+	}
+	m.chatInput.SetValue("/matches")
+	cmd = m.submitChat()
 	if cmd == nil {
 		t.Fatal("keyword Timeline intent should return a search command")
 	}
@@ -835,7 +848,7 @@ func TestChatAgentSummaryFormatsSourceBackedDetails(t *testing.T) {
 	}})
 	updated := updatedModel.(*Model)
 	content := updated.chatMessages[len(updated.chatMessages)-1].Content
-	for _, want := range []string{"Here is the short version.", "Summary: Alice owns", "People:", "Action items:", "Open questions:", "Sources: msg-1, msg-2"} {
+	for _, want := range []string{"Here is the short version.", "Summary: Alice owns", "People:", "Action items:", "Open questions:", "Sources:", "[1] msg-1", "[2] msg-2"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("assistant content missing %q:\n%s", want, content)
 		}

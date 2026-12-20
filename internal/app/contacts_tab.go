@@ -38,9 +38,9 @@ func (m *Model) loadContactDetail(contact models.ContactData) tea.Cmd {
 		emails, err := m.backend.GetContactEmails(contact.Email, 20)
 		if err != nil {
 			logger.Warn("loadContactDetail: %v", err)
-			return ContactDetailLoadedMsg{}
+			return ContactDetailLoadedMsg{Email: contact.Email, Err: err}
 		}
-		return ContactDetailLoadedMsg{Emails: emails}
+		return ContactDetailLoadedMsg{Email: contact.Email, Emails: emails}
 	}
 }
 
@@ -313,6 +313,38 @@ func (m *Model) importAppleContacts() tea.Cmd {
 	}
 }
 
+// Show the familiar Tab alias alongside the preferred key only while bound.
+func (m *Model) contactsPaneKeys(command string, style keyDisplayStyle) string {
+	primary := m.commandKey("contacts", command)
+	alias := "tab"
+	if command == CommandPanePrev {
+		alias = "shift+tab"
+	}
+	keys := displayShortcutKey(primary, style)
+	if cmd, ok := m.keyboard.Resolve("contacts", keyboardModeNormal, alias); ok && cmd == command && alias != primary {
+		keys = displayShortcutKey(alias, style) + "/" + keys
+	}
+	return keys
+}
+
+func (m *Model) focusContactPane(panel int) {
+	if m.contactDetail == nil || m.contactPreviewEmail != nil {
+		return
+	}
+	m.clearPreviewSelection()
+	m.contactFocusPanel = panel
+}
+
+func (m *Model) closeContactDetail() {
+	m.clearPreviewSelection()
+	m.contactFocusPanel = 0
+	m.contactDetail = nil
+	m.contactDetailEmails = nil
+	m.contactDetailNotice = ""
+	m.contactDetailIdx = 0
+	m.resetContactMemoryDossier()
+}
+
 // handleContactsKey handles key events for the Contacts tab.
 func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	key := msg.String()
@@ -358,7 +390,7 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	command, hasCommand := m.scopedCommand("contacts", key)
 	if m.contactPreviewEmail != nil {
 		switch {
-		case key == "esc":
+		case command == CommandBrowseBack:
 			if m.previewSelection.activeOn(previewSelectionContacts) {
 				m.clearPreviewSelection()
 				return m, nil
@@ -408,39 +440,35 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	}
 	switch {
 	case hasCommand && command == CommandHelpSearch:
+		if m.contactDetail != nil && m.contactPreviewEmail == nil {
+			m.closeContactDetail()
+		}
 		m.contactSearchMode = "keyword"
 		m.contactSearch = ""
 	case key == "?":
 		// Plain ? is reserved for global shortcut help; the app-level key
 		// router handles it before Contacts sees this branch.
 		return m, nil
-	case key == "esc":
+	case command == CommandBrowseBack:
 		if m.previewSelection.activeOn(previewSelectionContacts) {
 			m.clearPreviewSelection()
 			return m, nil
 		}
-		// Close inline email preview first, then detail, then search
-		if m.contactPreviewEmail != nil {
-			m.clearPreviewSelection()
-			m.contactPreviewEmail = nil
-			m.contactPreviewBody = nil
-			m.contactPreviewLoading = false
-			m.contactPreviewScroll = 0
-			m.clearPreviewSelection()
+		if m.contactDetail != nil {
+			m.closeContactDetail()
 			return m, nil
 		}
 		m.contactSearchMode = ""
 		m.contactSearch = ""
 		m.contactsFiltered = m.contactsList
 		m.contactsIdx = 0
-		m.contactDetail = nil
-		m.contactDetailEmails = nil
-		m.resetContactMemoryDossier()
 		m.contactFocusPanel = 0
-	case key == "tab":
-		if m.contactDetail != nil {
-			m.contactFocusPanel = 1 - m.contactFocusPanel
-		}
+	case command == CommandPaneNext || command == CommandPanePrev:
+		m.cycleBrowsePanel(command == CommandPaneNext)
+	case command == CommandPaneRight:
+		m.focusContactPane(1)
+	case command == CommandPaneLeft:
+		m.focusContactPane(0)
 	case key == "m":
 		return m, m.toggleMouseCaptureMode()
 	case key == "y" || key == "Y":
@@ -451,6 +479,9 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	case hasCommand && command == CommandPaneDown:
 		if m.contactFocusPanel == 0 {
 			if m.contactsIdx < len(m.contactsFiltered)-1 {
+				if m.contactDetail != nil {
+					m.closeContactDetail()
+				}
 				m.contactsIdx++
 			}
 		} else {
@@ -461,6 +492,9 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	case hasCommand && command == CommandPaneUp:
 		if m.contactFocusPanel == 0 {
 			if m.contactsIdx > 0 {
+				if m.contactDetail != nil {
+					m.closeContactDetail()
+				}
 				m.contactsIdx--
 			}
 		} else {
@@ -468,11 +502,12 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 				m.contactDetailIdx--
 			}
 		}
-	case key == "enter":
+	case command == CommandContactsActivate:
 		if m.contactFocusPanel == 0 {
 			if len(m.contactsFiltered) > 0 && m.contactsIdx < len(m.contactsFiltered) {
 				c := m.contactsFiltered[m.contactsIdx]
 				m.contactDetail = &c
+				m.contactDetailNotice = "Loading…"
 				m.contactDetailEmails = nil
 				m.contactDetailIdx = 0
 				cmds := []tea.Cmd{m.loadContactDetail(c)}
@@ -550,12 +585,15 @@ func (m *Model) renderContactsTab(width, height int) string {
 	var leftSb strings.Builder
 
 	if m.contactSearchMode == "keyword" {
-		leftSb.WriteString(m.theme.Contacts.KeywordSearch.Style().Render(fmt.Sprintf("/ %s_", m.contactSearch)) + "\n")
+		leftSb.WriteString(m.theme.Contacts.KeywordSearch.Style().Render(fmt.Sprintf("%s %s_", m.commandKey("contacts", CommandHelpSearch), m.contactSearch)) + "\n")
 	} else if m.contactSearchMode == "semantic" {
 		leftSb.WriteString(lipgloss.NewStyle().Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(fmt.Sprintf("? %s_", m.contactSearch)) + "\n")
 	} else {
-		leftSb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(
-			fmt.Sprintf("Contacts (%d)", len(m.contactsFiltered))) + "\n")
+		heading := fmt.Sprintf("Contacts (%d)", len(m.contactsFiltered))
+		if m.contactFocusPanel == 0 {
+			heading = "› " + heading
+		}
+		leftSb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(heading) + "\n")
 	}
 
 	if len(m.contactsFiltered) == 0 {
@@ -630,8 +668,7 @@ func (m *Model) renderContactsTab(width, height int) string {
 					ns := lipgloss.NewStyle().Foreground(m.theme.Text.Primary.ForegroundColor())
 					es := lipgloss.NewStyle().Foreground(m.theme.Text.Muted.ForegroundColor())
 					cs := m.theme.Contacts.Company.Style()
-					ks := lipgloss.NewStyle().Foreground(m.theme.Focus.PanelBorder.ForegroundColor())
-					line = ns.Render(dn) + dnPad + "  " + es.Render(em) + emPad + "  " + cs.Render(co) + coPad + "  " + ks.Render(countStr)
+					line = ns.Render(dn) + dnPad + "  " + es.Render(em) + emPad + "  " + cs.Render(co) + coPad + "  " + ns.Render(countStr)
 				}
 			} else if showEmail {
 				separators := 4 // 2 x "  "
@@ -657,8 +694,7 @@ func (m *Model) renderContactsTab(width, height int) string {
 				} else {
 					ns := lipgloss.NewStyle().Foreground(m.theme.Text.Primary.ForegroundColor())
 					es := lipgloss.NewStyle().Foreground(m.theme.Text.Muted.ForegroundColor())
-					ks := lipgloss.NewStyle().Foreground(m.theme.Focus.PanelBorder.ForegroundColor())
-					line = ns.Render(dn) + dnPad + "  " + es.Render(em) + emPad + "  " + ks.Render(countStr)
+					line = ns.Render(dn) + dnPad + "  " + es.Render(em) + emPad + "  " + ns.Render(countStr)
 				}
 			} else {
 				// Narrow: just name + count
@@ -674,8 +710,7 @@ func (m *Model) renderContactsTab(width, height int) string {
 					line = s.Render(dn + dnPad + "  " + countStr)
 				} else {
 					ns := lipgloss.NewStyle().Foreground(m.theme.Text.Primary.ForegroundColor())
-					ks := lipgloss.NewStyle().Foreground(m.theme.Focus.PanelBorder.ForegroundColor())
-					line = ns.Render(dn) + dnPad + "  " + ks.Render(countStr)
+					line = ns.Render(dn) + dnPad + "  " + ns.Render(countStr)
 				}
 			}
 			leftSb.WriteString(line + "\n")
@@ -689,9 +724,9 @@ func (m *Model) renderContactsTab(width, height int) string {
 	rightLines := renderPreviewSelectableRows(m.theme, rightRows, previewSelectionContacts, m.previewSelection, 0)
 	var rightSb strings.Builder
 
-	if m.previewSelection.activeOn(previewSelectionContacts) && m.previewSelection.Mouse {
+	if m.contactPreviewEmail == nil || (m.previewSelection.activeOn(previewSelectionContacts) && m.previewSelection.Mouse) {
 		rightSb.WriteString(strings.Join(rightLines, "\n"))
-	} else if m.contactPreviewEmail != nil {
+	} else {
 		// Inline email preview within the Contacts tab
 		email := m.contactPreviewEmail
 		rightInnerW := rightW - 4
@@ -722,77 +757,7 @@ func (m *Model) renderContactsTab(width, height int) string {
 			}
 			rightSb.WriteString(renderPlainRowsWithSelection(m.theme, lines, m.contactPreviewScroll, maxLines, m.previewSelection, previewSelectionContacts))
 		}
-		rightSb.WriteString("\n" + dimStyle.Render(" Esc: back to contact"))
-	} else if m.contactDetail == nil {
-		rightSb.WriteString(lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor()).
-			Render("  Select a contact and press Enter"))
-	} else {
-		c := m.contactDetail
-		boldStyle := lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor())
-		dimStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
-		normalStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Primary.ForegroundColor())
-		rightInnerW := rightW - 4
-		if rightInnerW < 1 {
-			rightInnerW = 1
-		}
-
-		displayName := c.DisplayName
-		if displayName == "" {
-			displayName = c.Email
-		}
-		rightSb.WriteString(boldStyle.Render(displayName) + "\n")
-		rightSb.WriteString(dimStyle.Render(c.Email) + "\n")
-		if c.Company != "" {
-			rightSb.WriteString(normalStyle.Render("Company: "+c.Company) + "\n")
-		}
-		if len(c.Topics) > 0 {
-			rightSb.WriteString(normalStyle.Render("Topics: "+strings.Join(c.Topics, ", ")) + "\n")
-		}
-
-		firstStr := "—"
-		lastStr := "—"
-		if !c.FirstSeen.IsZero() {
-			firstStr = c.FirstSeen.Format("2006-01-02")
-		}
-		if !c.LastSeen.IsZero() {
-			lastStr = c.LastSeen.Format("2006-01-02")
-		}
-		stats := fmt.Sprintf("First seen: %s  Last seen: %s  Received: %d  Sent: %d",
-			firstStr, lastStr, c.EmailCount, c.SentCount)
-		rightSb.WriteString(dimStyle.Render(stats) + "\n")
-
-		if c.EnrichedAt != nil {
-			rightSb.WriteString(dimStyle.Render("Enriched: "+c.EnrichedAt.Format("2006-01-02")) + "\n")
-		}
-
-		rightSb.WriteString("\n")
-		if dossierLines := m.contactMemoryDossierLines(rightInnerW, contactMemoryDossierMaxLines(contentH)); len(dossierLines) > 0 {
-			rightSb.WriteString(strings.Join(dossierLines, "\n") + "\n\n")
-		}
-		rightSb.WriteString(boldStyle.Render("Recent Emails") + "\n")
-
-		if len(m.contactDetailEmails) == 0 {
-			rightSb.WriteString(dimStyle.Render("  Loading…") + "\n")
-		} else {
-			// Line = "  "(2) + subj(maxSubjW) + "  "(2) + date(10) = maxSubjW+14.
-			maxSubjW := rightInnerW - 14
-			if maxSubjW < 10 {
-				maxSubjW = 10
-			}
-			for i, e := range m.contactDetailEmails {
-				subj := ansi.Truncate(e.Subject, maxSubjW, "…")
-				subjPad := strings.Repeat(" ", maxSubjW-ansi.StringWidth(subj))
-				line := "  " + subj + subjPad + "  " + e.Date.Format("2006-01-02")
-				rowStyle := normalStyle
-				if m.contactFocusPanel == 1 && i == m.contactDetailIdx {
-					rowStyle = lipgloss.NewStyle().
-						Foreground(m.theme.Chrome.TabActive.ForegroundColor()).
-						Background(activeColor).
-						Bold(true)
-				}
-				rightSb.WriteString(rowStyle.Render(line) + "\n")
-			}
-		}
+		rightSb.WriteString("\n" + dimStyle.Render(" "+m.commandHelpKey("contacts", CommandBrowseBack)+": back to contact"))
 	}
 
 	rightPanel := makePanel(rightBorderColor, rightW).Render(rightSb.String())

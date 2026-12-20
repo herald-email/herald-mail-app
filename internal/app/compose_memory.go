@@ -140,13 +140,25 @@ func (m *Model) renderComposeMemoryRadar(width int) string {
 		return ""
 	}
 	if m.windowHeight > 0 && m.windowHeight <= 24 {
-		return accentStyle.Render(truncateVisual("Radar: "+nudgeLine(nudges[0])+" | alt+o/i/d", width))
+		return accentStyle.Render(truncateVisual("Radar › Alt+I inserts “"+composeMemoryInsertPhrase(nudges[0])+"”", width))
 	}
 	header := fmt.Sprintf("Radar: %d memory nudge(s) | alt+o source alt+i insert alt+d dismiss alt+r/s resolve/save alt+p/c research", len(nudges))
 	lines := []string{accentStyle.Render(truncateVisual(header, width))}
 	for i, nudge := range nudges {
 		if i >= 3 {
 			break
+		}
+		if i == 0 {
+			preview := "› "
+			if len(nudge.Evidence) > 0 {
+				preview += "[" + truncateVisual(nudgeEvidenceLabel(nudge.Evidence[0]), width/3) + "] "
+			}
+			preview += "Insert “" + composeMemoryInsertPhrase(nudge) + "”"
+			if state := composeMemoryActionStateLabel(nudge.ActionState); state != "" {
+				preview += " (" + state + ")"
+			}
+			lines = append(lines, accentStyle.Render(truncateVisual(preview, width)))
+			continue
 		}
 		lines = append(lines, dimStyle.Render(truncateVisual("  - "+nudgeLine(nudge), width)))
 	}
@@ -175,10 +187,11 @@ func (m *Model) performComposeMemoryRadarAction(action string) tea.Cmd {
 			m.composeStatus = "Radar has no phrase to insert"
 			break
 		}
+		m.rememberComposeAIEdit()
 		m.composeBody.SetValue(composeMemoryAppendParagraph(m.composeBody.Value(), phrase))
 		m.composeBody.CursorEnd()
 		nudge.ActionState = memory.NudgeActionInserted
-		m.composeStatus = "Radar phrase inserted"
+		m.composeStatus = "Radar phrase inserted · Ctrl+Z to undo"
 		m.refreshComposeLayout()
 		if m.composeMemoryRadarContextChanged(before) {
 			return m.scheduleComposeMemoryRadarRefresh()

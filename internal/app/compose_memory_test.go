@@ -336,3 +336,50 @@ func TestComposeRadarAltShortcutsDoNotStealPlainText(t *testing.T) {
 		t.Fatalf("alt+i action state = %q", updated.composeMemoryPrep.Nudges[0].ActionState)
 	}
 }
+
+func TestRadarUndoRestoresEvenEmptyDraft(t *testing.T) {
+	for _, draft := range []string{"", "Friday works.\n\n"} {
+		m := makeSizedModel(t, 220, 50)
+		m.activeTab = tabCompose
+		m.composeAIPanel = true
+		m.composeField = composeFieldBody
+		m.composeBody.Focus()
+		m.composeBody.SetValue(draft)
+		m.composeMemoryPrep = memory.ReplyPrep{Nudges: []memory.Nudge{composeMemoryTestNudge(), {Message: "Unrelated reminder"}}}
+		radar := stripANSI(m.renderComposeMemoryRadar(200))
+		if !strings.Contains(radar, "› ") || !strings.Contains(radar, composeMemoryInsertPhrase(m.composeMemoryPrep.Nudges[0])) {
+			t.Errorf("unmarked insertion in %q", radar)
+		}
+		m.Update(keyAltRunes("i"))
+		if m.composeBody.Value() == draft || strings.Contains(m.composeBody.Value(), "Unrelated reminder") {
+			t.Fatal("unexpected Radar insertion")
+		}
+		m.Update(keyCtrl('z'))
+		if got := m.composeBody.Value(); got != draft {
+			t.Errorf("undo restored %q, want %q", got, draft)
+		}
+	}
+}
+
+func TestEditedAIChangesShowLatestText(t *testing.T) {
+	m := makeSizedModel(t, 220, 50)
+	m.activeTab = tabCompose
+	m.composeAIPanel = true
+	m.composeField = composeFieldBody
+	m.composeBody.SetValue("Please confirm Friday.")
+	m.Update(AIAssistMsg{Original: m.composeBody.Value(), Result: "Confirm Friday."})
+	m.composeAIResponse.MoveToEnd()
+	m.Update(keyRunes(" Happy to adjust."))
+	changes := stripANSI(strings.Join(m.composeAIChangeRows(120), "\n"))
+	if !strings.Contains(changes, "Happy to adjust.") {
+		t.Errorf("stale comparison: %q", changes)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl})
+	if got := m.composeBody.Value(); got != "Confirm Friday. Happy to adjust." {
+		t.Fatalf("accepted %q", got)
+	}
+	m.Update(keyCtrl('z'))
+	if got := m.composeBody.Value(); got != "Please confirm Friday." {
+		t.Fatalf("undo restored %q", got)
+	}
+}

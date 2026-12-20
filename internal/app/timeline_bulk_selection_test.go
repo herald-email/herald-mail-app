@@ -695,7 +695,7 @@ func TestRenderKeyHints_TimelineSelectionActionsStayVisibleAt80Cols(t *testing.T
 	hints := m.renderKeyHints()
 	assertFitsWidth(t, 80, hints)
 	stripped := stripANSI(hints)
-	requireHintSegments(t, stripped, "Del: delete selected", "Shift+Del: delete now", "a: archive selected")
+	requireHintSegments(t, stripped, "Esc: clear", "Del: delete selected", "a: archive selected")
 	for _, legacy := range []string{"d: delete selected", "D: delete now"} {
 		if strings.Contains(stripped, legacy) {
 			t.Fatalf("Default bottom hints should omit legacy alias %q, got:\n%s", legacy, stripped)

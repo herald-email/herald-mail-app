@@ -556,3 +556,78 @@ func TestSaveDraftCmdForPreservedComposeSavesAssembledMIME(t *testing.T) {
 		t.Fatalf("raw draft did not include assembled preserved MIME:\n%s", raw)
 	}
 }
+
+func TestCompactPreservedEditorFollowsCaret(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func() *Model
+	}{
+		{"reply", newReplyPreservedComposeModel},
+		{"forward", newPreservedComposeModel},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.setup()
+			m.loading = false
+			m.composeBody.Focus()
+			m.composeAIPanel = true
+			freezeComposeCursors(m)
+			const draft = "Hello.\nCould you review this\nbefore you leave?\nI will be back at my desk tomorrow by ten.\nBest, Jo."
+			m.Update(tea.WindowSizeMsg{Width: 220, Height: 50})
+			m.composeBody.SetValue(draft)
+			for _, size := range [][2]int{{80, 24}, {50, 15}, {80, 24}, {220, 50}, {80, 24}} {
+				m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+				if m.composeBody.Value() != draft || m.composeBody.Line() != 4 {
+					t.Fatalf("draft or caret changed at %v, line %d, text %q", size, m.composeBody.Line(), m.composeBody.Value())
+				}
+				if size[0] == 50 {
+					continue
+				}
+				view := stripANSI(m.renderMainView())
+				assertFitsHeight(t, size[1], view)
+				assertFitsWidth(t, size[0], view)
+				for _, want := range []string{"Best, Jo.", "Original message", "preview"} {
+					if !strings.Contains(view, want) {
+						t.Fatalf("missing %q after resize to %v\n%s", want, size, view)
+					}
+				}
+				if m.composeBody.Height() >= 5 && !strings.Contains(view, "Hello.") {
+					t.Fatalf("resize left the top of a fitting draft scrolled away at %v\n%s", size, view)
+				}
+				if m.composeBody.Height() < 4 {
+					t.Fatalf("only %d editable lines\n%s", m.composeBody.Height(), view)
+				}
+			}
+			for i := 0; i < 4; i++ {
+				m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+			}
+			view := stripANSI(m.renderMainView())
+			if m.composeBody.Line() != 0 || !strings.Contains(view, "Hello.") || strings.Contains(view, "Hello. Could") {
+				t.Fatalf("first line must be independently editable\n%s", view)
+			}
+		})
+	}
+}
+
+func TestCompactPreservedPreviewKeepsFooter(t *testing.T) {
+	m := newReplyPreservedComposeModel()
+	m.loading = false
+	m.composeAIPanel = true
+	m.composeBody.Focus()
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	draft := "**Review**\n\n" + strings.Repeat("One line of text.\n\n", 15) + "Signature"
+	m.composeBody.SetValue(draft)
+	previewKey := tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
+	m.Update(previewKey)
+	view := stripANSI(m.renderMainView())
+	for _, want := range []string{"Preview (Ctrl+P to edit)", "Review", "Original message", ": send"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in preview\n%s", want, view)
+		}
+	}
+	assertFitsHeight(t, 24, view)
+	assertFitsWidth(t, 80, view)
+	m.Update(previewKey)
+	if m.composeBody.Value() != draft || !strings.Contains(stripANSI(m.renderMainView()), "Signature") {
+		t.Fatalf("lost draft or caret after preview\n%s", stripANSI(m.renderMainView()))
+	}
+}

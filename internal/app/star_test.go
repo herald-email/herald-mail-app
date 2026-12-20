@@ -103,7 +103,7 @@ func TestStarredSort(t *testing.T) {
 	}
 }
 
-func TestTimelineStarredSingleRowUsesWarningMarkerAndSubjectStyle(t *testing.T) {
+func TestTimelineStarredSingleRowUsesWarningMarkerAndNeutralSubject(t *testing.T) {
 	theme := ThemeByName("herald-dark")
 	m := &Model{
 		backend:         &stubBackend{},
@@ -127,7 +127,7 @@ func TestTimelineStarredSingleRowUsesWarningMarkerAndSubjectStyle(t *testing.T) 
 	if sender := rows[0][1]; !strings.Contains(sender, wantStar) {
 		t.Fatalf("starred sender cell should contain warning-styled star %q, got raw %q plain %q", wantStar, sender, stripANSI(sender))
 	}
-	wantSubject := theme.Severity.Warning.Style().Bold(true).Render("Starred older")
+	wantSubject := "Starred older"
 	if subject := rows[0][2]; subject != wantSubject {
 		t.Fatalf("starred subject cell = raw %q plain %q, want raw %q", subject, stripANSI(subject), wantSubject)
 	}
@@ -165,7 +165,7 @@ func TestTimelineStarredUnstarredRowReservesMarkerSlot(t *testing.T) {
 	}
 }
 
-func TestTimelineStarredCollapsedThreadUsesWarningMarkerAndSubjectStyle(t *testing.T) {
+func TestTimelineStarredCollapsedThreadUsesWarningMarkerAndNeutralSubject(t *testing.T) {
 	theme := ThemeByName("herald-dark")
 	m := &Model{
 		backend:         &stubBackend{},
@@ -189,7 +189,7 @@ func TestTimelineStarredCollapsedThreadUsesWarningMarkerAndSubjectStyle(t *testi
 	if sender := rows[0][1]; !strings.Contains(sender, wantStar) {
 		t.Fatalf("collapsed starred thread sender cell should contain warning-styled star %q, got raw %q plain %q", wantStar, sender, stripANSI(sender))
 	}
-	wantSubject := theme.Severity.Warning.Style().Bold(true).Render("[2] Project Sync")
+	wantSubject := "[2] Project Sync"
 	if subject := rows[0][2]; subject != wantSubject {
 		t.Fatalf("collapsed starred thread subject cell = raw %q plain %q, want raw %q", subject, stripANSI(subject), wantSubject)
 	}

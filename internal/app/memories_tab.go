@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/memory"
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
 const (
@@ -21,21 +22,22 @@ const (
 )
 
 type memoryExploreState struct {
-	token      int
-	result     memory.ExploreResult
-	loading    bool
-	err        string
-	filter     string
-	dateRange  string
-	searchMode bool
-	search     string
-	railIdx    int
-	rowIdx     int
-	sourceIdx  int
-	focusPanel int
-	sourceOpen bool
-	hiddenRows map[string]bool
-	status     string
+	token       int
+	result      memory.ExploreResult
+	loading     bool
+	err         string
+	filter      string
+	dateRange   string
+	searchMode  bool
+	search      string
+	railIdx     int
+	rowIdx      int
+	sourceIdx   int
+	focusPanel  int
+	sourceOpen  bool
+	hiddenRows  map[string]bool
+	hideHistory []string
+	status      string
 }
 
 type memoriesExplorerBackend interface {
@@ -99,6 +101,7 @@ func (m *Model) loadMemoriesExplore() tea.Cmd {
 	token := m.memories.token
 	query := m.memoriesQuery()
 	m.memories.loading = true
+	m.memories.status = ""
 	m.memories.err = ""
 	m.memories.sourceOpen = false
 	explorer, ok := m.backend.(memoriesExplorerBackend)
@@ -110,6 +113,48 @@ func (m *Model) loadMemoriesExplore() tea.Cmd {
 	return func() tea.Msg {
 		result, err := explorer.ExploreMemories(context.Background(), query)
 		return MemoriesExploreLoadedMsg{Token: token, Result: result, Err: err}
+	}
+}
+
+func (m *Model) resolveMemorySenders() {
+	// Only index IDs cited by this result, once per load. Never infer From
+	// from the people involved in a conversation.
+	refs := map[string][]*memory.SourceSummary{}
+	for _, row := range m.memories.result.Rows {
+		for i := range row.Sources {
+			src := &row.Sources[i]
+			if src.Label != "" && (src.SourceType == memory.SourceEmail || src.SourceType == memory.SourceSentEmail) {
+				refs[src.Label] = append(refs[src.Label], src)
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return
+	}
+	found := map[*memory.SourceSummary]*models.EmailData{}
+	for _, mail := range m.timeline.emails {
+		if mail == nil {
+			continue
+		}
+		for _, id := range []string{mail.MessageID, mail.LocalID} {
+			for _, src := range refs[id] {
+				if src.AccountID != "" && src.AccountID != string(mail.AccountID) ||
+					src.SourceID != "" && src.SourceID != string(mail.SourceID) ||
+					src.Folder != "" && src.Folder != mail.Folder {
+					continue
+				}
+				if prior, ok := found[src]; ok && prior != mail {
+					found[src] = nil
+				} else {
+					found[src] = mail
+				}
+			}
+		}
+	}
+	for src, mail := range found {
+		if mail != nil {
+			src.Sender = mail.Sender
+		}
 	}
 }
 
@@ -176,22 +221,24 @@ func (m *Model) handleMemoriesKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if msg.Text != "" && msg.Mod == 0 {
-			m.memories.search += msg.Text
-			m.memories.rowIdx = 0
-			return m, m.loadMemoriesExplore()
+		if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModSuper|tea.ModMeta) == 0 {
+			return m, m.appendMemoriesSearch(msg.Text)
 		}
 		return m, nil
 	}
 
 	switch {
-	case key == "/" || hasCommand && command == CommandHelpSearch:
+	case hasCommand && command == CommandMemoryRestore:
+		m.undoMemoryHide()
+		return m, nil
+	case hasCommand && command == CommandHelpSearch:
 		m.memories.searchMode = true
 		m.memories.focusPanel = memoriesFocusList
 		return m, nil
 	case key == "esc":
 		if m.memories.sourceOpen {
 			m.memories.sourceOpen = false
+			m.memories.status = ""
 			m.memories.focusPanel = memoriesFocusSources
 			return m, nil
 		}
@@ -234,6 +281,25 @@ func (m *Model) handleMemoriesKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.moveMemoriesSelection(-1)
 	}
 	return m, nil
+}
+
+func (m *Model) appendMemoriesSearch(text string) tea.Cmd {
+	text = strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\t':
+			return ' '
+		}
+		if r < 32 || (r >= 127 && r <= 159) {
+			return -1
+		}
+		return r
+	}, text)
+	if text == "" {
+		return nil
+	}
+	m.memories.search += text
+	m.memories.rowIdx = 0
+	return m.loadMemoriesExplore()
 }
 
 func (m *Model) cycleMemoriesFocus(forward bool) {
@@ -308,10 +374,10 @@ func (m *Model) reportMemoryOpenIntent() tea.Cmd {
 		}
 	}
 	if target == "" {
-		m.memories.status = "No Obsidian target for this memory."
+		m.memories.status = "No note path recorded."
 		return nil
 	}
-	m.memories.status = "Vault target: " + target
+	m.memories.status = "Note path · " + target
 	return nil
 }
 
@@ -324,9 +390,35 @@ func (m *Model) hideSelectedMemoryRow() {
 	if m.memories.hiddenRows == nil {
 		m.memories.hiddenRows = make(map[string]bool)
 	}
-	m.memories.hiddenRows[memoryRowKey(row)] = true
-	m.memories.status = "Dismissed locally for this session: " + row.Title
+	key := memoryRowKey(row)
+	m.memories.hiddenRows[key] = true
+	m.memories.hideHistory = append(m.memories.hideHistory, key)
+	m.memories.sourceOpen = false
+	m.memories.sourceIdx = 0
+	m.memories.status = "Hidden this session · " + m.commandHelpKey("memories", CommandMemoryRestore) + " to undo"
 	m.normalizeMemoriesSelection()
+}
+
+func (m *Model) undoMemoryHide() {
+	n := len(m.memories.hideHistory)
+	if n == 0 {
+		m.memories.status = "No hidden memories to restore."
+		return
+	}
+	key := m.memories.hideHistory[n-1]
+	m.memories.hideHistory = m.memories.hideHistory[:n-1]
+	delete(m.memories.hiddenRows, key)
+	for idx, row := range m.memoryVisibleRows() {
+		if memoryRowKey(row) == key {
+			m.memories.rowIdx = idx
+			m.memories.focusPanel = memoriesFocusList
+			m.memories.sourceIdx = 0
+			m.memories.sourceOpen = false
+			m.memories.status = "Restored · " + row.Title
+			return
+		}
+	}
+	m.memories.status = "Restored outside the current filter."
 }
 
 func (m *Model) openSelectedMemorySource() {
@@ -341,8 +433,7 @@ func (m *Model) openSelectedMemorySource() {
 	}
 	m.memories.sourceOpen = true
 	m.memories.focusPanel = memoriesFocusSources
-	source := row.Sources[m.memories.sourceIdx]
-	m.memories.status = "Inspecting source: " + memoryFirstNonEmpty(source.Label, source.SourceType)
+	m.memories.status = "Inspecting evidence · ↑/↓ to change source"
 }
 
 func (m *Model) selectedMemoryRow() (memory.ExploreRow, bool) {
@@ -425,6 +516,7 @@ func (m *Model) renderMemoriesTab(width, height int) string {
 		border := inactive
 		if m.memories.focusPanel == focus {
 			border = active
+			title = "› " + title
 		}
 		innerW := w - 4
 		if innerW < 1 {
@@ -439,7 +531,7 @@ func (m *Model) renderMemoriesTab(width, height int) string {
 	}
 
 	rail := panel(memoriesFocusRail, spec.railW, spec.contentH, "Filters", "Tab", m.renderMemoriesRail(spec.railW-4, spec.contentH-2))
-	list := panel(memoriesFocusList, spec.listW, spec.topH, m.memoriesListFrameTitle(), "/", m.renderMemoriesList(spec.listW-4, spec.topH-2))
+	list := panel(memoriesFocusList, spec.listW, spec.topH, m.memoriesListFrameTitle(), m.commandHelpKey("memories", CommandHelpSearch), m.renderMemoriesList(spec.listW-4, spec.topH-2))
 	detail := panel(memoriesFocusDetail, spec.detailW, spec.topH, m.memoriesDetailFrameTitle(), "Enter", m.renderMemoriesDetail(spec.detailW-4, spec.topH-2))
 	sources := panel(memoriesFocusSources, spec.sourceW, spec.bottomH, "Sources + Actions", "read-only", m.renderMemoriesSources(spec.sourceInner, spec.bottomH-2))
 
@@ -482,7 +574,7 @@ func (m *Model) memoriesLayout(width, height int) memoriesLayoutSpec {
 	if contentW < 20 {
 		contentW = 20
 	}
-	contentH := plan.ContentHeight
+	contentH := plan.ContentHeight + 2
 	if contentH < 5 {
 		contentH = 5
 	}
@@ -618,11 +710,12 @@ func (m *Model) renderMemoryRailLine(choice memoryRailChoice, selected bool, wid
 }
 
 func (m *Model) renderMemoriesList(width, height int) string {
-	title := "/ Search memories"
+	key := m.commandHelpKey("memories", CommandHelpSearch)
+	title := key + " Search memories"
 	if m.memories.searchMode {
-		title = "/ " + m.memories.search + "_"
+		title = key + " " + m.memories.search + "_"
 	} else if strings.TrimSpace(m.memories.search) != "" {
-		title = "/ " + m.memories.search
+		title = key + " " + m.memories.search
 	}
 	rows := m.memoryVisibleRows()
 	subtitle := fmt.Sprintf("%d shown", len(rows))
@@ -639,7 +732,18 @@ func (m *Model) renderMemoriesList(width, height int) string {
 		return memoryJoinFit(lines, width, height)
 	}
 	if len(rows) == 0 {
-		lines = append(lines, m.memoryDim("No memory rows match this query.", width))
+		state := "No memories indexed yet."
+		switch {
+		case m.memories.err != "":
+			state = "Could not load memories. Press r to retry."
+		case len(m.memories.result.Rows) > 0:
+			state = "All matches hidden. Press " + m.commandHelpKey("memories", CommandMemoryRestore) + " to undo."
+		case m.memories.search != "" || m.memories.filter != memory.ExploreFilterAll || m.memories.dateRange != memory.ExploreDateAny:
+			state = "No matches. Change the search or filter."
+		}
+		for _, line := range wrapText(state, width) {
+			lines = append(lines, m.memoryDim(line, width))
+		}
 		return memoryJoinFit(lines, width, height)
 	}
 	maxRows := height - len(lines)
@@ -661,6 +765,17 @@ func (m *Model) renderMemoriesList(width, height int) string {
 }
 
 func (m *Model) renderMemoryRow(row memory.ExploreRow, selected bool, width int) string {
+	if width < 42 {
+		prefix := "  "
+		if selected {
+			prefix = "› "
+		}
+		label := prefix + memoryRowMarker(row) + " " + memoryFitPad(row.Title, width-4)
+		if selected {
+			return m.theme.Focus.SelectionActive.Style().Render(label)
+		}
+		return m.theme.Text.Primary.Style().Render(label)
+	}
 	spec := memoryTableSpecForWidth(width)
 	marker := memoryRowMarker(row)
 	status := memoryStatusLabel(row)
@@ -682,58 +797,95 @@ func (m *Model) renderMemoryRow(row memory.ExploreRow, selected bool, width int)
 func (m *Model) renderMemoriesDetail(width, height int) string {
 	row, ok := m.selectedMemoryRow()
 	if !ok {
-		return memoryJoinFit([]string{
-			m.memoryDim("No selected memory.", width),
-		}, width, height)
+		if m.memories.err != "" {
+			return memoryJoinFit(wrapText(m.memories.err, width), width, height)
+		}
+		return memoryJoinFit([]string{m.memoryDim("No selected memory.", width)}, width, height)
 	}
-	lines := []string{
-		m.memoryField("Track", memoryTrackDisplay(row), width),
-		m.memoryField("Type", memoryTypeDisplay(row), width),
-		m.memoryFieldStyled("Status", m.memoryStatusStyle(row).Render(memoryFit(memoryStatusLabel(row), width-12)), width),
-		m.memoryFieldStyled("Confidence", m.memoryConfidenceMetricLine(row.Confidence, fmt.Sprintf("%.2f", row.Confidence), width-12), width),
-		m.memoryFieldStyled("Freshness", m.memoryMetricLine(memoryFreshnessScore(row), memoryAgeLabel(row.LastActivityAt), width-12), width),
+	lines := []string{m.memoryStatusStyle(row).Render(memoryStatusLabel(row))}
+	claim := memoryFirstNonEmpty(memoryRowClaim(row), row.Summary, "No claim recorded.")
+	claimLines := wrapText(claim, width)
+	limit := max(3, height-3)
+	if width >= 38 {
+		limit = max(4, height/2)
 	}
-	if people := memoryPeopleDisplay(row.People); people != "" {
-		lines = append(lines, m.memoryField("People", people, width))
+	if len(claimLines) > limit {
+		claimLines = claimLines[:limit]
+		claimLines[limit-1] = memoryFit(claimLines[limit-1], width-1) + "…"
 	}
-	if row.Company != "" {
-		lines = append(lines, m.memoryField("Company", row.Company, width))
-	}
-	if topics := memoryTopicsDisplay(row); topics != "" {
-		lines = append(lines, m.memoryField("Topics", topics, width))
-	}
-	lines = append(lines,
-		m.memoryRule(width),
-	)
-	if claim := memoryRowClaim(row); claim != "" {
-		lines = appendWrappedMemoryLines(lines, "Claim", claim, width, 4, m)
-	} else if row.Summary != "" {
-		lines = appendWrappedMemoryLines(lines, "Summary", row.Summary, width, 3, m)
+	for _, line := range claimLines {
+		lines = append(lines, m.theme.Text.Primary.Style().Render(line))
 	}
 	if row.ReviewReason != "" {
 		lines = appendWrappedMemoryLines(lines, "Review", row.ReviewReason, width, 2, m)
 	}
-	if len(row.Sources) > 0 {
-		lines = append(lines, m.memoryRule(width))
-		lines = append(lines, m.memoryDim("Evidence (source-backed)", width))
-		maxSources := 4
-		if remaining := height - len(lines) - 1; remaining > 0 && remaining < maxSources {
-			maxSources = remaining
-		}
-		for i, source := range row.Sources {
-			if i >= maxSources {
-				break
-			}
-			lines = append(lines, m.renderMemoryEvidenceLine(source, width))
-		}
-		if len(row.Sources) > maxSources {
-			lines = append(lines, m.memoryDim(fmt.Sprintf("... %d more items", len(row.Sources)-maxSources), width))
-		}
+	if people := memoryPeopleDisplay(row.People); people != "" {
+		lines = append(lines, m.memoryField("People", people, width))
 	}
-	if m.memories.sourceOpen {
-		lines = append(lines, "", m.memoryDim("Source inspection is open below.", width))
+	if width >= 38 {
+		lines = append(lines, m.memoryRule(width))
+		if row.Company != "" {
+			lines = append(lines, m.memoryField("Company", row.Company, width))
+		}
+		if topics := memoryTopicsDisplay(row); topics != "" {
+			lines = append(lines, m.memoryField("Topics", topics, width))
+		}
+		if row.Kind != "" {
+			lines = append(lines, m.memoryField("Type", memoryKindLabel(row.Kind), width))
+		}
+		if !row.LastActivityAt.IsZero() {
+			lines = append(lines, m.memoryField("Updated", row.LastActivityAt.Local().Format("Jan 2, 2006"), width))
+		}
+		if len(row.Sources) > 0 {
+			lines = append(lines, m.memoryRule(width), m.memoryDim("Evidence", width))
+			for i, source := range row.Sources {
+				if i >= 4 {
+					break
+				}
+				lines = append(lines, m.renderMemoryEvidenceLine(source, width))
+			}
+		}
+		// Track summaries have no score. A stored memory can have a real zero.
+		if row.Memory != nil || row.Confidence != 0 {
+			lines = append(lines, m.memoryField("Confidence", fmt.Sprintf("%.2f", row.Confidence), width))
+		}
 	}
 	return memoryJoinFit(lines, width, height)
+}
+
+func memoryEvidenceHeading(row memory.ExploreRow, idx int) string {
+	src := row.Sources[idx]
+	when := "Undated"
+	if !src.Date.IsZero() {
+		when = src.Date.Local().Format("Jan 2, 2006")
+	}
+	origin := memoryFirstNonEmpty(src.Folder, memorySourceLabel(src.SourceType))
+	return fmt.Sprintf("%d/%d · %s · %s", idx+1, len(row.Sources), when, origin)
+}
+
+func (m *Model) memoryEvidenceLines(row memory.ExploreRow, width, height int) []string {
+	if len(row.Sources) == 0 {
+		return []string{m.memoryDim("No source evidence recorded.", width)}
+	}
+	idx := min(max(0, m.memories.sourceIdx), len(row.Sources)-1)
+	src := row.Sources[idx]
+	lines := []string{m.memoryDim(memoryEvidenceHeading(row, idx), width)}
+	if src.Sender != "" {
+		lines = append(lines, m.memoryField("From", src.Sender, width))
+	} else if people := memoryPeopleDisplay(row.People); people != "" {
+		lines = append(lines, m.memoryField("People", people, width))
+	}
+	excerpt := memoryFirstNonEmpty(src.Snippet, "No excerpt recorded.")
+	for _, line := range wrapText(excerpt, width) {
+		if len(lines) >= height {
+			break
+		}
+		lines = append(lines, m.theme.Text.Primary.Style().Render(line))
+	}
+	if m.memories.sourceOpen {
+		lines = append(lines, m.memoryDim(src.Label, width))
+	}
+	return lines
 }
 
 func (m *Model) renderMemoriesSources(width, height int) string {
@@ -744,46 +896,7 @@ func (m *Model) renderMemoriesSources(width, height int) string {
 	if width >= 86 && height >= 5 {
 		return m.renderMemoriesSourceColumns(row, width, height)
 	}
-	lines := []string{
-		m.memoryDim("Enter inspect  o vault intent  x local dismiss  read-only", width),
-		m.memoryRule(width),
-	}
-	if len(row.Sources) == 0 {
-		lines = append(lines, m.memoryDim("No source evidence available.", width))
-	} else if m.memories.sourceOpen {
-		source := row.Sources[m.memories.sourceIdx]
-		lines = append(lines, m.memoryField("Type", source.SourceType, width))
-		lines = append(lines, m.memoryField("Label", source.Label, width))
-		if source.Folder != "" {
-			lines = append(lines, m.memoryField("Folder", source.Folder, width))
-		}
-		if !source.Date.IsZero() {
-			lines = append(lines, m.memoryField("Date", source.Date.Local().Format("Jan 2 15:04"), width))
-		}
-		if source.Snippet != "" {
-			lines = appendWrappedMemoryLines(lines, "Snippet", source.Snippet, width, height-len(lines)-1, m)
-		}
-	} else {
-		for i, source := range row.Sources {
-			prefix := "  "
-			if i == m.memories.sourceIdx {
-				prefix = "> "
-			}
-			line := prefix + memoryFit(memoryFirstNonEmpty(source.Folder, source.SourceType), 12) + " " + memoryFit(source.Label, width-15)
-			if i == m.memories.sourceIdx && m.memories.focusPanel == memoriesFocusSources {
-				lines = append(lines, m.theme.Focus.SelectionActive.Style().Render(memoryFitPad(line, width)))
-			} else {
-				lines = append(lines, m.theme.Text.Primary.Style().Render(memoryFitPad(line, width)))
-			}
-			if source.Snippet != "" && height >= 8 {
-				lines = append(lines, m.memoryDim("    "+source.Snippet, width))
-			}
-		}
-	}
-	if status := strings.TrimSpace(m.memories.status); status != "" {
-		lines = append(lines, "", m.memoryDim(status, width))
-	}
-	return memoryJoinFit(lines, width, height)
+	return memoryJoinFit(m.memoryEvidenceLines(row, width, height), width, height)
 }
 
 func (m *Model) renderMemoriesSourceColumns(row memory.ExploreRow, width, height int) string {
@@ -803,15 +916,15 @@ func (m *Model) renderMemoriesSourceColumns(row memory.ExploreRow, width, height
 		obsidianW = width - actionsW - sourceW - separatorW*2
 	}
 	if obsidianW < 18 {
-		return m.renderMemoriesSourcesCompact(row, width, height)
+		return memoryJoinFit(m.memoryEvidenceLines(row, width, height), width, height)
 	}
 
 	actionLines := m.memorySourceColumnLines("Actions", []string{
 		"Inspect source        Enter",
-		"Open vault intent     o",
-		"Dismiss locally       x",
+		"Show note path        o",
+		"Hide this session     x",
 		"Refresh evidence      r",
-		"Read-only v1          --",
+		"Read-only sources",
 	}, actionsW)
 	sourceLines := m.memorySourceLinksLines(row, sourceW)
 	obsidianLines := m.memoryObsidianLines(row, obsidianW)
@@ -833,33 +946,6 @@ func (m *Model) renderMemoriesSourceColumns(row memory.ExploreRow, width, height
 	return strings.Join(lines, "\n")
 }
 
-func (m *Model) renderMemoriesSourcesCompact(row memory.ExploreRow, width, height int) string {
-	lines := []string{
-		m.memoryDim("Enter inspect  o vault intent  x local dismiss  read-only", width),
-		m.memoryRule(width),
-	}
-	if len(row.Sources) == 0 {
-		lines = append(lines, m.memoryDim("No source evidence available.", width))
-		return memoryJoinFit(lines, width, height)
-	}
-	for i, source := range row.Sources {
-		prefix := "  "
-		if i == m.memories.sourceIdx {
-			prefix = "> "
-		}
-		line := prefix + memoryFit(memorySourceLabel(memoryFirstNonEmpty(source.Folder, source.SourceType)), 12) + " " + memoryFit(source.Label, width-15)
-		if i == m.memories.sourceIdx && m.memories.focusPanel == memoriesFocusSources {
-			lines = append(lines, m.theme.Focus.SelectionActive.Style().Render(memoryFitPad(line, width)))
-		} else {
-			lines = append(lines, m.theme.Text.Primary.Style().Render(memoryFitPad(line, width)))
-		}
-	}
-	if status := strings.TrimSpace(m.memories.status); status != "" {
-		lines = append(lines, "", m.memoryDim(status, width))
-	}
-	return memoryJoinFit(lines, width, height)
-}
-
 func (m *Model) memorySourceColumnLines(title string, items []string, width int) []string {
 	lines := []string{
 		m.memoryDim(strings.ToUpper(title), width),
@@ -877,37 +963,20 @@ func (m *Model) memorySourceLinksLines(row memory.ExploreRow, width int) []strin
 	if len(row.Sources) == 0 {
 		return append(lines, m.memoryDim("No source evidence.", width))
 	}
-	if m.memories.sourceOpen && m.memories.sourceIdx < len(row.Sources) {
-		source := row.Sources[m.memories.sourceIdx]
-		lines = append(lines,
-			m.memoryField("Type", memorySourceLabel(source.SourceType), width),
-			m.memoryField("Label", source.Label, width),
-		)
-		if source.Folder != "" {
-			lines = append(lines, m.memoryField("Folder", source.Folder, width))
-		}
-		if !source.Date.IsZero() {
-			lines = append(lines, m.memoryField("Date", source.Date.Local().Format("Jan 2 15:04"), width))
-		}
-		if source.Snippet != "" {
-			lines = appendWrappedMemoryLines(lines, "Snippet", source.Snippet, width, 2, m)
-		}
-		return lines
+	if m.memories.sourceOpen {
+		return append(lines, m.memoryEvidenceLines(row, width, 6)...)
 	}
 	for i, source := range row.Sources {
 		prefix := "  "
 		if i == m.memories.sourceIdx {
-			prefix = "> "
+			prefix = "› "
 		}
-		when := memoryDateLabel(source.Date)
-		labelW := max(8, width-32)
-		tag := memorySourceLabel(memoryFirstNonEmpty(source.Folder, source.SourceType))
-		line := fmt.Sprintf("%s%-8s %-*s %5s Enter", prefix, tag, labelW, memoryFit(memorySourceFriendlyLabel(source), labelW), when)
-		if i == m.memories.sourceIdx && m.memories.focusPanel == memoriesFocusSources {
-			lines = append(lines, m.theme.Focus.SelectionActive.Style().Render(memoryFitPad(line, width)))
-		} else {
-			lines = append(lines, m.theme.Text.Primary.Style().Render(memoryFitPad(line, width)))
+		heading := prefix + memoryEvidenceHeading(row, i)
+		if source.Sender != "" {
+			heading += " · " + source.Sender
 		}
+		lines = append(lines, m.memoryDim(heading, width))
+		lines = append(lines, m.theme.Text.Primary.Style().Render(memoryFit("  "+memoryFirstNonEmpty(source.Snippet, source.Label), width)))
 	}
 	return lines
 }
@@ -928,13 +997,7 @@ func (m *Model) memoryObsidianLines(row memory.ExploreRow, width int) []string {
 	if target == "" {
 		return append(lines, m.memoryDim("No vault target.", width))
 	}
-	lines = append(lines,
-		m.memoryField("Vault", "~/Documents/Obsidian/Vault", width),
-		m.memoryField("Note", target, width),
-		m.memoryField("Daily", "Herald Memory Briefing", width),
-		m.memoryField("Open", "press o for vault intent", width),
-	)
-	return lines
+	return appendWrappedMemoryLines(lines, "Note path", target, width, 5, m)
 }
 
 func appendWrappedMemoryLines(lines []string, label, body string, width, maxLines int, m *Model) []string {
@@ -961,6 +1024,9 @@ func (m *Model) memoriesFilterLabel() string {
 }
 
 func (m *Model) memoriesListHeader(width int) string {
+	if width < 42 {
+		return "    Track / Memory"
+	}
 	spec := memoryTableSpecForWidth(width)
 	line := memoryFitPad("!", spec.markerW) + " " + memoryFitPad("Track / Memory", spec.titleW) + " " + memoryFitPad("Status", spec.statusW)
 	if spec.sourceW > 0 {
@@ -1104,81 +1170,6 @@ func (m *Model) memoryStatusStyle(row memory.ExploreRow) lipgloss.Style {
 	}
 }
 
-func (m *Model) memoryMetricLine(score float64, label string, width int) string {
-	labelW := 7
-	if width < 20 {
-		labelW = 5
-	}
-	barW := width - labelW - 1
-	if barW > 24 {
-		barW = 24
-	}
-	if barW < 4 {
-		barW = 4
-	}
-	if score < 0 {
-		score = 0
-	}
-	if score > 1 {
-		score = 1
-	}
-	filled := int(score*float64(barW) + 0.5)
-	filled = max(0, min(barW, filled))
-	bar := m.theme.Severity.Info.Style().Render(strings.Repeat("█", filled)) +
-		m.theme.Text.Dim.Style().Render(strings.Repeat("░", barW-filled))
-	return memoryFitPad(label, labelW) + " " + bar
-}
-
-func (m *Model) memoryConfidenceMetricLine(confidence float64, label string, width int) string {
-	labelW := 7
-	if width < 20 {
-		labelW = 5
-	}
-	barW := width - labelW - 1
-	if barW > 24 {
-		barW = 24
-	}
-	if barW < 4 {
-		barW = 4
-	}
-	low, mid, high, empty := memoryConfidenceSegmentCounts(confidence, barW)
-	bar := m.theme.Severity.Error.Style().Render(strings.Repeat("█", low)) +
-		m.theme.Severity.Warning.Style().Render(strings.Repeat("█", mid)) +
-		m.theme.Severity.Success.Style().Render(strings.Repeat("█", high)) +
-		m.theme.Text.Dim.Style().Render(strings.Repeat("░", empty))
-	return memoryFitPad(label, labelW) + " " + bar
-}
-
-func memoryConfidenceSegmentCounts(confidence float64, width int) (low, mid, high, empty int) {
-	if width <= 0 {
-		return 0, 0, 0, 0
-	}
-	if confidence < 0 {
-		confidence = 0
-	}
-	if confidence > 1 {
-		confidence = 1
-	}
-	filled := int(confidence*float64(width) + 0.5)
-	filled = max(0, min(width, filled))
-	lowCap := width / 3
-	midCap := width / 3
-	if lowCap < 1 {
-		lowCap = 1
-	}
-	if midCap < 1 && width > 1 {
-		midCap = 1
-	}
-	highCap := width - lowCap - midCap
-	low = min(filled, lowCap)
-	filled -= low
-	mid = min(filled, midCap)
-	filled -= mid
-	high = min(filled, highCap)
-	empty = width - low - mid - high
-	return low, mid, high, empty
-}
-
 func (m *Model) renderMemoryEvidenceLine(source memory.SourceSummary, width int) string {
 	tag := "[" + memorySourceLabel(memoryFirstNonEmpty(source.Folder, source.SourceType)) + "]"
 	when := memoryDateLabel(source.Date)
@@ -1258,20 +1249,6 @@ func memoryRowMarker(row memory.ExploreRow) string {
 	}
 }
 
-func memoryTrackDisplay(row memory.ExploreRow) string {
-	if memoryContainsFold(row.Topic, "interview") && strings.TrimSpace(row.Company) != "" {
-		return "People > Candidates"
-	}
-	return memoryFirstNonEmpty(row.Topic, row.Company, row.Domain, "Memory")
-}
-
-func memoryTypeDisplay(row memory.ExploreRow) string {
-	if memoryContainsFold(row.Topic, "interview") || memoryContainsFold(row.Title, "interview") {
-		return "Interview / Opportunity"
-	}
-	return memoryKindLabel(row.Kind)
-}
-
 func memoryPeopleDisplay(people []string) string {
 	clean := make([]string, 0, len(people))
 	for _, person := range people {
@@ -1294,9 +1271,6 @@ func memoryPeopleDisplay(people []string) string {
 }
 
 func memoryTopicsDisplay(row memory.ExploreRow) string {
-	if memoryContainsFold(row.Topic, "interview") || memoryContainsFold(row.Title, "interview") {
-		return "Engineering, Hiring, Interviews"
-	}
 	topics := make([]string, 0, len(row.Tags))
 	for _, tag := range row.Tags {
 		tag = strings.TrimSpace(strings.TrimPrefix(tag, "#"))
@@ -1309,10 +1283,6 @@ func memoryTopicsDisplay(row memory.ExploreRow) string {
 		return strings.Join(topics, ", ")
 	}
 	return row.Topic
-}
-
-func memoryContainsFold(haystack, needle string) bool {
-	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
 }
 
 func memorySourceLabel(label string) string {
@@ -1399,79 +1369,6 @@ func memoryRowClaim(row memory.ExploreRow) string {
 		return strings.Join(parts, " ")
 	}
 	return row.Summary
-}
-
-func memoryConfidenceLine(confidence float64, width int) string {
-	if confidence <= 0 {
-		return "track"
-	}
-	if width < 12 {
-		return fmt.Sprintf("%.0f%%", confidence*100)
-	}
-	barW := width - 7
-	if barW > 16 {
-		barW = 16
-	}
-	if barW < 4 {
-		barW = 4
-	}
-	filled := int(confidence*float64(barW) + 0.5)
-	if filled < 0 {
-		filled = 0
-	}
-	if filled > barW {
-		filled = barW
-	}
-	bar := "[" + strings.Repeat("=", filled) + strings.Repeat("-", barW-filled) + "]"
-	return fmt.Sprintf("%.2f %s", confidence, bar)
-}
-
-func memoryFreshnessScore(row memory.ExploreRow) float64 {
-	if row.Freshness == memory.FreshnessStale || row.Status == memory.StatusStale {
-		return 0.28
-	}
-	if row.LastActivityAt.IsZero() {
-		return 0.45
-	}
-	age := time.Since(row.LastActivityAt)
-	switch {
-	case age <= 6*time.Hour:
-		return 0.82
-	case age <= 24*time.Hour:
-		return 0.68
-	case age <= 7*24*time.Hour:
-		return 0.50
-	default:
-		return 0.35
-	}
-}
-
-func memoryAgeLabel(t time.Time) string {
-	if t.IsZero() {
-		return "unknown"
-	}
-	age := time.Since(t)
-	if age < 0 {
-		age = -age
-	}
-	switch {
-	case age < time.Hour:
-		minutes := max(1, int(age.Minutes()))
-		return fmt.Sprintf("%dm ago", minutes)
-	case age < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", max(1, int(age.Hours())))
-	case age < 7*24*time.Hour:
-		return fmt.Sprintf("%dd ago", max(1, int(age.Hours()/24)))
-	default:
-		return t.Local().Format("Jan 02")
-	}
-}
-
-func memoryFreshnessLabel(row memory.ExploreRow) string {
-	if row.Freshness == memory.FreshnessStale || row.Status == memory.StatusStale {
-		return "stale  " + memoryDateLabel(row.LastActivityAt)
-	}
-	return "fresh  " + memoryDateLabel(row.LastActivityAt)
 }
 
 func memoryKindLabel(kind string) string {

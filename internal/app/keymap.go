@@ -71,6 +71,7 @@ const (
 	CommandAccountSwitcher = "account.switcher"
 	CommandAccountSignIn   = "account.sign_in"
 
+	CommandMemoryRestore = "memory.restore"
 	CommandSidebarToggle = "sidebar.toggle"
 
 	CommandTimelineGroupCycle = "timeline.group_cycle"
@@ -79,6 +80,7 @@ const (
 	CommandPreviewRevealRemoteImages = "preview.reveal_remote_images"
 	CommandPreviewPrint              = "preview.print"
 	CommandTimelineActivate          = "timeline.activate"
+	CommandContactsActivate          = "contacts.activate"
 	CommandDraftResume               = "draft.resume"
 	CommandCalendarToday             = "calendar.today"
 	CommandPreviewMemoryToggle       = "preview.memory_toggle"
@@ -111,14 +113,15 @@ type customKeymapFile struct {
 }
 
 var commandCatalog = map[string]struct{}{
-	CommandBrowseBack:  {},
-	CommandAppQuit:     {},
-	CommandAppRefresh:  {},
-	CommandAppSettings: {},
-	CommandTabTimeline: {},
-	CommandTabContacts: {},
-	CommandTabCalendar: {},
-	CommandTabMemories: {},
+	CommandBrowseBack:    {},
+	CommandAppQuit:       {},
+	CommandAppRefresh:    {},
+	CommandAppSettings:   {},
+	CommandTabTimeline:   {},
+	CommandTabContacts:   {},
+	CommandTabCalendar:   {},
+	CommandTabMemories:   {},
+	CommandMemoryRestore: {},
 
 	CommandPaneLeft:  {},
 	CommandPaneRight: {},
@@ -161,6 +164,7 @@ var commandCatalog = map[string]struct{}{
 	CommandPreviewMemoryToggle:       {},
 	CommandCalendarToday:             {},
 	CommandTimelineActivate:          {},
+	CommandContactsActivate:          {},
 	CommandDraftResume:               {},
 
 	CommandFieldInsert:        {},
@@ -438,6 +442,9 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 		add(scope, keyboardModeNormal, "/", CommandHelpSearch)
 	}
 	add("contacts", keyboardModeNormal, "p", CommandPreviewPrint)
+	add("contacts", keyboardModeNormal, "enter", CommandContactsActivate)
+	add("contacts", keyboardModeNormal, "esc", CommandBrowseBack)
+	add("memories", keyboardModeNormal, "u", CommandMemoryRestore)
 	add("cleanup", keyboardModeNormal, "a", CommandMailArchiveCurrent)
 	add("cleanup", keyboardModeNormal, "e", CommandMailArchiveCurrent)
 	add("cleanup", keyboardModeNormal, "d", CommandMailDeleteConfirm)
@@ -597,6 +604,8 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "3"
 	case CommandTabMemories:
 		return "4"
+	case CommandMemoryRestore:
+		return "u"
 	case CommandSidebarToggle:
 		return "B"
 	case CommandTimelineGroupCycle:
@@ -605,7 +614,7 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "O"
 	case CommandPreviewRevealRemoteImages:
 		return remoteImageRevealCommandKey
-	case CommandTimelineActivate:
+	case CommandTimelineActivate, CommandContactsActivate:
 		return "enter"
 	case CommandDraftResume:
 		return "E"

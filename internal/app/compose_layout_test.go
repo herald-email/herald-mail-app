@@ -831,7 +831,7 @@ func TestComposeAutocomplete_DoesNotPushChromeOffscreen(t *testing.T) {
 			m.activeTab = tabCompose
 			m.composeField = 0
 			m.composeTo.SetValue("rowan")
-			updated, _ := m.Update(ContactSuggestionsMsg{Contacts: contacts})
+			updated, _ := m.Update(ContactSuggestionsMsg{Query: "rowan", Contacts: contacts})
 			m = updated.(*Model)
 			freezeComposeCursors(m)
 

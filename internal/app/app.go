@@ -486,7 +486,11 @@ type ContactEnrichedMsg struct {
 type ContactsLoadedMsg struct{ Contacts []models.ContactData }
 
 // ContactDetailLoadedMsg carries recent emails for the selected contact detail panel.
-type ContactDetailLoadedMsg struct{ Emails []*models.EmailData }
+type ContactDetailLoadedMsg struct {
+	Email  string
+	Emails []*models.EmailData
+	Err    error
+}
 
 // ContactMemoryDossierMsg carries a read-only Herald Memories dossier for a contact.
 type ContactMemoryDossierMsg struct {
@@ -541,6 +545,9 @@ type DraftDeletedMsg struct {
 
 // ContactSuggestionsMsg carries autocomplete results for the compose address fields.
 type ContactSuggestionsMsg struct {
+	Session  uint64
+	Field    int
+	Query    string
 	Contacts []models.ContactData
 }
 
@@ -792,10 +799,16 @@ type Model struct {
 	showChat         bool
 	chatMessages     []ai.ChatMessage // conversation history
 	chatMessageTimes []chatMessageTiming
-	chatWrappedLines [][]string // cached wrapText output per message; nil = invalid
-	chatWrappedWidth int        // width at which chatWrappedLines was built
-	chatScrollOffset int        // transcript lines hidden below the viewport; 0 = bottom
-	chatGeneration   int        // increments on reset so stale responses cannot repopulate chat
+	chatWrappedLines []chatLine    // rendered rows shared by navigation and the viewport
+	chatAnchor       *chatPosition // logical start of the viewport, nil follows the end
+	chatProposal     *agent.TimelineIntent
+	chatMatchReturn  *chatMatchOrigin
+	chatTools        string
+	chatCitations    []string
+	chatSourceView   *chatSourceView
+	chatWrappedWidth int // width at which chatWrappedLines was built
+	chatScrollOffset int // transcript lines hidden below the viewport; 0 = bottom
+	chatGeneration   int // increments on reset so stale responses cannot repopulate chat
 	chatInput        textinput.Model
 	chatWaiting      bool // waiting for chat response
 	chatStartedAt    time.Time
@@ -846,22 +859,23 @@ type Model struct {
 	suggestionIdx int                  // selected row index (-1 = none selected)
 
 	// Compose AI toolbar (Ctrl+K)
-	composeAIPanel        bool
-	composeAIInput        textinput.Model // free-form prompt
-	composeAIResponse     textarea.Model  // editable AI rewrite
-	composeAIOriginal     string          // original draft shown while reviewing an AI rewrite
-	composeAIShowOriginal bool            // true = review original instead of editable suggestion
-	composeAIDiff         string          // lipgloss-styled word diff (display only)
-	composeAILoading      bool
-	composeAIThread       bool              // true = include reply context in prompt
-	composeAIMenu         string            // open command-bar dropdown: translate/style
-	composeAIStyle        string            // selected style dropdown option
-	composeAITranslate    string            // selected translation language
-	composeAIUndoBody     string            // previous body before accepted AI rewrite
-	composeAISubjectHint  string            // pending subject suggestion ("" = none)
-	replyContextEmail     *models.EmailData // set when reply is initiated; nil for new emails
-	attachmentPathInput   textinput.Model
-	attachmentInputActive bool
+	composeAIPanel         bool
+	composeAIInput         textinput.Model // free-form prompt
+	composeAIResponse      textarea.Model  // editable AI rewrite
+	composeAIOriginal      string          // original draft shown while reviewing an AI rewrite
+	composeAIShowOriginal  bool            // true = review original instead of editable suggestion
+	composeAIDiff          string          // lipgloss-styled word diff (display only)
+	composeAILoading       bool
+	composeAIThread        bool              // true = include reply context in prompt
+	composeAIMenu          string            // open command-bar dropdown: translate/style
+	composeAIStyle         string            // selected style dropdown option
+	composeAITranslate     string            // selected translation language
+	composeAIUndoBody      string            // exact body before a rewrite or Radar insertion
+	composeAIUndoAvailable bool              // the previous draft can be empty
+	composeAISubjectHint   string            // pending subject suggestion ("" = none)
+	replyContextEmail      *models.EmailData // set when reply is initiated; nil for new emails
+	attachmentPathInput    textinput.Model
+	attachmentInputActive  bool
 
 	// Compose attachment path completion
 	attachmentCompletions       []attachmentPathCandidate
@@ -963,6 +977,7 @@ type Model struct {
 	contactSearchMode   string // "" | "keyword" | "semantic"
 	contactDetail       *models.ContactData
 	contactDetailEmails []*models.EmailData
+	contactDetailNotice string
 	contactDetailIdx    int
 	contactFocusPanel   int // 0 = list, 1 = detail
 
@@ -1041,6 +1056,7 @@ type Model struct {
 	statusObserved  string
 	statusExpiresAt time.Time
 	quitDeadline    time.Time
+	quitFromBrowse  bool
 
 	pendingPreviewCacheReclaim  bool
 	previewCacheReclaimPolicy   string
@@ -2133,7 +2149,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if shortcutKey(key) == "ctrl+c" {
 			return m, m.requestQuit(true)
 		}
+		cancelExit := m.quitConfirmationActive() && key.Code == tea.KeyEscape
 		m.quitDeadline = time.Time{}
+		if cancelExit {
+			return m, nil
+		}
 	}
 
 	var cmds []tea.Cmd
@@ -2564,6 +2584,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
+		if m.activeTab == tabMemories && m.memories.searchMode && !m.showHelp && !m.showSettings && !(m.showChat && m.focusedPanel == panelChat) {
+			return m, m.appendMemoriesSearch(msg.Content)
+		}
 		if m.mailLabels != nil {
 			if m.mailLabels.loading || m.mailLabels.saving {
 				return m, nil
@@ -3181,6 +3204,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.composeAttachments = append(m.composeAttachments, msg.Attachment)
 		}
+		m.refreshComposeLayout()
 		return m, nil
 
 	case UnsubscribeResultMsg:
@@ -3313,6 +3337,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.consumePendingDeepLinkCmd()
 
 	case ContactSuggestionsMsg:
+		if m.activeTab != tabCompose || msg.Session != m.composeSession ||
+			msg.Field != m.composeField || msg.Query != m.composeRecipientQuery() {
+			return m, nil
+		}
 		m.suggestions = msg.Contacts
 		if len(m.suggestions) == 0 {
 			m.suggestionIdx = -1
@@ -3515,6 +3543,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case EmailBodyMsg:
 		// If this body load was triggered from the Contacts tab, handle it there.
 		if m.contactPreviewLoading {
+			// Canceled fetches can still complete after the user opens another message.
+			if m.contactPreviewEmail == nil || msg.MessageRef != m.contactPreviewEmail.MessageRef() {
+				return m, nil
+			}
 			m.contactPreviewLoading = false
 			if msg.Err != nil {
 				m.contactPreviewBody = &models.EmailBody{TextPlain: previewFailureBodyText(msg, m.contactPreviewEmail)}
@@ -3529,6 +3561,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Generation != m.chatGeneration {
 			return m, nil
 		}
+		defer m.syncChatTimelineHeight()
 		m.chatWaiting = false
 		m.chatStartedAt = time.Time{}
 		composeWasActive := m.activeTab == tabCompose
@@ -3548,14 +3581,21 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 		m.chatMessageTimes = append(m.chatMessageTimes, timing)
 		m.chatWrappedLines = nil
-		m.chatScrollOffset = 0
+		if m.chatAnchor == nil {
+			m.chatAnchor = &chatPosition{message: len(m.chatMessages) - 1}
+		}
+		m.chatProposal = nil
+		m.chatCitations = nil
 		notifyCmd := m.notifyChatResultCmd(content, msg.Err)
 		if msg.Err != nil {
 			return m, notifyCmd
 		}
 		m.applyChatAgentComposeIntent(msg.Result.Compose, composeWasActive)
-		if timelineCmd := m.applyChatAgentTimelineIntent(msg.Result.Timeline); timelineCmd != nil {
-			return m, tea.Batch(notifyCmd, timelineCmd)
+		// A delayed result may arrive after the user has left Chat.
+		// Only the explicit /matches action can change the active view.
+		m.chatProposal = msg.Result.Timeline
+		if msg.Result.Summary != nil {
+			m.chatCitations, _ = chatCitedSources(msg.Result.Summary)
 		}
 		return m, notifyCmd
 
@@ -3726,10 +3766,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.memories.err = ""
 		m.memories.result = msg.Result
+		m.resolveMemorySenders()
 		m.normalizeMemoriesSelection()
 		return m, nil
 
 	case ContactDetailLoadedMsg:
+		if m.contactDetail == nil || !strings.EqualFold(msg.Email, m.contactDetail.Email) {
+			return m, nil
+		}
+		m.contactDetailNotice = ""
+		if msg.Err != nil {
+			m.contactDetailNotice = "Could not load recent emails"
+		}
 		m.contactDetailEmails = msg.Emails
 		m.contactDetailIdx = 0
 		return m, nil
@@ -3759,10 +3807,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.clearTerminalLinkHover()
 		m.updateTableDimensions(msg.Width, msg.Height)
+		if m.activeTab == tabCompose {
+			m.syncComposeBodyViewport()
+		}
 		if m.composeAIReviewActive() && msg.Height <= 24 {
 			m.composeAIResponse.MoveToBegin()
 		}
-		m.chatWrappedLines = nil // invalidate on resize
+		if m.statusMessage == chatHiddenWarning && m.canRenderChat(msg.Width) {
+			m.statusMessage = ""
+		}
 		return m, tea.ClearScreen
 
 	case tickMsg:
@@ -3775,6 +3828,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Route messages to chat input when chat panel is focused
 	if m.focusedPanel == panelChat && m.showChat {
+		if m.chatAgent == nil || m.chatSourceView != nil {
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.chatInput, cmd = m.chatInput.Update(msg)
 		cmds = append(cmds, cmd)
@@ -3887,7 +3943,7 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) buildView(content string) tea.View {
-	if m.quitConfirmationActive() && !strings.Contains(content, quitConfirmationText) {
+	if m.quitConfirmationActive() && !strings.Contains(content, m.quitWarningText()) {
 		lines := strings.Split(content, "\n")
 		if len(lines) > 0 {
 			lines[len(lines)-1] = m.renderQuitWarning()
@@ -4261,10 +4317,14 @@ func (m *Model) renderMainView() string {
 		content.WriteString(mainContent + "\n")
 	}
 
-	// Status bar + key hints (persistent bottom bar)
+	// An empty or short result table must not pull the command area up.
+	hints := m.renderKeyHints()
+	if missing := m.windowHeight - strings.Count(content.String(), "\n") - 2 - lipgloss.Height(hints); missing > 0 {
+		content.WriteString(strings.Repeat("\n", missing))
+	}
 	content.WriteString(m.renderStatusBar() + "\n")
 	content.WriteString(m.renderStatusHintDivider() + "\n")
-	content.WriteString(m.renderKeyHints())
+	content.WriteString(hints)
 
 	return appendNativeImageOverlayTailToLastLine(content.String(), nativeImageTail)
 }

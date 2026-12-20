@@ -607,7 +607,7 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 9. Confirm the suggestion replaces the main body editor instead of appearing below it, and that prompt scaffolding such as `Current draft:` or model context explanations are not inserted into the suggestion text.
 10. Confirm the Changes box shows inline word-level changes, not whole-line delete/add blocks, and the action hints sit directly below the Changes box without a large empty gap.
 11. Press `Tab` to compare the original draft, then `Tab` again to return to the suggestion.
-12. Edit the suggestion once, then press `Ctrl+Enter` to accept it into the compose body.
+12. Edit the suggestion once, then press `Ctrl+Enter` to accept it into the compose body. Replace a word before accepting. Confirm Changes includes the exact addition and a readable struck-through deletion in both Sonokai Signal and Solar Paper.
 13. Confirm the AI command bar remains usable after accept by triggering another quick action such as `Ctrl+F`.
 14. Press `Ctrl+Z` and confirm the previous body is restored.
 15. Repeat once with AI unavailable, misconfigured, or using an invalid model.
@@ -641,6 +641,8 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 4. Press `Ctrl+Alt+C`, type a CC address, then press `Ctrl+Alt+B` and type a BCC address.
 5. Confirm CC/BCC rows stay visible once non-empty, contact autocomplete still opens in those fields, and `Tab` includes visible CC/BCC fields.
 6. Open or restore a draft/reply that already has CC and confirm the CC row is visible without pressing the hotkey.
+7. At 80×24 type `ma` in each address field. Use Down past the first page where available. Verify a full address is visible before accepting it. Shrink the terminal or switch fields during a lookup and confirm no hidden or obsolete match is inserted.
+8. Reply to Welcome with five lines, then repeat when forwarding with files. Toggle Markdown preview and resize twice through 220×50, 80×24, 50×15 and back. Verify the active line, original message, attachments and footer recover.
 
 **Expect:**
 - Empty CC/BCC no longer consume vertical space.
@@ -706,11 +708,14 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 
 **Steps:**
 1. Open Timeline, press `c` to open Compose, and cycle focus through fields and preview.
-2. Open Contacts and cycle list/detail/preview focus.
-3. Capture each state.
+2. Open Contacts in demo mode at 80×24 and 220×50. Press Enter on Northstar Cloud, Tab, Down, Enter, Esc. Repeat with F6 and Right, then try Shift+Tab and Left to return to the list.
+3. Check a person with no recent mail and a long history. Press Esc to close details, then try ? from the list and / followed by ? in search. Repeat with custom pane and search bindings.
+4. Capture each state.
 
 **Expect:**
 - Exactly one focused region looks active.
+- Northstar stays selected when moving to the second email. Enter previews Budget forecast update, and Esc returns to the selected email. Closing the detail preserves the person and any confirmed search.
+- The active recent email remains visible while scrolling. An empty history shows a completed empty state. The list advertises ? only for Help, and the search prompt explains semantic mode.
 - List and detail borders are closed.
 - Blank Compose fills the terminal height with no empty rows below the bottom key hints.
 - Key hints match the focused region.
@@ -1187,23 +1192,27 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 **Sizes:** `220x50`, `80x24`, `50x15`
 
 **Steps:**
-1. Launch with the default demo or live config where `ai.provider` is configured and no `ai.agent` override is set, open chat with `g`, submit a simple mailbox question, and confirm the chat drawer routes through the Gollem agent runner.
+1. Open Chat in demo without a runner. Check the unavailable state and setup path before typing. Repeat with a configured runner and verify provider, folder, Timeline and selection counts before sending.
 2. In an automated app harness, omit an injected runner and submit a chat message; confirm the app returns a typed `ChatAgentResponseMsg` error and never calls the legacy classifier chat path.
 3. In the same harness, set `ai.provider: disabled` and confirm `SetConfig` clears the runner; set `ai.provider: ollama` and confirm `SetConfig` installs the default Gollem runner without needing a separate agent opt-in.
-4. In the app harness, return `TimelineIntent{mode: explicit_ids}` with valid and invalid message IDs and confirm only validated messages appear in Timeline, preserving returned order and using the agent label.
-5. In the app harness, return `TimelineIntent{mode: keyword}` and confirm the existing Timeline search pipeline opens with the hidden keyword-only prefix, returns local search results, and ignores stale tokens.
+4. In the app harness, return `TimelineIntent{mode: explicit_ids}` with valid and invalid message IDs, then enter `/matches` and confirm only validated messages appear in Timeline, preserving returned order and using the agent label.
+5. In the app harness, return `TimelineIntent{mode: keyword}`, enter `/matches` and confirm the existing Timeline search pipeline opens with the hidden keyword-only prefix, returns local search results, and ignores stale tokens.
 6. In the app harness, return an `EmailSummary` with people, action items, open questions, and cited message IDs; confirm the chat message displays all source-backed sections.
 7. In Compose, return a `ComposeIntent` and confirm the existing AI review/accept panel opens without mutating subject or body; repeat outside Compose and confirm a visible `Open Compose` notice.
 8. In agent tests, run provider-contract fake-mail cases for provider factory construction, tool calls, search-plus-summary, typed Timeline intent, typed Compose intent, malformed tool args, and provider failure.
 9. Submit an assistant reply that contains literal `<filter>...</filter>` text and confirm it renders as ordinary assistant text instead of mutating Timeline.
 10. In deterministic mail fixtures, search through chat for a multi-word mailbox phrase whose words are separated in the actual subject, such as `Herald newsletter` matching `Herald Mail App Newsletter`, and confirm the result comes from shared retrieval rather than a chat-only shortcut.
 11. In agent/tool-policy tests, submit a plain greeting and confirm no mailbox tools are exposed or called; submit an explicit retrieval request and confirm `find_emails` is the only forced first tool before returning to normal tool choice.
-12. Resize through `220x50`, `80x24`, and `50x15` with chat open.
+12. Delay a synthetic response, type the next draft and press Enter twice. Close Chat before the result returns and reopen it.
+13. Ask a second question and return a multiline summary with four long Unicode source IDs. Check Home, Page Up, Page Down, End and `/sources` followed by Esc at `220x50` and `120x40`.
+14. Resize through `86x24`, `87x24`, `80x24` and `50x15`, then restore `220x50` with a draft.
 
 **Expect:**
 - Gollem is the only chat runtime; default configured AI routes chat through Gollem, while explicit `ai.provider: disabled` disables chat.
 - A configured runner receives bounded UI context including current folder, active tab, visible message IDs, selected message IDs, optional Compose draft snapshot, and bounded chat history.
-- Agent replies append to chat history and clear the waiting state.
+- Agent replies append to chat history and clear the waiting state. The next draft stays visible and unsent until the user sends it after the reply.
+- Only `/matches` opens proposed results. Closing Chat during a request never switches tabs or changes a filter.
+- Home reaches the first question and End reaches the last source. Scrolling, inspecting sources and resizing preserve the draft and reading position. Width warnings clear when the drawer fits.
 - Typed Timeline intents are locally validated before mutation; keyword, semantic, and hybrid modes reuse the existing search pipeline.
 - Typed Compose intents route through the existing Compose AI review state and never silently change a draft.
 - The legacy direct Ollama chat loop, chat tool registry, and `<filter>` parser are absent from the chat panel path.
@@ -1224,6 +1233,7 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 5. Capture the Compose screen before typing, type body text, and capture again.
 6. Change the recipient or subject, then type more body text before the first refresh can complete.
 7. At `50x15`, confirm the minimum-size guard or compact recovery path appears rather than an overlapping Radar panel.
+8. For both an empty and a nonempty reply, inspect the highlighted Radar phrase and its source, press Alt+I, then Ctrl+Z. Confirm the previous text is restored exactly.
 
 **Expect:**
 - Memory chat tools are read-only and cannot send, delete, archive, mutate calendar events, or write Obsidian notes.
@@ -1298,7 +1308,7 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 1. Start demo mode or virtual-lab data that includes source-backed memories, tracks, review-needed records, stale records, and conflicts.
 2. Press `4` or `F5` to open the Memories workspace.
 3. Use `Tab` and `Shift+Tab` to cycle filter rail, memory list, detail pane, and source pane focus.
-4. Press `/`, type a query such as `Cobalt`, press Enter, and inspect the filtered list.
+4. Press `/`, type a query such as `Cobalt`, press Enter, and inspect the filtered list. Repeat using shifted uppercase letters, literal q and a pasted name. Verify q is absent from the active search hints. Confirm Tab, F6 and reverse Tab move the focus marker.
 5. Move through lifecycle filters for all memories, open loops, waiting, review, stale, and conflicts.
 6. Select a memory with evidence, move to the source pane, and press Enter to inspect the source pointer.
 7. Capture the workspace at `220x50` and `80x24`.
@@ -2169,6 +2179,7 @@ Verify that periodic calendar reads update an already-open session without disru
 6. Open the timezone picker from Start TZ, End TZ, and Display TZs; search, scroll with up/down, apply one endpoint timezone, and toggle at least one display timezone.
 7. Press `Esc` to cancel once, then reopen Event Edit and press `Ctrl+S` to save.
 8. Confirm the updated cached event appears in the Calendar list/detail without requiring a provider fetch.
+9. In a fresh demo, select Lunch in Week and press n. Type 1, q and Space, then Tab to Attendees. At 80×24 and 220×50, check that the conflict is visible alongside the field. Only the All day field advertises Space as a toggle. Cancel and confirm no event was added.
 
 **Expect:**
 - Event Edit uses Herald's form/settings pattern with focused fields, validation rows, compact controls, and a live timezone preview.
@@ -3132,3 +3143,18 @@ Use synthetic profiles from older releases, temporary credential storage and a l
 - [x] Interrupt migration before and after the configuration change. Restart and check that a single recoverable original remains and credentials work.
 - [x] Exercise explicit rollback, including a changed or damaged backup and later consent changes. Verify no later changes are silently lost and no sharing grant is resurrected.
 - [x] Keep new-profile setup, demo, version, help and the minimum-size guard working without migration side effects.
+
+## TC-UI-148 — Return to work with the keyboard
+
+Use demo mail at 80×24 and 220×50 and repeat at 260×65 where panes compete. Check the displayed key against its action on the default profile and a remapped profile. Preserve existing aliases, message state, draft safety, read-only modes and cancellation safeguards.
+
+- [ ] #148 Open Settings with S and move between sections. Press and release a modifier. In each modal verify the footer belongs to the current action. Try q and Ctrl+C separately, time out, cancel, then confirm with Ctrl+C.
+- [ ] #149 Search Help for reply, forward, save attachment, switch folder and group by sender. Verify local actions come first, routes explain prerequisites, and closing Help restores the same row.
+- [ ] #150 Compare read, unread, starred, attached and selected rows in both symbol modes. Verify width, cursor and selection with and without color.
+- [ ] #151 Open a message with files, move to the reader, expand, scroll, save or cancel and return to the same item. At 80, 220 and 260 columns check the file count and focus hint above the list, the selected row and the line separating the files or save prompt from the first sentence. Repeat without color and with no files.
+- [ ] #152 Type a query matching zero, two and many messages. Check footer position, query, account and scope through result navigation. Group a second demo account by domain, request deletion, then cancel and compare row and selection.
+- [ ] #153 Check new mail, reply, forward, draft exit and a long attachment path. Change field and picker focus and check which actions the footer advertises.
+- [ ] #154 Inspect evidence on similar and conflicting memories, compare missing values with zero, hide and undo a row. Verify empty index, no hits and failed load independently.
+- [ ] #155 Open unavailable and configured chat. Check input guidance, scope, working and completion states without sending real mail.
+- [ ] #156 Read older turns while output arrives, return to latest, and verify an explicit action is needed to view matched mail.
+- [ ] #158 Inspect setup, account switching and theme selection, including Escape and the visible active row at both widths.

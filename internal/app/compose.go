@@ -41,7 +41,7 @@ type composePreservedContext struct {
 }
 
 type composeSuggestionLayout struct {
-	visibleCount int
+	start, count int
 	compact      bool
 }
 
@@ -155,39 +155,29 @@ func composeAIStyleInstruction(style string) string {
 	return fmt.Sprintf("Rewrite this email in a %s style while preserving all facts, commitments, names, dates, and action items.", strings.ToLower(composeAISelectedStyle(style)))
 }
 
-func (m *Model) composeSuggestionLayout(tableHeight int) composeSuggestionLayout {
-	if len(m.suggestions) == 0 {
+func (m *Model) composeSuggestionLayout(bodyRows int) composeSuggestionLayout {
+	if m.suggestionIdx < 0 || m.suggestionIdx >= len(m.suggestions) || m.composeField > composeFieldBCC || bodyRows < 2 ||
+		m.windowWidth < minTermWidth || m.windowHeight < minTermHeight {
 		return composeSuggestionLayout{}
 	}
 
-	maxVisible := len(m.suggestions)
-	if maxVisible > 5 {
-		maxVisible = 5
+	// A boxed list needs two border rows. Keep three draft lines visible
+	// when possible, or one match and one draft line in tight spaces.
+	const draftLines, borderRows = 3, 2
+	count := min(len(m.suggestions), 5, bodyRows-draftLines-borderRows)
+	if count < 2 {
+		return composeSuggestionLayout{start: m.suggestionIdx, count: 1, compact: true}
 	}
-
-	for visible := maxVisible; visible >= 1; visible-- {
-		if tableHeight-16-(visible+2) >= 1 {
-			return composeSuggestionLayout{visibleCount: visible}
-		}
-	}
-
-	if tableHeight-16-1 >= 1 {
-		return composeSuggestionLayout{visibleCount: 1, compact: true}
-	}
-
-	return composeSuggestionLayout{}
+	return composeSuggestionLayout{start: max(0, m.suggestionIdx-count+1), count: count}
 }
 
 func (m *Model) composeAdditionalRows(tableHeight int) int {
+	rows, _ := m.composeRowsWithSuggestions(tableHeight)
+	return rows
+}
+
+func (m *Model) composeRowsWithSuggestions(tableHeight int) (int, composeSuggestionLayout) {
 	rows := 0
-	layout := m.composeSuggestionLayout(tableHeight)
-	switch {
-	case layout.visibleCount == 0:
-	case layout.compact:
-		rows++
-	default:
-		rows += layout.visibleCount + 2
-	}
 	if m.composeAIPanel {
 		rows++ // compact command bar with inline custom instruction input
 		if m.composeAIMenu != "" {
@@ -215,7 +205,14 @@ func (m *Model) composeAdditionalRows(tableHeight int) int {
 	if m.composeStatus != "" {
 		rows++
 	}
-	return rows
+	// Same viewport budget as updateTableDimensions, including the two
+	// rows that a table would spend on its outer border.
+	layout := m.composeSuggestionLayout(tableHeight + 2 - m.composeFixedRows() - rows)
+	rows += layout.count
+	if layout.count > 0 && !layout.compact {
+		rows += 2
+	}
+	return rows, layout
 }
 
 func (m *Model) refreshComposeLayout() {
@@ -285,6 +282,7 @@ func (m *Model) resetComposeAIBar() {
 	m.composeAIStyle = ""
 	m.composeAITranslate = ""
 	m.composeAIUndoBody = ""
+	m.composeAIUndoAvailable = false
 	m.composeAIOriginal = ""
 	m.composeAIShowOriginal = false
 	m.composeAIDiff = ""
@@ -367,55 +365,43 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		var cmd tea.Cmd
+		before := m.composeAIResponse.Value()
 		m.composeAIResponse, cmd = m.composeAIResponse.Update(msg)
+		if current := m.composeAIResponse.Value(); current != before {
+			m.composeAIDiff = wordDiffWithTheme(m.theme, m.composeAIOriginal, current)
+		}
 		return m, cmd
 	}
 
 	// Autocomplete dropdown interactions take priority over normal field navigation
 	if len(m.suggestions) > 0 {
-		switch msg.String() {
-		case "up":
-			if m.suggestionIdx > 0 {
-				m.suggestionIdx--
-			}
-			return m, nil
-		case "down":
-			if m.suggestionIdx < len(m.suggestions)-1 {
-				m.suggestionIdx++
-			}
-			return m, nil
-		case "enter", "tab":
-			// Accept selected suggestion
-			if m.suggestionIdx >= 0 && m.suggestionIdx < len(m.suggestions) {
-				c := m.suggestions[m.suggestionIdx]
-				label := c.DisplayName
-				if label == "" {
-					label = c.Email
-				} else {
-					label = fmt.Sprintf("%s <%s>", label, c.Email)
+		_, layout := m.composeRowsWithSuggestions(m.composeContentHeight())
+		if layout.count > 0 {
+			switch msg.String() {
+			case "up":
+				if m.suggestionIdx > 0 {
+					m.suggestionIdx--
 				}
-				m.acceptSuggestion(label)
+				return m, nil
+			case "down":
+				if m.suggestionIdx < len(m.suggestions)-1 {
+					m.suggestionIdx++
+				}
+				return m, nil
+			case "enter", "tab":
+				c := m.suggestions[m.suggestionIdx]
+				if ansi.StringWidth(c.Email) <= m.suggestionLabelWidth() {
+					m.acceptSuggestion(recipientLabel(c))
+					m.clearComposeSuggestions()
+					return m, nil
+				}
+			case "esc":
+				m.clearComposeSuggestions()
+				return m, nil
 			}
-			m.suggestions = nil
-			m.suggestionIdx = -1
-			if m.windowWidth > 0 {
-				m.updateTableDimensions(m.windowWidth, m.windowHeight)
-			}
-			return m, nil
-		case "esc":
-			m.suggestions = nil
-			m.suggestionIdx = -1
-			if m.windowWidth > 0 {
-				m.updateTableDimensions(m.windowWidth, m.windowHeight)
-			}
-			return m, nil
 		}
-		// Any other key: dismiss dropdown and fall through to normal key handling
-		m.suggestions = nil
-		m.suggestionIdx = -1
-		if m.windowWidth > 0 {
-			m.updateTableDimensions(m.windowWidth, m.windowHeight)
-		}
+		// Never intercept field navigation for a hidden or clipped choice.
+		m.clearComposeSuggestions()
 	}
 
 	switch shortcutKey(msg) {
@@ -425,6 +411,9 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.sendCompose()
 	case "ctrl+p":
 		m.composePreview = !m.composePreview
+		if !m.composePreview {
+			m.syncComposeBodyViewport()
+		}
 		return m, nil
 	case composeExternalEditorShortcut:
 		m.composeStatus = "Opening editor for Compose body..."
@@ -436,6 +425,7 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "ctrl+a":
 		m.attachmentInputActive = true
+		m.composeStatus = ""
 		m.attachmentPathInput.SetValue("")
 		m.attachmentPathInput.Focus()
 		m.clearAttachmentCompletions()
@@ -548,17 +538,17 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case composeFieldTo:
 		before := m.composeMemoryRadarSignature()
 		m.composeTo, cmd = m.composeTo.Update(msg)
-		cmds := []tea.Cmd{cmd, m.searchContactsCmd(currentComposeToken(m.composeTo.Value()))}
+		cmds := []tea.Cmd{cmd, m.searchContactsCmd()}
 		if m.composeMemoryRadarContextChanged(before) {
 			cmds = append(cmds, m.scheduleComposeMemoryRadarRefresh())
 		}
 		return m, tea.Batch(cmds...)
 	case composeFieldCC:
 		m.composeCC, cmd = m.composeCC.Update(msg)
-		return m, tea.Batch(cmd, m.searchContactsCmd(currentComposeToken(m.composeCC.Value())))
+		return m, tea.Batch(cmd, m.searchContactsCmd())
 	case composeFieldBCC:
 		m.composeBCC, cmd = m.composeBCC.Update(msg)
-		return m, tea.Batch(cmd, m.searchContactsCmd(currentComposeToken(m.composeBCC.Value())))
+		return m, tea.Batch(cmd, m.searchContactsCmd())
 	case composeFieldSubject:
 		before := m.composeMemoryRadarSignature()
 		m.composeSubject, cmd = m.composeSubject.Update(msg)
@@ -606,7 +596,8 @@ func (m *Model) handleComposeAIKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, boo
 		m.openComposeAIMenu(composeAIMenuStyle)
 		return m, nil, true
 	case "ctrl+z":
-		return m.undoComposeAIRewrite(), nil, true
+		m.undoComposeAIRewrite()
+		return m, m.scheduleComposeMemoryRadarRefresh(), true
 	case "ctrl+f":
 		if action, ok := composeAIActionByKey("f"); ok {
 			model, cmd := m.startComposeAIAction(action)
@@ -648,7 +639,8 @@ func (m *Model) handleComposeAIKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, boo
 	if !m.composeAIInput.Focused() && !m.composeAIResponse.Focused() {
 		switch key {
 		case "ctrl+u":
-			return m.undoComposeAIRewrite(), nil, true
+			m.undoComposeAIRewrite()
+			return m, m.scheduleComposeMemoryRadarRefresh(), true
 		}
 	}
 	return m, nil, false
@@ -723,7 +715,7 @@ func (m *Model) acceptComposeAIResponse() bool {
 	if !m.composeAIPanel || m.composeAIResponse.Value() == "" {
 		return false
 	}
-	m.composeAIUndoBody = m.composeBody.Value()
+	m.rememberComposeAIEdit()
 	m.composeBody.SetValue(m.composeAIResponse.Value())
 	m.composeAIPanel = true
 	m.composeAIMenu = ""
@@ -753,19 +745,25 @@ func (m *Model) dismissComposeAIReview() {
 	m.refreshComposeLayout()
 }
 
+func (m *Model) rememberComposeAIEdit() {
+	m.composeAIUndoBody = m.composeBody.Value()
+	m.composeAIUndoAvailable = true
+}
+
 func (m *Model) undoComposeAIRewrite() *Model {
-	if m.composeAIUndoBody == "" {
+	if !m.composeAIUndoAvailable {
 		m.composeStatus = "Nothing to undo"
 		return m
 	}
 	current := m.composeBody.Value()
 	m.composeBody.SetValue(m.composeAIUndoBody)
 	m.composeAIUndoBody = current
-	m.composeStatus = "AI rewrite undone"
+	m.composeStatus = "AI edit undone"
 	m.composeField = composeFieldBody
 	m.composeBody.Focus()
 	m.composeAIInput.Blur()
 	m.composeAIResponse.Blur()
+	m.refreshComposeLayout()
 	return m
 }
 
@@ -929,6 +927,10 @@ func (m *Model) handleForwardedAttachmentKey(msg tea.KeyPressMsg) (tea.Model, te
 	return m, nil
 }
 
+func (m *Model) composeAttachmentHints() string {
+	return joinHintSegments("Tab: complete", "↑/↓: move", "Enter: choose", "Esc: cancel")
+}
+
 func (m *Model) handleAttachmentPathKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.Code {
 	case tea.KeyEnter:
@@ -948,6 +950,7 @@ func (m *Model) handleAttachmentPathKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 		m.attachmentInputActive = false
 		m.attachmentPathInput.SetValue("")
 		m.attachmentPathInput.Blur()
+		m.composeStatus = ""
 		m.clearAttachmentCompletions()
 		return m, nil
 	case tea.KeyTab:
@@ -1068,69 +1071,63 @@ func (m *Model) attachmentCompletionVisibleRows() int {
 	return len(m.attachmentCompletions)
 }
 
-// renderSuggestionDropdown renders the autocomplete dropdown list.
-// Returns an empty string when there are no suggestions.
+func (m *Model) clearComposeSuggestions() {
+	m.suggestions = nil
+	m.suggestionIdx = -1
+	m.refreshComposeLayout()
+}
+
+func recipientLabel(c models.ContactData) string {
+	if c.DisplayName == "" {
+		return c.Email
+	}
+	return fmt.Sprintf("%s <%s>", c.DisplayName, c.Email)
+}
+
+func (m *Model) suggestionLabelWidth() int {
+	// Two columns of right margin plus either the box, padding and marker,
+	// or the compact selection marker and result counter.
+	return m.windowWidth - 8
+}
+
 func (m *Model) renderSuggestionDropdown() string {
 	if len(m.suggestions) == 0 {
 		return ""
 	}
-	tableHeight := m.composeContentHeight()
-	layout := m.composeSuggestionLayout(tableHeight)
-	if layout.visibleCount == 0 {
+	_, layout := m.composeRowsWithSuggestions(m.composeContentHeight())
+	if layout.count == 0 {
 		return ""
 	}
 
-	selectedStyle := m.theme.Focus.SelectionActive.Style()
-	normalStyle := m.theme.Chrome.TabInactive.Style()
-	maxW := m.windowWidth - 6
-	if maxW < 20 {
-		maxW = 20
+	labelWidth := m.suggestionLabelWidth()
+	rows := make([]string, 0, layout.count)
+	for i := layout.start; i < layout.start+layout.count; i++ {
+		c := m.suggestions[i]
+		label := recipientLabel(c)
+		if ansi.StringWidth(label) > labelWidth {
+			// Keep the actual address visible ahead of a long display name.
+			label = truncateVisual(c.Email, labelWidth)
+		}
+		if layout.compact {
+			return m.theme.Focus.SelectionActive.Style().Render(fmt.Sprintf("› %d/%d %s", i+1, len(m.suggestions), label))
+		}
+		if i == m.suggestionIdx {
+			if layout.count < len(m.suggestions) {
+				position := fmt.Sprintf("  %d/%d", i+1, len(m.suggestions))
+				if ansi.StringWidth(label)+len(position) <= labelWidth {
+					label += position
+				}
+			}
+			rows = append(rows, m.theme.Focus.SelectionActive.Style().Render("› "+label))
+		} else {
+			rows = append(rows, m.theme.Chrome.TabInactive.Style().Render("  "+label))
+		}
 	}
-	boxStyle := lipgloss.NewStyle().
+	return lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).
 		BorderForeground(m.theme.PanelBorderColor(true)).
 		Padding(0, 1).
-		MaxWidth(maxW)
-
-	if layout.compact {
-		selectedIdx := m.suggestionIdx
-		if selectedIdx < 0 || selectedIdx >= len(m.suggestions) {
-			selectedIdx = 0
-		}
-		selected := m.suggestions[selectedIdx]
-		label := selected.DisplayName
-		if label == "" {
-			label = selected.Email
-		} else {
-			label = fmt.Sprintf("%s <%s>", label, selected.Email)
-		}
-		more := len(m.suggestions) - 1
-		if more > 0 {
-			label = fmt.Sprintf("%s  (+%d more)", label, more)
-		}
-		return lipgloss.NewStyle().
-			Foreground(m.theme.Severity.Info.ForegroundColor()).
-			Render(truncateVisual("↓ "+label, maxW))
-	}
-
-	var rows []string
-	for i, c := range m.suggestions[:layout.visibleCount] {
-		label := c.DisplayName
-		if label == "" {
-			label = c.Email
-		} else {
-			label = fmt.Sprintf("%s <%s>", label, c.Email)
-		}
-		if i == m.suggestionIdx {
-			rows = append(rows, selectedStyle.Render(label))
-		} else {
-			rows = append(rows, normalStyle.Render(label))
-		}
-	}
-	if hidden := len(m.suggestions) - layout.visibleCount; hidden > 0 {
-		rows = append(rows, normalStyle.Render(fmt.Sprintf("... %d more", hidden)))
-	}
-	return boxStyle.Render(strings.Join(rows, "\n"))
+		Render(strings.Join(rows, "\n"))
 }
 
 func (m *Model) renderAttachmentCompletionDropdown() string {
@@ -1203,11 +1200,11 @@ func (m *Model) focusComposeField(field int) {
 	if field == composeFieldBCC {
 		m.composeBCCExpanded = true
 	}
-	m.composeField = field
-	if m.composeField > composeFieldBCC {
+	if m.composeField != field {
 		m.suggestions = nil
 		m.suggestionIdx = -1
 	}
+	m.composeField = field
 	m.composeTo.Blur()
 	m.composeCC.Blur()
 	m.composeBCC.Blur()
@@ -1640,29 +1637,14 @@ func (m *Model) renderComposeView() string {
 	// Body
 	if m.composeAIReviewActive() {
 		sb.WriteString(m.renderComposeAIReview(plan.Compose.BodyInnerWidth, activeFieldStyle, inactiveFieldStyle) + "\n")
-	} else if m.compactPreservedCompose() {
-		sb.WriteString(m.renderCompactPreservedResponse(plan.Compose.BodyInnerWidth) + "\n")
+	} else if m.composePreview {
+		sb.WriteString(m.renderComposeMarkdownPreview(plan.Compose.BodyInnerWidth) + "\n")
 	} else {
-		// Normal full-width body / preview
-		if m.composePreview {
-			previewLabel := m.theme.Compose.Accent.Style().Render("  Preview (Ctrl+P to edit)  ")
-			sb.WriteString(previewLabel + "\n")
-			body := m.composeBody.Value()
-			if body == "" {
-				body = "_empty body_"
-			}
-			if rendered, err := glamour.Render(body, "dark"); err == nil {
-				sb.WriteString(rendered)
-			} else {
-				sb.WriteString(body + "\n")
-			}
-		} else {
-			bodyStyle := inactiveFieldStyle.Width(plan.Compose.BodyInnerWidth)
-			if m.composeField == composeFieldBody {
-				bodyStyle = activeFieldStyle.Width(plan.Compose.BodyInnerWidth)
-			}
-			sb.WriteString(bodyStyle.Render(m.composeBody.View()) + "\n")
+		bodyStyle := inactiveFieldStyle
+		if m.composeField == composeFieldBody {
+			bodyStyle = activeFieldStyle
 		}
+		sb.WriteString(bodyStyle.Width(plan.Compose.BodyInnerWidth).Render(m.composeBody.View()) + "\n")
 	}
 
 	if aiResult := m.renderComposeAIResult(plan.Compose.BodyInnerWidth); aiResult != "" {
@@ -1680,7 +1662,11 @@ func (m *Model) renderComposeView() string {
 	// Attachment path input prompt
 	if m.attachmentInputActive {
 		promptStyle := m.theme.Compose.Accent.Style()
-		sb.WriteString(promptStyle.Render("Attach file: ") + m.attachmentPathInput.View() + "\n")
+		const label = "Attach file: "
+		input := m.attachmentPathInput
+		input.SetWidth(max(1, plan.Compose.BodyInnerWidth-ansi.StringWidth(label+input.Prompt)-1))
+		input.SetCursor(input.Position())
+		sb.WriteString(promptStyle.Render(label) + input.View() + "\n")
 		if drop := m.renderAttachmentCompletionDropdown(); drop != "" {
 			sb.WriteString(drop + "\n")
 		}
@@ -1712,7 +1698,7 @@ func (m *Model) renderComposeView() string {
 		} else if strings.HasPrefix(m.composeStatus, "Warning") {
 			statusStyle = m.theme.Compose.StatusWarning.Style()
 		}
-		sb.WriteString(statusStyle.Render(m.composeStatus) + "\n")
+		sb.WriteString(statusStyle.Render(truncateVisual(m.composeStatus, plan.Compose.BodyInnerWidth)) + "\n")
 	}
 
 	return strings.TrimRight(sb.String(), "\n")
@@ -1746,21 +1732,45 @@ func composeSectionDivider(label string, width int) string {
 	return strings.Repeat("─", left) + title + strings.Repeat("─", right)
 }
 
-func (m *Model) renderCompactPreservedResponse(width int) string {
-	if width < 20 {
-		width = 20
+// Fixed-height textareas follow the caret but retain a stale scroll offset
+// after growing. Let Bubbles clamp it against the newly wrapped lines for
+// this layout event only. Restore the normal input limits before typing.
+func (m *Model) syncComposeBodyViewport() {
+	body := &m.composeBody
+	if !body.Focused() {
+		return
 	}
-	value := strings.TrimSpace(m.composeBody.Value())
-	if value == "" {
-		value = "Write your message here (Markdown supported)..."
+	dynamic, low, high := body.DynamicHeight, body.MinHeight, body.MaxHeight
+	body.DynamicHeight, body.MinHeight, body.MaxHeight = true, body.Height(), body.Height()
+	*body, _ = body.Update(tea.WindowSizeMsg{Width: m.windowWidth, Height: m.windowHeight})
+	body.DynamicHeight, body.MinHeight, body.MaxHeight = dynamic, low, high
+}
+
+func (m *Model) renderComposeMarkdownPreview(width int) string {
+	label := m.theme.Compose.Accent.Style().Render("  Preview (Ctrl+P to edit)  ")
+	body := m.composeBody.Value()
+	if body == "" {
+		body = "_empty body_"
 	}
-	value = strings.ReplaceAll(value, "\n", " ")
-	line := truncateVisual("Response: "+value, width)
-	style := lipgloss.NewStyle().Foreground(m.theme.Chrome.TabInactive.ForegroundColor())
-	if m.composeField == composeFieldBody {
-		style = style.Foreground(m.theme.Chrome.TabActive.ForegroundColor()).Background(m.theme.Chrome.TabActive.BackgroundColor())
+	if rendered, err := glamour.Render(body, "dark"); err == nil {
+		body = strings.TrimRight(rendered, "\n")
 	}
-	return style.Render(line)
+	if !m.compactPreservedCompose() {
+		return label + "\n" + body
+	}
+
+	// The label replaces the top editor border. Keep the original message,
+	// forwarded attachments and send controls below the preview.
+	rows := m.composeBody.Height() + 1
+	lines := strings.Split(body, "\n")
+	if len(lines) > rows {
+		lines = lines[:rows]
+		lines[rows-1] = m.theme.Compose.AIDim.Style().Render("  … More text in the editor")
+	}
+	for i, line := range lines {
+		lines[i] = truncateVisual(line, width)
+	}
+	return label + "\n" + strings.Join(lines, "\n") + strings.Repeat("\n", rows-len(lines))
 }
 
 func (m *Model) composeOriginalPreviewRows(tableHeight int) int {
@@ -2057,22 +2067,33 @@ func currentComposeToken(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// searchContactsCmd queries SearchContacts with token and returns a
-// ContactSuggestionsMsg. Clears suggestions when token is shorter than 2 chars.
-func (m *Model) searchContactsCmd(token string) tea.Cmd {
-	if len(token) < 2 {
-		return func() tea.Msg { return ContactSuggestionsMsg{} }
+func (m *Model) composeRecipientQuery() string {
+	switch m.composeField {
+	case composeFieldTo:
+		return currentComposeToken(m.composeTo.Value())
+	case composeFieldCC:
+		return currentComposeToken(m.composeCC.Value())
+	case composeFieldBCC:
+		return currentComposeToken(m.composeBCC.Value())
+	default:
+		return ""
 	}
+}
+
+func (m *Model) searchContactsCmd() tea.Cmd {
+	// Even an empty result can arrive late and clear a newer list.
+	session, field, query := m.composeSession, m.composeField, m.composeRecipientQuery()
 	backend := m.backend
 	return func() tea.Msg {
-		contacts, err := backend.SearchContacts(token)
-		if err != nil || len(contacts) == 0 {
-			return ContactSuggestionsMsg{}
+		result := ContactSuggestionsMsg{Session: session, Field: field, Query: query}
+		if len(query) < 2 {
+			return result
 		}
-		if len(contacts) > 5 {
-			contacts = contacts[:5]
+		contacts, err := backend.SearchContacts(query)
+		if err == nil {
+			result.Contacts = contacts[:min(5, len(contacts))]
 		}
-		return ContactSuggestionsMsg{Contacts: contacts}
+		return result
 	}
 }
 
@@ -2821,6 +2842,9 @@ func (m *Model) renderComposeAIBar(width int) string {
 
 	if m.classifier == nil {
 		line := "AI disabled  Configure an AI provider in Settings to enable writing tools"
+		if ansi.StringWidth(line) > width {
+			line = "AI disabled  Set up AI in Settings"
+		}
 		return barStyle.Width(width).Render(truncateVisual(line, width))
 	}
 
@@ -2831,26 +2855,38 @@ func (m *Model) renderComposeAIBar(width int) string {
 		fmt.Sprintf("%s %s [Fix: ctrl+f] [Shorten: ctrl+n] [Expand: ctrl+e] %s Ask: ctrl+k ", translateLabel, styleLabel, undoLabel),
 		fmt.Sprintf("%s %s [Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %s Ask: ctrl+k ", translateLabel, styleLabel, undoLabel),
 		fmt.Sprintf("%s %s [Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %s Ask: ctrl+k ", composeAIShortToolbarTranslateLabel(m.composeAITranslate), composeAIShortToolbarStyleLabel(m.composeAIStyle), undoLabel),
-		fmt.Sprintf("[Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %s Ask: ctrl+k ", undoLabel),
 	}
-	prefix := prefixes[len(prefixes)-1]
+	prefix := ""
 	for _, candidate := range prefixes {
 		if width-ansi.StringWidth(candidate) >= 8 {
 			prefix = candidate
 			break
 		}
 	}
-	inputWidth := width - ansi.StringWidth(prefix)
-	if m.composeAILoading {
-		inputWidth -= ansi.StringWidth("  Thinking...")
-	}
-	if inputWidth < 8 {
-		inputWidth = 8
-	}
-	m.composeAIInput.SetWidth(inputWidth)
-	line := prefix + m.composeAIInput.View()
-	if m.composeAILoading {
-		line += "  Thinking..."
+	// A compact row shows complete shortcuts until the prompt owns focus.
+	// Reserve the full line for typing when the toolbar leaves too little room.
+	line := "Ctrl+K: Assist"
+	switch {
+	case m.composeAILoading:
+		line = "Assist  Thinking..."
+	case prefix == "" && !m.composeAIInput.Focused():
+		for _, hint := range []string{"Ctrl+F: Fix", "Ctrl+N/E: Shorten/expand", "Ctrl+Z: Undo", "Ctrl+T: Translate", "Ctrl+Y: Style"} {
+			if ansi.StringWidth(line)+2+ansi.StringWidth(hint) <= width {
+				line += "  " + hint
+			}
+		}
+	default:
+		if prefix == "" || (m.composeAIInput.Focused() && width-ansi.StringWidth(prefix) < 44) {
+			prefix = "Assist  "
+		}
+		input := m.composeAIInput
+		inputWidth := width - ansi.StringWidth(prefix+input.Prompt) - 1
+		input.SetWidth(inputWidth)
+		input.SetCursor(input.Position())
+		if ansi.StringWidth(input.Placeholder) > inputWidth {
+			input.Placeholder = " "
+		}
+		line = prefix + input.View()
 	}
 
 	rows := []string{barStyle.Width(width).Render(truncateVisual(line, width))}

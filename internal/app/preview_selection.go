@@ -885,7 +885,23 @@ func (m *Model) timelinePreviewHeaderRows(innerW int, active bool) []previewSele
 	if email != nil {
 		loadTag = previewLoadTag(m.timeline.previewLoad, email.MessageID)
 	}
+	// A large distribution list must not displace the file picker, body
+	// and footer. Keep ordinary To/Cc lists intact at both reader widths.
+	if headerBody != nil && innerW >= 52 {
+		limit := max(2, m.windowHeight/6)
+		recipients := *headerBody
+		for _, value := range []*string{&recipients.To, &recipients.CC} {
+			if ansi.StringWidth(*value) > innerW*limit-4 {
+				*value = truncateVisual(mailHeaderText(*value), innerW-4)
+			}
+		}
+		headerBody = &recipients
+	}
 	lines := renderPreviewHeaderLinesWithTheme(m.theme, email, headerBody, category, bodyMatchesSelected && previewHasUnsubscribe(m.timeline.body), loadTag, innerW, active)
+	// The file heading takes the place of the standard header rule.
+	if m.timelineHasAttachments() {
+		lines = lines[:len(lines)-1]
+	}
 	return selectableRowsFromRendered(lines)
 }
 
@@ -901,15 +917,11 @@ func (m *Model) timelineSplitPreviewSelectableRows() []previewSelectableRow {
 	chrome := m.chromeState(m.buildLayoutPlan(m.windowWidth, m.windowHeight))
 	rows := m.timelinePreviewHeaderRows(innerW, chrome.FocusedPanel == panelPreview)
 	panelHeight := m.timelinePreviewInnerHeight()
+	rows = append(rows, selectableRowsFromRendered(m.renderDraftThreadContextLines(m.timeline.selectedEmail, innerW, 4))...)
+	rows = append(rows, selectableRowsFromRendered(m.timelineThreadMemoryDossierLines(innerW, 6))...)
 	maxBodyLines := panelHeight - len(rows) - 1
-	if maxBodyLines < 1 {
-		maxBodyLines = 1
-	}
-	threadContextLines := m.renderDraftThreadContextLines(m.timeline.selectedEmail, innerW, 4)
-	rows = append(rows, selectableRowsFromRendered(threadContextLines)...)
-	maxBodyLines -= len(threadContextLines)
-	if maxBodyLines < 1 {
-		maxBodyLines = 1
+	if m.timeline.quickReplyOpen {
+		maxBodyLines -= m.quickReplyPickerHeight(innerW)
 	}
 	if m.timeline.bodyLoading || m.timeline.body == nil || (m.timeline.selectedEmail != nil && m.timeline.bodyMessageID != m.timeline.selectedEmail.MessageID) {
 		return append(rows, previewSelectableRow{Plain: "Loading...", Rendered: "Loading...", HTML: "Loading..."})
@@ -932,46 +944,22 @@ func (m *Model) timelinePreviewBodyChromeRows(innerW int) []previewSelectableRow
 	lines := make([]string, 0)
 	imageMode := m.currentPreviewImageMode()
 	if nImg := len(m.timeline.body.InlineImages); nImg > 0 {
-		lines = append(lines, truncate(splitInlineImageHint(nImg, imageMode), innerW))
+		style := m.theme.Text.Muted.Style()
+		if m.focusedPanel == panelPreview {
+			style = m.theme.Severity.Info.Style()
+		}
+		lines = append(lines, style.Render(truncateVisual(splitInlineImageHint(nImg, imageMode), innerW)))
 	}
 	if nRemote := m.timelineRemoteImageCount(); nRemote > 0 {
 		lines = append(lines, m.renderSplitRemoteImageHint(nRemote, imageMode, m.timelineRemoteRevealAvailable(), innerW))
 	}
-	for _, att := range m.timeline.body.Attachments {
-		sizeStr := fmt.Sprintf("%.1f KB", float64(att.Size)/1024)
-		if att.Size >= 1024*1024 {
-			sizeStr = fmt.Sprintf("%.1f MB", float64(att.Size)/(1024*1024))
-		}
-		lines = append(lines, truncate(fmt.Sprintf("[attach] %s  %s  %s", att.Filename, att.MIMEType, sizeStr), innerW))
-	}
+	lines = append(lines, m.timelineAttachmentLines(innerW, false)...)
 	lines = append(lines, m.renderCalendarInvitationPrompt(innerW)...)
-	if m.timeline.attachmentSavePrompt {
-		if m.timeline.attachmentSaveWarning != "" {
-			lines = append(lines, truncate(m.timeline.attachmentSaveWarning, innerW))
-		}
-		lines = append(lines, "Save to: "+m.timeline.attachmentSaveInput.Value())
-	}
-	if len(m.timeline.body.Attachments) > 0 {
-		lines = append(lines, previewAttachmentDivider(innerW), "")
-	}
 	return selectableRowsFromRendered(lines)
 }
 
 func (m *Model) timelineFullScreenSelectableRows() []previewSelectableRow {
-	innerW, maxBodyLines := m.timelineFullScreenDocumentBudget()
-	rows := m.timelinePreviewHeaderRows(innerW, true)
-	promptLines := m.renderCalendarInvitationPrompt(innerW)
-	rows = append(rows, selectableRowsFromRendered(promptLines)...)
-	maxBodyLines -= len(promptLines)
-	if maxBodyLines < 1 {
-		maxBodyLines = 1
-	}
-	threadContextLines := m.renderDraftThreadContextLines(m.timeline.selectedEmail, innerW, 6)
-	rows = append(rows, selectableRowsFromRendered(threadContextLines)...)
-	maxBodyLines -= len(threadContextLines)
-	if maxBodyLines < 1 {
-		maxBodyLines = 1
-	}
+	innerW, rows, maxBodyLines := m.timelineFullScreenChrome()
 	if m.timeline.bodyLoading || m.timeline.body == nil {
 		return append(rows, previewSelectableRow{Plain: "Loading...", Rendered: "Loading...", HTML: "Loading..."})
 	}
@@ -989,9 +977,9 @@ func (m *Model) contactsRightPanelSelectableRows(rightW, contentH int) []preview
 		return m.contactsInlinePreviewSelectableRows(rightInnerW, contentH)
 	}
 	if m.contactDetail == nil {
-		return selectableRowsFromRendered([]string{lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor()).Render("  Select a contact and press Enter")})
+		return selectableRowsFromRendered([]string{lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor()).Render("  Select a contact and press " + m.commandHelpKey("contacts", CommandContactsActivate))})
 	}
-	return m.contactsDetailSelectableRows(rightInnerW)
+	return m.contactsDetailSelectableRows(rightInnerW, max(3, contentH-2))
 }
 
 func (m *Model) contactsInlinePreviewSelectableRows(innerW, contentH int) []previewSelectableRow {
@@ -1024,11 +1012,11 @@ func (m *Model) contactsInlinePreviewSelectableRows(innerW, contentH int) []prev
 			lines = append(lines, "")
 		}
 	}
-	lines = append(lines, dimStyle.Render(" Esc: back to contact"))
+	lines = append(lines, dimStyle.Render(" "+m.commandHelpKey("contacts", CommandBrowseBack)+": back to contact"))
 	return selectableRowsFromRendered(lines)
 }
 
-func (m *Model) contactsDetailSelectableRows(innerW int) []previewSelectableRow {
+func (m *Model) contactsDetailSelectableRows(innerW, height int) []previewSelectableRow {
 	c := m.contactDetail
 	boldStyle := lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor())
 	dimStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
@@ -1037,49 +1025,72 @@ func (m *Model) contactsDetailSelectableRows(innerW int) []previewSelectableRow 
 	if displayName == "" {
 		displayName = c.Email
 	}
-	lines := []string{
-		boldStyle.Render(displayName),
-		dimStyle.Render(c.Email),
+	lines := []string{}
+	add := func(style lipgloss.Style, value string) {
+		for _, line := range wrapText(value, innerW) {
+			lines = append(lines, style.Render(line))
+		}
 	}
+	add(boldStyle, displayName)
+	add(dimStyle, c.Email)
 	if c.Company != "" {
-		lines = append(lines, normalStyle.Render("Company: "+c.Company))
+		add(normalStyle, "Company: "+c.Company)
 	}
 	if len(c.Topics) > 0 {
-		lines = append(lines, normalStyle.Render("Topics: "+strings.Join(c.Topics, ", ")))
+		add(normalStyle, "Topics: "+strings.Join(c.Topics, ", "))
 	}
-	firstStr := "-"
-	lastStr := "-"
+	firstStr, lastStr := "—", "—"
 	if !c.FirstSeen.IsZero() {
 		firstStr = c.FirstSeen.Format("2006-01-02")
 	}
 	if !c.LastSeen.IsZero() {
 		lastStr = c.LastSeen.Format("2006-01-02")
 	}
-	lines = append(lines, dimStyle.Render(fmt.Sprintf("First seen: %s  Last seen: %s  Received: %d  Sent: %d", firstStr, lastStr, c.EmailCount, c.SentCount)))
+	add(dimStyle, fmt.Sprintf("First seen: %s  Last seen: %s  Received: %d  Sent: %d", firstStr, lastStr, c.EmailCount, c.SentCount))
 	if c.EnrichedAt != nil {
-		lines = append(lines, dimStyle.Render("Enriched: "+c.EnrichedAt.Format("2006-01-02")))
+		add(dimStyle, "Enriched: "+c.EnrichedAt.Format("2006-01-02"))
 	}
-	lines = append(lines, "", boldStyle.Render("Recent Emails"))
-	if len(m.contactDetailEmails) == 0 {
-		lines = append(lines, dimStyle.Render("  Loading..."))
+	lines = append(lines, "")
+	if dossier := m.contactMemoryDossierLines(innerW, contactMemoryDossierMaxLines(height+2)); len(dossier) > 0 {
+		lines = append(lines, dossier...)
+		lines = append(lines, "")
+	}
+
+	// Reserve the heading and at least one row for mail, even with a long dossier.
+	lines = lines[:min(len(lines), height-2)]
+	heading := "Recent Emails"
+	focused := m.contactFocusPanel == 1
+	count := len(m.contactDetailEmails)
+	if focused {
+		heading = "› " + heading
+		if count > 0 {
+			heading += fmt.Sprintf(" (%d/%d)", m.contactDetailIdx+1, count)
+		}
+	}
+	lines = append(lines, boldStyle.Render(truncateVisual(heading, innerW)))
+	if count == 0 {
+		notice := firstNonEmptyString(m.contactDetailNotice, "No recent emails")
+		lines = append(lines, dimStyle.Render(truncateVisual("  "+notice, innerW)))
 		return selectableRowsFromRendered(lines)
 	}
-	maxSubjW := innerW - 14
-	if maxSubjW < 10 {
-		maxSubjW = 10
-	}
-	for i, e := range m.contactDetailEmails {
-		subj := ansi.Truncate(e.Subject, maxSubjW, "...")
+
+	available := height - len(lines)
+	start := max(0, m.contactDetailIdx-available+1)
+	maxSubjW := max(1, innerW-14)
+	for i := start; i < min(start+available, count); i++ {
+		e := m.contactDetailEmails[i]
+		subj := ansi.Truncate(e.Subject, maxSubjW, "…")
 		subjPad := strings.Repeat(" ", maxSubjW-ansi.StringWidth(subj))
-		line := "  " + subj + subjPad + "  " + e.Date.Format("2006-01-02")
+		marker := "  "
 		rowStyle := normalStyle
-		if m.contactFocusPanel == 1 && i == m.contactDetailIdx {
+		if focused && i == m.contactDetailIdx {
+			marker = "› "
 			rowStyle = lipgloss.NewStyle().
 				Foreground(m.theme.Chrome.TabActive.ForegroundColor()).
 				Background(m.theme.Chrome.TabActive.BackgroundColor()).
 				Bold(true)
 		}
-		lines = append(lines, rowStyle.Render(line))
+		lines = append(lines, rowStyle.Render(marker+subj+subjPad+"  "+e.Date.Format("2006-01-02")))
 	}
 	return selectableRowsFromRendered(lines)
 }

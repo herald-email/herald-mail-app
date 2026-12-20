@@ -54,6 +54,10 @@ type ExploreFacets struct {
 }
 
 type SourceSummary struct {
+	// Mail identity is used only to match evidence against already loaded messages.
+	AccountID  string    `json:"account_id,omitempty" yaml:"account_id,omitempty"`
+	SourceID   string    `json:"source_id,omitempty" yaml:"source_id,omitempty"`
+	Sender     string    `json:"-" yaml:"-"`
 	SourceType string    `json:"source_type" yaml:"source_type"`
 	Label      string    `json:"label" yaml:"label"`
 	Folder     string    `json:"folder,omitempty" yaml:"folder,omitempty"`
@@ -384,6 +388,8 @@ func sourceSummaries(evidence []Evidence) []SourceSummary {
 		}
 		out = append(out, SourceSummary{
 			SourceType: item.SourceType,
+			AccountID:  item.AccountID,
+			SourceID:   item.SourceID,
 			Label:      label,
 			Folder:     item.Folder,
 			Date:       item.Date,

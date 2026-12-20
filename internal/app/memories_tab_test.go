@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/memory"
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
 type memoriesExploreStubBackend struct {
@@ -181,7 +182,7 @@ func TestMemoriesTabEmptyUnavailableAndWidthFit(t *testing.T) {
 	m = applyMemoriesCmd(t, m, m.loadMemoriesExplore())
 
 	rendered := stripANSI(m.renderMainView())
-	if !strings.Contains(rendered, "No memory rows match") {
+	if !strings.Contains(rendered, "No memories indexed") {
 		t.Fatalf("empty memories render missing empty state:\n%s", rendered)
 	}
 	assertFitsWidth(t, 80, rendered)
@@ -191,7 +192,7 @@ func TestMemoriesShortcutHelpAdvertisesReadOnlyActions(t *testing.T) {
 	m, _ := newMemoriesTestModel(t, 120, 36)
 	m.showHelp = true
 	help := stripANSI(m.renderShortcutHelpPanel())
-	for _, want := range []string{"Memories", "cycle filter, list, dossier, and source panes", "refresh memory exploration", "dismiss the selected row locally"} {
+	for _, want := range []string{"Memories", "cycle filter, list, dossier, and source panes", "refresh memory exploration", "hide the selected row for this session"} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("memories shortcut help missing %q:\n%s", want, help)
 		}
@@ -235,19 +236,135 @@ func TestMemoriesPanelFocusUsesArrowsAndTabHints(t *testing.T) {
 	}
 }
 
-func TestMemoryConfidenceSegmentCountsUseSeverityZones(t *testing.T) {
-	low, mid, high, empty := memoryConfidenceSegmentCounts(0.25, 12)
-	if low == 0 || mid != 0 || high != 0 || empty == 0 {
-		t.Fatalf("low confidence segments = low:%d mid:%d high:%d empty:%d, want only error zone filled", low, mid, high, empty)
+func TestMemoryEvidenceAttributionAndFailure(t *testing.T) {
+	m, _ := newMemoriesTestModel(t, 220, 50)
+	m.timeline.emails = []*models.EmailData{{MessageID: "same", AccountID: "a", Sender: "Ari"}, {MessageID: "same", AccountID: "b", Sender: "Rae"}}
+	m.memories.result.Rows = []memory.ExploreRow{{ID: "sample", Sources: []memory.SourceSummary{
+		{Label: "same", SourceType: memory.SourceEmail, AccountID: "a"},
+		{Label: "same", SourceType: memory.SourceEmail},
+	}}}
+	m.resolveMemorySenders()
+	sources := m.memories.result.Rows[0].Sources
+	if sources[0].Sender != "Ari" || sources[1].Sender != "" {
+		t.Fatalf("unsafe sender attribution: %#v", sources)
 	}
-
-	low, mid, high, empty = memoryConfidenceSegmentCounts(0.60, 12)
-	if low == 0 || mid == 0 || high != 0 || empty == 0 {
-		t.Fatalf("mid confidence segments = low:%d mid:%d high:%d empty:%d, want error+warning zones filled", low, mid, high, empty)
+	m.openSelectedMemorySource()
+	if !strings.Contains(stripANSI(m.renderMemoriesSources(70, 6)), "No excerpt recorded.") {
+		t.Error("missing snippet not identified")
 	}
+	m.memories.result.Rows = nil
+	m.memories.err = "Mailbox unavailable"
+	if !strings.Contains(stripANSI(m.renderMainView()), "Could not load memories") {
+		t.Fatal("failure presented as an empty index")
+	}
+}
 
-	low, mid, high, empty = memoryConfidenceSegmentCounts(0.93, 12)
-	if low == 0 || mid == 0 || high == 0 || empty == 0 {
-		t.Fatalf("high confidence segments = low:%d mid:%d high:%d empty:%d, want error+warning+success with tail remaining", low, mid, high, empty)
+func TestMemoryConflictingSourcesAndRemappedUndo(t *testing.T) {
+	m, _ := newMemoriesTestModel(t, 220, 50)
+	m = applyMemoriesCmd(t, m, m.loadMemoriesExplore())
+	for i, row := range m.memoryVisibleRows() {
+		if row.Status == memory.StatusConflict && row.Memory != nil {
+			m.memories.rowIdx = i
+			break
+		}
+	}
+	row, _ := m.selectedMemoryRow()
+	if row.Status != memory.StatusConflict || len(row.Sources) < 2 {
+		t.Fatal("expected conflict")
+	}
+	if got := stripANSI(m.renderMemoriesDetail(100, 30)); !strings.Contains(got, row.Sources[0].Snippet) || !strings.Contains(got, row.Sources[1].Snippet) {
+		t.Errorf("missing evidence %s", got)
+	}
+	m.keyboard = NewKeyboardResolver(nil)
+	if err := m.keyboard.ApplyCustomKeymap([]byte("extends: default\nbindings:\n  memories:\n    normal:\n      b: memory.restore\n")); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(keyRunes("x"))
+	if !strings.Contains(stripANSI(m.renderKeyHints()), "b: undo hide") {
+		t.Fatal("no remapped recovery")
+	}
+	m.Update(keyRunes("b"))
+	if restored, _ := m.selectedMemoryRow(); restored.ID != row.ID {
+		t.Fatal("did not restore hidden memory")
+	}
+}
+
+func TestMemoriesSearchOwnsPrintableText(t *testing.T) {
+	m, _ := newMemoriesTestModel(t, 220, 50)
+	m.Update(keyRunes("/"))
+	m.Update(tea.KeyPressMsg{Code: 'c', Text: "C", Mod: tea.ModShift})
+	m.Update(keyRunes("obalt"))
+	m.Update(keyRunes("q"))
+	if got := m.memories.search; got != "Cobaltq" || !m.memories.searchMode || m.quitConfirmationActive() {
+		t.Errorf("search should own shifted and browse keys, got %q", got)
+	}
+	if hints := stripANSI(m.renderKeyHints()); strings.Contains(hints, ": quit") || !strings.Contains(hints, "enter: run") {
+		t.Errorf("hints must describe the query field: %s", hints)
+	}
+	m.Update(tea.PasteMsg{Content: " 鈴木\nCOBALT"})
+	if got := m.memories.search; got != "Cobaltq 鈴木 COBALT" {
+		t.Errorf("single-line paste got %q", got)
+	}
+	m.Update(keyCode(tea.KeyEsc))
+	if m.memories.searchMode || m.memories.search != "" || m.activeTab != tabMemories {
+		t.Fatal("Esc should clear search and return to Memories")
+	}
+}
+
+func TestMemoriesFocusThroughGlobalDispatch(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {220, 50}} {
+		m, _ := newMemoriesTestModel(t, size[0], size[1])
+		m = applyMemoriesCmd(t, m, m.loadMemoriesExplore())
+		for _, want := range []int{memoriesFocusList, memoriesFocusDetail, memoriesFocusSources, memoriesFocusRail} {
+			m.Update(keyCode(tea.KeyTab))
+			if got := m.memories.focusPanel; got != want {
+				t.Fatalf("Tab at %v focused %d, want %d", size, got, want)
+			}
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		if m.memories.focusPanel != memoriesFocusSources {
+			t.Fatal("Shift+Tab should reverse focus")
+		}
+		m.Update(keyCode(tea.KeyF6))
+		if m.memories.focusPanel != memoriesFocusRail {
+			t.Fatal("F6 should follow the same focus order")
+		}
+	}
+}
+
+func TestMemoryEvidenceAndRestore(t *testing.T) {
+	m, backend := newMemoriesTestModel(t, 80, 24)
+	m = applyMemoriesCmd(t, m, m.loadMemoriesExplore())
+	_, _ = m.handleMemoriesKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	got := stripANSI(m.renderMainView())
+	for _, s := range []string{"Mina asked", "Jun 25", "Does the interview schedule still work?", "Mina Park"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("missing %q", s)
+		}
+	}
+	initialRows := len(m.memoryVisibleRows())
+	before, _ := m.selectedMemoryRow()
+	_, _ = m.handleMemoriesKey(keyRunes("x"))
+	if !strings.Contains(stripANSI(m.renderKeyHints()), "undo") {
+		t.Error("no way to recover")
+	}
+	_, _ = m.handleMemoriesKey(keyRunes("u"))
+	after, _ := m.selectedMemoryRow()
+	if before.ID != after.ID || len(m.memoryVisibleRows()) != initialRows || len(backend.memories) != 3 {
+		t.Error("restore did not reselect hidden row")
+	}
+}
+func TestMemoryEvidenceMissingAndZero(t *testing.T) {
+	m, _ := newMemoriesTestModel(t, 220, 50)
+	m.memories.result.Rows = []memory.ExploreRow{{ID: "empty", Title: "Cobalt Works", Summary: "Review schedule"}}
+	got := stripANSI(m.renderMainView())
+	for _, fake := range []string{"0.00", "Engineering, Hiring", "Job search/active", "Interview / Opportunity"} {
+		if strings.Contains(got, fake) {
+			t.Errorf("invented %s", fake)
+		}
+	}
+	m.memories.result.Rows[0].Memory = &memory.Memory{Confidence: 0}
+	if !strings.Contains(stripANSI(m.renderMemoriesDetail(55, 20)), "0.00") {
+		t.Fatal("stored zero lost")
 	}
 }

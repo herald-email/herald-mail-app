@@ -663,3 +663,9 @@ An optional MailLabelBackend capability retrieves current user-label memberships
 The migration coordinator runs before the first writable configuration load in each application entry point. It separates read-only inspection from protected backup, upgrade, verification and explicit recovery so normal startup can resume interrupted work.
 
 - [x] Serialize profile transitions across processes, keep credential protection in the configuration package and use SQLite-aware cache recovery. Validate the existing account and sharing boundaries before admitting clients.
+
+## Memory source attribution in the terminal
+
+The Memories view can display a sender when a source matches mail already loaded in the current Timeline. This keeps source inspection local and avoids inferring a sender from a list of associated people.
+
+- [x] Resolve a source by its message identity, account and folder when available. Show people separately when a sender is unavailable or ambiguous. Source inspection and Undo for hidden rows make no changes to stored memories.

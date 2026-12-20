@@ -1111,3 +1111,13 @@ Mail provider labels represent multiple mailbox memberships independently of AI 
 Existing users should be able to upgrade before the first mailbox connection and recover safely if setup stops halfway.
 
 - [x] Check or preview the upgrade without writes, migrate automatically or via the CLI, and roll back an unchanged upgraded profile from a protected backup.
+
+## Returning to Herald
+
+A returning user should be able to find an action by name, check its scope and back out without losing their place. Use the same cues at laptop, SSH and wide desktop sizes.
+
+- [x] #148–149 Show the current keyboard actions and searchable routes to work in another panel.
+- [x] #150–152 Keep selection, reading, file access, search scope and bulk confirmations clear at 80 and 220 columns.
+- [x] #153 and #158 Identify writing and picker state and guide users through setup, account and theme choices.
+- [x] #154 Explain a memory with its evidence and undo session hides.
+- [x] #155–156 Distinguish chat availability, work in progress, older turns and explicit result navigation.

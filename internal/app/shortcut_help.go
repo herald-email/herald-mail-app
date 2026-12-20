@@ -35,7 +35,12 @@ const (
 func (m *Model) handleShortcutHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	rawKey := msg.String()
 	key := shortcutKey(msg)
+	command, boundHelp := m.scopedCommand(keyboardScopeGlobal, key)
+	functionHelp := boundHelp && command == CommandHelpOpen && isFunctionHelpKey(key)
 	if m.showHelp {
+		if functionHelp {
+			key = "esc"
+		}
 		if m.helpSearchActive {
 			switch key {
 			case "ctrl+c":
@@ -56,7 +61,7 @@ func (m *Model) handleShortcutHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 				}
 				return m, nil, true
 			}
-			if msg.Text != "" && msg.Mod == 0 {
+			if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModSuper|tea.ModMeta) == 0 {
 				m.helpSearch += msg.Text
 				m.helpScrollOffset = 0
 			}
@@ -107,8 +112,6 @@ func (m *Model) handleShortcutHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		return m, nil, false
 	}
 	// Function-key Help remains available in editors without stealing printable text.
-	command, boundHelp := m.scopedCommand(keyboardScopeGlobal, key)
-	functionHelp := boundHelp && command == CommandHelpOpen && isFunctionHelpKey(key)
 	if functionHelp || (key == "?" && !m.questionMarkBelongsToTextInput()) {
 		m.showHelp = true
 		m.helpScrollOffset = 0
@@ -139,7 +142,7 @@ func (m *Model) shortcutAliasBelongsToTextInput() bool {
 }
 
 func (m *Model) questionMarkBelongsToTextInput() bool {
-	if m.showChat && m.focusedPanel == panelChat {
+	if m.timeline.attachmentSavePrompt || m.showChat && m.focusedPanel == panelChat {
 		return true
 	}
 	if (m.activeTab == tabTimeline &&
@@ -275,7 +278,7 @@ func (m *Model) renderSettingsOverlayView() string {
 }
 
 func (m *Model) cachedSettingsBackdropView() string {
-	key := m.settingsBackdropKey()
+	key := m.settingsBackdropKey() + "|" + m.settingsPanel.keyHints()
 	if m.settingsBackdrop.Valid && m.settingsBackdrop.Key == key && m.settingsBackdrop.Content != "" {
 		return m.settingsBackdrop.Content
 	}
@@ -349,7 +352,13 @@ func (m *Model) renderShortcutHelpPanel() string {
 		bodyLines = append(bodyLines, "")
 	}
 
-	scroll := m.shortcutHelpHintText(len(lines), layout.visibleRows, m.helpScrollOffset)
+	scroll := m.primaryTabHelpKey() + "  switch tabs"
+	if m.helpSearchActive || m.helpSearch != "" {
+		scroll = fmt.Sprintf("Search shortcuts · %s", m.helpSearch)
+	}
+	if len(lines) > layout.visibleRows {
+		scroll += fmt.Sprintf("   ·   %d–%d of %d", m.helpScrollOffset+1, end, len(lines))
+	}
 
 	headerStyle := lipgloss.NewStyle().Foreground(m.theme.Severity.Info.ForegroundColor()).Bold(true)
 	footerStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
@@ -383,11 +392,7 @@ func (m *Model) shortcutHelpHintText(totalRows, visibleRows, offset int) string 
 
 func (m *Model) shortcutHelpHintSegments(totalRows, visibleRows, offset int) []string {
 	if m.helpSearchActive {
-		leader := "type: search"
-		if m.helpSearch != "" {
-			leader = fmt.Sprintf("/%s", m.helpSearch)
-		}
-		return []string{leader, "backspace: delete", "enter: done", "esc: clear", "ctrl+c: quit"}
+		return []string{"type: search", "backspace: delete", "enter: done", "esc: clear"}
 	}
 
 	if query := strings.TrimSpace(m.helpSearch); query != "" {
@@ -581,10 +586,15 @@ func (m *Model) shortcutHelpLines(width int) []string {
 
 func (m *Model) shortcutHelpFilteredSections() []shortcutHelpSection {
 	sections := m.shortcutHelpSections()
+	// Present the focused task first. Global shortcuts and aliases stay searchable.
+	if len(sections) > 1 && sections[0].Title == "Global" {
+		sections[0], sections[1] = sections[1], sections[0]
+	}
 	query := strings.ToLower(strings.TrimSpace(m.helpSearch))
 	if query == "" {
 		return sections
 	}
+	sections = append(sections, m.shortcutHelpRoutes(sections[0].Title))
 	filtered := make([]shortcutHelpSection, 0, len(sections))
 	for _, section := range sections {
 		entries := make([]shortcutHelpEntry, 0, len(section.Entries))
@@ -603,6 +613,29 @@ func (m *Model) shortcutHelpFilteredSections() []shortcutHelpSection {
 		return []shortcutHelpSection{{Title: "No Matches", Entries: []shortcutHelpEntry{{Key: query, Desc: "No shortcut entries match this search."}}}}
 	}
 	return filtered
+}
+
+// Routes explain prerequisites, without presenting a command in another
+// workspace as something that can be executed in the current one.
+func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
+	global := func(command string) string { return m.commandHelpKey(keyboardScopeGlobal, command) }
+	mail := func(command string) string { return m.commandHelpKey("timeline", command) }
+	routes := shortcutHelpSection{Title: "How to get there"}
+	add := func(task, steps string) { routes.Entries = append(routes.Entries, shortcutHelpEntry{task, steps}) }
+	inbox := "Timeline (" + global(CommandTabTimeline) + ")"
+	add("Save attachment", inbox+": open a message with files using "+mail(CommandTimelineActivate)+", then "+m.readerFocusKey()+" to the reader. Press s to save an attachment.")
+	add("Switch folder", inbox+": close preview and widen to 100+ columns. If hidden, show folders with "+global(CommandSidebarToggle)+". Use "+m.readerFocusKey()+" to focus folders, then "+mail(CommandTimelineActivate)+" to open.")
+	if context != "Timeline" && context != "Timeline Preview" {
+		add("Group by sender", inbox+": press "+mail(CommandTimelineGroupCycle)+" until Sender appears.")
+		add("Reply / forward", inbox+": select a received message. Use "+mail(CommandMailReplySender)+" to reply or "+mail(CommandMailForward)+" to forward.")
+		add("Compose", inbox+": press "+mail(CommandComposeNew)+" for a new message.")
+	}
+	add("Attach a file", inbox+": open Compose with "+mail(CommandComposeNew)+", then Ctrl+A to choose a file.")
+	add("Find a contact", "Contacts ("+global(CommandTabContacts)+"): use "+m.commandHelpKey("contacts", CommandHelpSearch)+" to search people. Open a contact for recent emails.")
+	add("Calendar event", "Calendar ("+global(CommandTabCalendar)+"): select an event and press Enter for details.")
+	add("Memory sources", "Memories ("+global(CommandTabMemories)+"): select a memory and press Enter to inspect the evidence.")
+	add("Ask about mail", inbox+": open AI chat with "+global(CommandChatToggle)+". A configured chat provider is required.")
+	return routes
 }
 
 func (m *Model) keyboardProfileLabel() string {
@@ -627,7 +660,7 @@ func (m *Model) keyboardProfileLabel() string {
 func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	globalEntries := []shortcutHelpEntry{
 		m.commandHelpEntry(keyboardScopeGlobal, CommandHelpOpen, "open or close this shortcut help"),
-		m.commandHelpEntry(keyboardScopeGlobal, CommandHelpSearch, "search this help overlay while it is open"),
+		{"/", "search this help overlay while it is open"},
 		{m.primaryTabHelpKey(), m.primaryTabHelpDescription()},
 	}
 	if len(m.accounts) > 0 {
@@ -664,7 +697,9 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		}})
 	case m.focusedPanel == panelChat && m.showChat:
 		sections = append(sections, shortcutHelpSection{"Chat", []shortcutHelpEntry{
-			{"Enter", "send the current chat message"},
+			{"Enter", "send when ready, drafts are never queued"},
+			{"/matches", "view Timeline matches proposed by the last reply"},
+			{"/sources", "inspect cited message IDs and locally known senders and dates"},
 			{"Up / Down", "scroll the chat transcript by one line"},
 			{"PgUp / PgDn", "scroll the chat transcript by one page"},
 			{"Home / End", "jump to the oldest or newest chat transcript line"},
@@ -688,6 +723,7 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	case m.activeTab == tabCalendar:
 		sections = append(sections, shortcutHelpSection{"Calendar", []shortcutHelpEntry{
 			m.commandHelpEntry("calendar", CommandCalendarToday, "return to the current local date (browse views)"),
+			m.commandHelpEntry("calendar", CommandHelpSearch, "search calendar events"),
 			{"a / d / w / t", "Agenda / Day / Week / 3-Day"},
 			{"Left / Right", "previous or next date range"},
 			{"Enter", "open event detail"},
@@ -714,11 +750,12 @@ func (m *Model) memoriesShortcutHelpSection() shortcutHelpSection {
 	return shortcutHelpSection{"Memories", []shortcutHelpEntry{
 		{"h/j/k/l or arrows", "move within the focused memory pane"},
 		{"Tab / Shift+Tab", "cycle filter, list, dossier, and source panes"},
-		{"/", "focus memory search"},
+		m.commandHelpEntry("memories", CommandHelpSearch, "focus memory search"),
 		{"Enter", "inspect selected source evidence"},
-		{"o", "report the selected Obsidian vault target when available"},
+		{"o", "show note path when recorded"},
 		{"r", "refresh memory exploration"},
-		{"x", "dismiss the selected row locally for this session"},
+		{"x", "hide the selected row for this session"},
+		m.commandHelpEntry("memories", CommandMemoryRestore, "undo the last hide"),
 		{"Esc", "clear search or close source inspection"},
 	}}
 }
@@ -746,7 +783,7 @@ func (m *Model) composeShortcutHelpSection() shortcutHelpSection {
 			shortcutHelpEntry{"Ctrl+F", "fix typos in the current draft"},
 			shortcutHelpEntry{"Ctrl+N", "shorten the current draft"},
 			shortcutHelpEntry{"Ctrl+E", "expand the current draft"},
-			shortcutHelpEntry{"Ctrl+Z", "undo the last accepted AI rewrite"},
+			shortcutHelpEntry{"Ctrl+Z", "undo the last accepted AI rewrite or Radar insertion"},
 			shortcutHelpEntry{"Ctrl+Enter", "accept the editable AI suggestion"},
 			shortcutHelpEntry{"Tab", "toggle Original/Suggestion while reviewing AI output"},
 		)
@@ -767,8 +804,7 @@ func (m *Model) contactsShortcutHelpSection() shortcutHelpSection {
 			{"Mouse drag", "select visible header, address, and body text"},
 			{"y", "copy the active preview text selection"},
 			{"m", "release or restore terminal mouse capture"},
-			{"Esc", "back to the selected contact"},
-			{"Tab", "switch contact panes when preview is closed"},
+			m.commandHelpEntry("contacts", CommandBrowseBack, "back to the selected contact"),
 		}
 		if m.contactsPrintablePreviewLoaded() {
 			if !m.previewPrinterUnsupported() {
@@ -777,23 +813,29 @@ func (m *Model) contactsShortcutHelpSection() shortcutHelpSection {
 		}
 		return shortcutHelpSection{"Contacts Preview", entries}
 	}
+	next := shortcutHelpEntry{m.contactsPaneKeys(CommandPaneNext, keyDisplayHelp), "switch between the list and recent emails after opening a contact"}
+	prev := shortcutHelpEntry{m.contactsPaneKeys(CommandPanePrev, keyDisplayHelp), "switch panes in reverse"}
+	upDown := m.commandHelpKey("contacts", CommandPaneUp) + "/" + m.commandHelpKey("contacts", CommandPaneDown)
 	if m.contactFocusPanel == 1 && m.contactDetail != nil {
 		return shortcutHelpSection{"Contacts Detail", []shortcutHelpEntry{
+			{upDown, "navigate recent emails"},
+			m.commandHelpEntry("contacts", CommandContactsActivate, "open selected email preview"),
+			next, prev,
+			m.commandHelpEntry("contacts", CommandPaneLeft, "focus the contact list"),
+			m.commandHelpEntry("contacts", CommandBrowseBack, "close contact detail"),
 			{"Mouse drag", "select visible contact detail or recent-email text"},
 			{"y", "copy the active detail text selection"},
 			{"m", "release or restore terminal mouse capture"},
-			{"Enter", "open selected email preview"},
-			{"Tab", "switch between list and detail panes"},
-			{"Esc", "return to the contacts list"},
 		}}
 	}
 	return shortcutHelpSection{"Contacts", []shortcutHelpEntry{
-		{"h/j/k/l or arrows", "navigate contacts or contact emails"},
-		{"Enter", "open contact detail or selected email preview"},
-		{"Tab", "switch between list and detail panes"},
-		m.commandHelpEntry("contacts", CommandHelpSearch, "start contact search; type ? query for semantic search"),
+		{upDown, "navigate contacts"},
+		m.commandHelpEntry("contacts", CommandContactsActivate, "open contact detail"),
+		next, prev,
+		m.commandHelpEntry("contacts", CommandPaneRight, "focus recent emails in an open contact"),
+		m.commandHelpEntry("contacts", CommandHelpSearch, "start contact search and type ? first for semantic search"),
 		{"e", "enrich the selected contact"},
-		{"Esc", "clear search or return to the contacts list"},
+		m.commandHelpEntry("contacts", CommandBrowseBack, "close detail or clear search"),
 	}}
 }
 
@@ -858,7 +900,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			{"[ / ]", "navigate attachments when preview focus has attachments"},
 			{"l / Right / ]", "open preview, or focus an already-open preview from list focus"},
 			m.commandHelpEntry("timeline", CommandComposeNew, "open a blank Compose screen"),
-			m.commandHelpEntry("timeline", CommandTimelineGroupCycle, "cycle Timeline grouping"),
+			m.commandHelpEntry("timeline", CommandTimelineGroupCycle, "group by sender, domain or thread (cycle Timeline grouping)"),
 			m.commandHelpEntry("timeline", CommandTimelineSortCycle, "cycle Timeline sorting"),
 			m.commandHelpEntry("timeline", CommandMailReplyAll, "reply all"),
 			m.commandHelpEntry("timeline", CommandMailReplySender, "reply sender"),
@@ -886,6 +928,9 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			shortcutHelpEntry{"v / y / Y", "visual selection and copy"},
 			m.commandHelpEntry("timeline", CommandBrowseBack, "close preview"),
 		)
+		if m.timeline.body != nil && len(m.timeline.body.Attachments) > 0 {
+			entries = append(entries, shortcutHelpEntry{"s", "save attachment to a chosen path"})
+		}
 		if m.timelinePrintablePreviewLoaded() {
 			if !m.previewPrinterUnsupported() {
 				entries = append(entries, m.commandHelpEntry("timeline", CommandPreviewPrint, "print the loaded preview"))
@@ -894,11 +939,11 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		return shortcutHelpSection{"Timeline Preview", entries}
 	}
 	return shortcutHelpSection{"Timeline", []shortcutHelpEntry{
-		{"arrows; h/j/k/l legacy", "navigate messages and threads"},
+		{"↑ / ↓", "navigate messages and threads (legacy j / k)"},
 		{"l / Right / ]", "preview the highlighted message, or focus an already-open preview"},
 		{"h / Left / [", "fold an expanded thread, or close preview and focus folders"},
 		m.commandHelpEntry("timeline", CommandComposeNew, "open a blank Compose screen"),
-		m.commandHelpEntry("timeline", CommandTimelineGroupCycle, "cycle Timeline grouping"),
+		m.commandHelpEntry("timeline", CommandTimelineGroupCycle, "group by sender, domain or thread (cycle Timeline grouping)"),
 		m.commandHelpEntry("timeline", CommandTimelineSortCycle, "cycle Timeline sorting"),
 		m.commandHelpEntry("timeline", CommandMailReplyAll, "reply all to highlighted non-draft email"),
 		m.commandHelpEntry("timeline", CommandMailReplySender, "reply sender to highlighted non-draft email"),
@@ -908,7 +953,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		m.commandHelpEntry("timeline", CommandMailArchiveCurrent, "archive highlighted or selected mail immediately"),
 		m.commandHelpEntry("timeline", CommandMailMove, "move highlighted or selected mail to a folder"),
 		m.commandHelpEntry("timeline", CommandMailLabels, "edit provider labels; keep Inbox unchanged"),
-		{"Enter", "expand a thread or open an email preview"},
+		m.commandHelpEntry("timeline", CommandTimelineActivate, "expand a thread or open an email preview"),
 		{"Space", "select highlighted messages"},
 		{"Shift+Up / Shift+Down", "toggle Timeline selection when supported"},
 		{"V then j/k", "fallback toggle selection without shifted arrows"},

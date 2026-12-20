@@ -98,6 +98,9 @@ func (m *Model) schedulerStatus() ai.SchedulerStatus {
 }
 
 func (m *Model) renderAIStatusChip() string {
+	if m.chatWaiting {
+		return m.theme.Severity.Info.Style().Render("Chat working")
+	}
 	if m.aiModelWarning != nil && m.aiModelWarning.Err() != nil {
 		return m.theme.Severity.Error.Style().Render(fmt.Sprintf("%-10s", "AI down"))
 	}
@@ -230,7 +233,7 @@ func (m *Model) renderStatusBar() string {
 		if w <= 0 {
 			w = 80
 		}
-		line := fmt.Sprintf("  %s  [k/y] keep draft  [d/n] discard  [Esc] cancel", m.pendingComposeExitDesc)
+		line := strings.TrimSuffix(m.pendingComposeExitDesc, "?") + " or discard it?"
 		return m.theme.Severity.Caution.Style().
 			Width(w).
 			Padding(0, 1).
@@ -242,7 +245,10 @@ func (m *Model) renderStatusBar() string {
 		if w <= 0 {
 			w = 80
 		}
-		line := fmt.Sprintf("  %s  [y] confirm  [n/Esc] cancel", m.pendingDeleteDesc)
+		line := m.pendingDeleteDesc
+		if account := m.activeAccountLabel(); account != "" {
+			line = truncateVisual(account, max(12, min(24, w-5-ansi.StringWidth(line)))) + " · " + line
+		}
 		return m.theme.Severity.Destructive.Style().
 			Width(w).
 			Padding(0, 1).
@@ -254,7 +260,7 @@ func (m *Model) renderStatusBar() string {
 		if w <= 0 {
 			w = 80
 		}
-		line := fmt.Sprintf("  %s  [y] confirm  [n/Esc] cancel", m.pendingUnsubscribeDesc)
+		line := m.pendingUnsubscribeDesc
 		return m.theme.Severity.Caution.Style().
 			Width(w).
 			Padding(0, 1).
@@ -288,16 +294,39 @@ func (m *Model) renderStatusBar() string {
 	}
 
 	var parts []string
+	if m.activeTab == tabCompose && !m.showLogs {
+		title := "New message"
+		switch m.composeExitDraftKind() {
+		case "reply":
+			title = "Reply"
+		case "forward":
+			title = "Forward"
+		}
+		if m.composeDraftRef.MessageID != "" {
+			title = "Draft · " + title
+		}
+		parts = append(parts, title)
+	}
+	if m.activeTab == tabTimeline && !m.showLogs {
+		if selected := m.timelineSelectedCount(); selected > 0 {
+			parts = append(parts, countLabel(selected, "message selected", "messages selected"))
+		}
+		if m.timeline.searchMode {
+			parts = append(parts, m.timelineSearchStatus(w))
+		}
+	}
 	if hover := m.terminalLinkHoverStatus(); hover != "" {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(hover)))
 	}
-	if msg := strings.TrimSpace(m.statusMessageForActiveTab()); msg != "" {
+	if msg := strings.TrimSpace(m.statusMessageForActiveTab()); msg != "" && !(m.demoMode && msg == "Demo data loaded") {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(msg)))
 	}
 	if account := m.activeAccountLabel(); account != "" {
 		parts = append(parts, account)
 	}
-	parts = append(parts, breadcrumb)
+	if m.activeTab != tabTimeline || !m.timeline.searchMode {
+		parts = append(parts, breadcrumb)
+	}
 	if chip := m.renderAIStatusChip(); chip != "" {
 		parts = append(parts, chromeBarPart(statusRole, chip))
 	}
@@ -516,6 +545,9 @@ func (m *Model) rawKeyHints(chrome ChromeState) string {
 }
 
 func (m *Model) keyHintRows(width int, chrome ChromeState) []string {
+	if m.quitConfirmationActive() {
+		return []string{"Esc: cancel"}
+	}
 	if m.mailLabels != nil {
 		return wrapChromeSegments(m.mailLabels.hints(), max(1, width-2), 2)
 	}
@@ -529,6 +561,22 @@ func (m *Model) keyHintRows(width int, chrome ChromeState) []string {
 		return wrapChromeSegments("up/down: move  │  enter: switch account  │  "+m.commandHelpKey("accounts", CommandAccountSignIn)+": sign in / credentials  │  esc: close", width-2, 2)
 	}
 	hints := m.rawKeyHintsForWidth(width, chrome)
+	// Dialogs and text fields own their keys. A transient Shift from opening
+	// Settings or typing uppercase must never replace their instructions.
+	if m.showSettings || m.showProblemReport || m.previewPrintChooser || m.pendingComposeExitPrompt ||
+		m.pendingDeleteConfirm || m.pendingUnsubscribe || m.timeline.attachmentSavePrompt ||
+		m.activeTab == tabCompose && m.attachmentInputActive ||
+		m.activeTab == tabCalendar && m.calendarDelete.Active ||
+		chrome.FocusedPanel == panelChat && chrome.ShowChat {
+		return wrapChromeSegments(hints, width-2, 2)
+	}
+	if m.activeTab == tabTimeline && m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusInput && !chrome.ShowLogs {
+		if m.activeModifierHintLayer() != modifierHintCtrl {
+			return m.timelineSearchRows(width - 2)
+		}
+	} else if m.questionMarkBelongsToTextInput() && m.activeTab != tabCompose && m.activeHintMods == 0 {
+		return wrapChromeSegments(hints, width-2, 2)
+	}
 	if m.shouldAdvertiseShortcutHelp() {
 		hints = joinHintSegments(m.commandHint(keyboardScopeGlobal, CommandHelpOpen, "help"), hints)
 	}
@@ -557,11 +605,15 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		segments = append(segments, "esc: cancel")
 		hints = joinHintSegments(segments...)
 	} else if m.pendingComposeExitPrompt {
-		hints = "[k/y] keep draft  │  [d/n] discard  │  esc: cancel"
+		return "[k/y] keep draft  │  [d/n] discard  │  esc: cancel"
 	} else if m.pendingDeleteConfirm || m.pendingUnsubscribe {
 		hints = "[y] confirm  │  [n/Esc] cancel"
 	} else if chrome.FocusedPanel == panelChat && chrome.ShowChat {
-		hints = joinHintSegments("enter: send", "pgup/pgdn: scroll", "/clear: reset", "esc: close chat", "tab: next panel", "shift+tab: prev panel", "ctrl+c: quit")
+		return m.chatHints()
+	} else if m.activeTab == tabCompose && m.attachmentInputActive {
+		return m.composeAttachmentHints()
+	} else if m.activeTab == tabTimeline && m.timeline.attachmentSavePrompt {
+		return "Enter: save attachment  │  Esc: cancel"
 	} else if chrome.ShowLogs {
 		hints = joinHintSegments(
 			fmt.Sprintf("%s/esc: close logs", displayShortcutKey(m.commandKey(keyboardScopeGlobal, CommandLogsToggle), keyDisplayHint)),
@@ -618,41 +670,63 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		}
 	} else if m.activeTab == tabContacts {
 		if m.contactSearchMode == "keyword" {
-			hints = fmt.Sprintf("/ %s  │  esc: clear search  │  q: quit", m.contactSearch)
+			hints = joinHintSegments("Search contacts", "enter: filter", "esc: clear search")
+			if m.contactSearch == "" {
+				hints = joinHintSegments("Type ? first for semantic search", hints)
+			}
 		} else if m.contactSearchMode == "semantic" {
-			hints = fmt.Sprintf("? %s  │  esc: clear search  │  q: quit", m.contactSearch)
+			hints = joinHintSegments("Semantic search", "enter: filter", "esc: clear search")
 		} else if m.contactPreviewEmail != nil {
 			if m.mouseSelectionMode {
-				hints = joinHintSegments("[mouse] select mode - m: restore TUI", "esc: back to contact", "q: quit")
+				hints = joinHintSegments("[mouse] select mode - m: restore TUI", m.commandHint("contacts", CommandBrowseBack, "back to contact"), "q: quit")
 			} else if selectionHints := previewSelectionHintSegments(m.previewSelection, previewSelectionContacts); len(selectionHints) > 0 {
 				segments := append(selectionHints, "q: quit")
 				hints = joinHintSegments(segments...)
 			} else {
-				segments := []string{"v: cursor", "j/k: scroll", "drag: select", "y: copy selection", "yy: copy line", "Y: copy all"}
+				segments := []string{m.commandHint("contacts", CommandBrowseBack, "back to contact"), "v: cursor", m.movementHint("contacts", "scroll"), "drag: select", "y: copy selection", "yy: copy line", "Y: copy all"}
 				if m.contactsPrintablePreviewLoaded() {
 					if printHint := m.previewPrintHint("contacts"); printHint != "" {
 						segments = append(segments, printHint)
 					}
 				}
-				segments = append(segments, problemReportShortcutHint, "m: mouse mode", "esc: back to contact", "q: quit")
+				segments = append(segments, problemReportShortcutHint, "m: mouse mode", "q: quit")
 				hints = joinHintSegments(segments...)
 			}
 		} else if m.contactFocusPanel == 1 {
 			if m.mouseSelectionMode {
-				hints = joinHintSegments("[mouse] select mode - m: restore TUI", "tab: list panel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+				hints = joinHintSegments("[mouse] select mode - m: restore TUI", m.contactsPaneKeys(CommandPaneNext, keyDisplayHint)+": contacts", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 			} else if m.previewSelection.activeOn(previewSelectionContacts) {
 				hints = joinHintSegments("drag: extend selection", "y: copy selection", "esc: clear selection", "m: mouse mode", "q: quit")
 			} else {
-				hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: list panel", "drag: select", m.movementHint("contacts", "nav emails"), "e: enrich", "enter: open email", "m: mouse mode", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+				open, move := "", ""
+				if len(m.contactDetailEmails) > 0 {
+					open = m.commandHint("contacts", CommandContactsActivate, "open email")
+					move = m.movementHint("contacts", "emails")
+				}
+				hints = joinHintSegments(open, m.contactsPaneKeys(CommandPaneNext, keyDisplayHint)+": contacts", m.commandHint("contacts", CommandBrowseBack, "close detail"), move, m.primaryTabShortcutHint(), "drag: select", "e: enrich", "m: mouse mode", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 			}
 		} else {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: detail panel", m.movementHint("contacts", "nav"), "enter: detail", m.commandHint("contacts", CommandHelpSearch, "search"), "?: semantic", "e: enrich", "esc: clear", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			action := m.commandHint("contacts", CommandContactsActivate, "detail")
+			back := m.commandHint("contacts", CommandBrowseBack, "clear")
+			if m.contactDetail != nil {
+				action = m.contactsPaneKeys(CommandPaneNext, keyDisplayHint) + ": recent emails"
+				back = m.commandHint("contacts", CommandBrowseBack, "close detail")
+			}
+			hints = joinHintSegments(action, m.commandHint("contacts", CommandHelpSearch, "search"), back, m.movementHint("contacts", "nav"), m.primaryTabShortcutHint(), "e: enrich", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		}
 	} else if m.activeTab == tabMemories {
 		if m.memories.searchMode {
-			hints = joinHintSegments("/ "+strings.TrimSpace(m.memories.search), "enter: run", "esc: clear search", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only")
+			hints = joinHintSegments("enter: run", "esc: clear search", "tab: next panel", "read-only")
 		} else {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "←/→ or tab/shift+tab: panels", m.movementHint("memories", "move"), "enter: source", "/: search", "o: vault", "x: dismiss local", "r: refresh", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only")
+			undo := ""
+			if len(m.memories.hideHistory) > 0 {
+				undo = m.commandHint("memories", CommandMemoryRestore, "undo hide")
+			}
+			enter := "Enter: source"
+			if m.memories.sourceOpen {
+				enter = "Esc: close source"
+			}
+			hints = joinHintSegments(enter, undo, m.commandHint("memories", CommandHelpSearch, "search"), "←/→ or tab/shift+tab: panels", "o: show note path", "x: hide this session", "r: refresh")
 		}
 	} else if m.activeTab == tabCalendar {
 		crossSearchHint := ""
@@ -668,13 +742,9 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			}
 		}
 		if m.calendarEdit.Active {
-			deleteHint := ""
-			if !m.calendarEdit.Create {
-				deleteHint = "ctrl+d: delete"
-			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "space: all day", "backspace: edit", "ctrl+u: clear", "ctrl+s: save", deleteHint, "esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			hints = m.calendarEditorHints()
 		} else if m.calendarDelete.Active {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "y: delete", "n/esc: cancel", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			return joinHintSegments("y: delete", "n/esc: cancel")
 		} else if m.calendarMeetingPrepOpen {
 			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, "esc: event detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarTravelBufferOpen {
@@ -698,9 +768,9 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			if query == "" {
 				query = "type query"
 			} else {
-				query = "/ " + query
+				query = m.commandHelpKey("calendar", CommandHelpSearch) + " " + query
 			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), query, m.movementHint("calendar", "results"), "backspace: edit", "enter: detail", "esc: clear search", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only")
+			return joinHintSegments(truncateVisual(query, w/2), "enter: detail", "esc: clear search", m.movementHint("calendar", "results"), "backspace: edit", "read-only")
 		} else if m.calendarView == calendarViewCrossSearch {
 			query := strings.TrimSpace(m.crossSourceSearchQuery)
 			if query == "" {
@@ -708,43 +778,33 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			} else {
 				query = "x " + query
 			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), query, m.movementHint("calendar", "results"), "backspace: edit", "enter: event detail", "esc: clear search", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only")
-		} else if m.calendarView == calendarViewDay {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.calendarMutationHint(CommandBrowseEdit, "edit"), "t: 3-Day", "w: Week", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
-		} else if m.calendarView == calendarViewWeek {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.calendarMutationHint(CommandBrowseEdit, "edit"), "t: 3-Day", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
-		} else if m.calendarView == calendarViewThreeDay {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", m.calendarMutationHint(CommandBrowseEdit, "edit"), "w: Week", "d: Day", "a: Agenda", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			return joinHintSegments(truncateVisual(query, w/2), "enter: event detail", "esc: clear search", m.movementHint("calendar", "results"), "backspace: edit", "read-only")
 		} else {
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandPaneNext, "rail/main/detail"), m.movementHint("calendar", "events"), m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseDelete, "delete"), "ctrl+u/d: page", agendaPastHint, m.calendarMutationHint(CommandBrowseEdit, "edit"), "d: Day", "w: Week", "t: 3-Day", "/: search", crossSearchHint, "enter: detail", m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
-		}
-		if !m.calendarEdit.Active && !m.calendarDelete.Active && !m.calendarMeetingPrepOpen && !m.calendarTravelBufferOpen && !m.calendarAISummaryOpen {
-			if !m.calendarDetailOpen && m.calendarView != calendarViewSearch && m.calendarView != calendarViewCrossSearch {
-				parts := strings.Split(hints, "  │  ")
-				kept := parts[:0]
-				for _, part := range parts {
-					if part == m.movementHint("calendar", "events") || part == "a: Agenda" || part == "d: Day" || part == "w: Week" || part == "t: 3-Day" {
-						continue
-					}
-					kept = append(kept, part)
-				}
-				navigationLabel := "events"
-				if m.calendarFocus == calendarFocusRail {
-					navigationLabel = "calendars"
-				}
-				hints = joinHintSegments(m.calendarRangeNavigationHint(), m.movementHint("calendar", navigationLabel), "a: Agenda", "d: Day", "w: Week", "t: 3-Day", strings.Join(kept, "  │  "))
+			label := "events"
+			if m.calendarFocus == calendarFocusRail {
+				label = "calendars"
 			}
-			hints = joinHintSegments(m.commandHint("calendar", CommandCalendarToday, "Today"), hints)
+			if m.calendarView != "" && m.calendarView != calendarViewAgenda {
+				agendaPastHint = ""
+			}
+			// Keep detail, creation and search visible even when the terminal
+			// can only fit a fraction of the shortcuts listed in Help.
+			hints = joinHintSegments("enter: detail", m.calendarCreateHint(), m.commandHint("calendar", CommandHelpSearch, "search"),
+				m.commandHint("calendar", CommandCalendarToday, "Today"), m.calendarRangeNavigationHint(),
+				m.movementHint("calendar", label), agendaPastHint, "a: Agenda", "d: Day", "w: Week", "t: 3-Day",
+				m.commandHint("calendar", CommandPaneNext, "panels"), crossSearchHint,
+				m.calendarMutationHint(CommandBrowseEdit, "edit"), "ctrl+u/d: page")
 		}
 	} else {
 		switch chrome.FocusedPanel {
 		case panelSidebar:
-			hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next panel", m.movementHint("timeline", "nav"), "space: expand", "enter: open", m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "hide"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			hints = joinHintSegments(m.timelineAction(CommandTimelineActivate, "open"), m.readerFocusKey()+": next panel", m.primaryTabShortcutHint(), m.movementHint("timeline", "nav"), "space: expand", m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "hide"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		default:
 			hints = joinHintSegments(m.primaryTabShortcutHint(), m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "sidebar"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		}
 	}
 	if !m.showSettings &&
+		!m.questionMarkBelongsToTextInput() &&
 		!m.showHelp &&
 		!m.showAccountSwitcher &&
 		!m.showProblemReport &&
@@ -768,6 +828,9 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			hints = strings.Replace(hints, settingsHint+"  │  ", "", 1)
 			hints = joinHintSegments(m.commandHint("calendar", CommandBrowseBack, "schedule"), settingsHint, hints)
 		}
+		if m.calendarEdit.Active || m.questionMarkBelongsToTextInput() {
+			return hints
+		}
 		mouseHint := "m: mouse mode"
 		if m.mouseSelectionMode {
 			mouseHint = "[mouse] select mode - m: restore TUI"
@@ -783,6 +846,32 @@ func (m *Model) composeAIFocusOwnsHints() bool {
 
 func (m *Model) suppressProblemReportHintForDefaultTimeline() bool {
 	return m.activeTab == tabTimeline && m.usesDefaultKeyboardProfile()
+}
+
+func (m *Model) calendarEditorHints() string {
+	state := m.calendarEdit
+	if state.PickerMode != calendarEditPickerNone {
+		move := "↑/↓: move"
+		if state.PickerMode == calendarEditPickerDate {
+			move = "arrows: change date"
+		}
+		return joinHintSegments(move, "enter: choose", "esc: close picker")
+	}
+	if state.Field == calendarEditFieldAttendees && len(state.ContactSuggestions) > 0 {
+		return joinHintSegments("↑/↓: choose contact", "enter: add", "esc: dismiss", "tab: next field", "ctrl+s: save")
+	}
+	edit := "backspace: edit  │  ctrl+u: clear"
+	switch state.Field {
+	case calendarEditFieldAllDay:
+		edit = "space: all day"
+	case calendarEditFieldCalendar:
+		edit = m.calendarEditFocusedFieldHint()
+	}
+	deleteHint := ""
+	if !state.Create {
+		deleteHint = "ctrl+d: delete"
+	}
+	return joinHintSegments("ctrl+s: save", "esc: cancel", "tab: next field", "shift+tab: previous", edit, deleteHint)
 }
 
 func (m *Model) calendarCreateHint() string {

@@ -427,17 +427,17 @@ func sanitizeText(text string) string {
 // styledSender renders a sender string with the display name in bright white and
 // the <email> part in dim gray, making the two visually distinct in table columns.
 func styledSender(raw string, maxWidth int) string {
-	return styledSenderWithTheme(defaultTheme, raw, maxWidth)
+	return styledSenderWithTheme(defaultTheme, raw, maxWidth, false)
 }
 
-func styledSenderWithTheme(theme Theme, raw string, maxWidth int) string {
-	nameStyle := lipgloss.NewStyle().Foreground(theme.Text.Primary.ForegroundColor())
+func styledSenderWithTheme(theme Theme, raw string, maxWidth int, unread bool) string {
+	nameStyle := lipgloss.NewStyle().Foreground(theme.Text.Primary.ForegroundColor()).Bold(unread)
 	emailStyle := lipgloss.NewStyle().Foreground(theme.Text.Muted.ForegroundColor())
 
 	name := senderDisplayLabel(raw)
-	email := senderAddress(raw)
+	email := mailHeaderText(senderAddress(raw))
 	if name == "" {
-		name = sanitizeText(raw)
+		name = mailHeaderText(raw)
 	}
 	if email == "" || strings.EqualFold(name, email) || maxWidth < 34 {
 		return nameStyle.Render(ansi.Truncate(name, maxWidth, "…"))
