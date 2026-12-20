@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -90,4 +91,51 @@ func TestSettingsReturnMenuSubsequentSaveUsesEditedField(t *testing.T) {
 		}
 	}
 	t.Fatal("missing SettingsSavedMsg")
+}
+
+// A form may be retired while Bubble Tea is evaluating its title, help
+// and placeholder commands. The commands must not inspect the new account.
+func TestSettingsAsyncLabelsDuringAccountReturn(t *testing.T) {
+	s := NewSettings(SettingsModePanel, identitySettingsFixture())
+	s.panelSection = settingsPanelSectionAccounts
+	s.accountsMenuChoice = "account:work"
+	s.buildForm()
+	if !s.openSelectedAccountFromList() {
+		t.Fatal("open account")
+	}
+	_, cmd := s.form.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if cmd == nil {
+		t.Fatal("missing form commands")
+	}
+	// Delay execution until the user has moved to a calendar-only form.
+	s.returnToAccountsList()
+	s.accountsMenuChoice = settingsAccountEditAddCalendar
+	if !s.openSelectedAccountFromList() {
+		t.Fatal("open calendar")
+	}
+	var found bool
+	var drain func(tea.Cmd)
+	drain = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		msg := c()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, item := range batch {
+				drain(item)
+			}
+			return
+		}
+		// Huh keeps its field update messages private.
+		if strings.Contains(fmt.Sprint(msg), "Work Gmail") {
+			found = true
+		}
+		if strings.Contains(fmt.Sprint(msg), "Family Calendar") {
+			t.Fatal("retired form read the new account")
+		}
+	}
+	drain(cmd)
+	if !found {
+		t.Fatal("missing original mail placeholder")
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -169,6 +170,7 @@ type Settings struct {
 	allowMCPWrites         bool
 	mode                   SettingsMode
 	form                   *huh.Form
+	refreshLabels          []func()
 	cfg                    *config.Config // working copy
 	configPath             string         // path to the config file for saving
 	width                  int
@@ -1270,8 +1272,25 @@ func (s *Settings) calendarCredentialsChanged() bool {
 	return strings.TrimSpace(s.calendarEmail) != strings.TrimSpace(source.Google.Email)
 }
 
+// Huh evaluates dynamic strings on Bubble Tea command goroutines. Publish
+// their text from the UI loop so retiring a form, typing or changing account
+// cannot race a delayed callback. The returned closure captures only text.
+func (s *Settings) formLabel(render func() string) func() string {
+	var text atomic.Pointer[string]
+	refresh := func() {
+		next := render()
+		if prev := text.Load(); prev == nil || *prev != next {
+			text.Store(&next)
+		}
+	}
+	refresh()
+	s.refreshLabels = append(s.refreshLabels, refresh)
+	return func() string { return *text.Load() }
+}
+
 // buildForm constructs the huh.Form with groups for account, AI provider, and sync preferences.
 func (s *Settings) buildForm() {
+	s.refreshLabels = nil
 	if s.isIdentitySection() {
 		s.buildIdentityForm()
 		return
@@ -1306,7 +1325,7 @@ func (s *Settings) buildForm() {
 	).WithHideFunc(func() bool { return s.mailSettingsHidden() })
 
 	credentialsIntro := huh.NewNote().
-		TitleFunc(func() string {
+		TitleFunc(s.formLabel(func() string {
 			if s.provider == "imap" {
 				if s.mode == SettingsModeWizard && s.firstRunAccountOnly {
 					return "Custom IMAP"
@@ -1317,8 +1336,8 @@ func (s *Settings) buildForm() {
 				return "IMAP preset"
 			}
 			return "Experimental preset"
-		}, &s.provider).
-		DescriptionFunc(func() string {
+		}), &s.provider).
+		DescriptionFunc(s.formLabel(func() string {
 			switch s.provider {
 			case "imap":
 				return "Use this for providers where you already know the IMAP and SMTP settings."
@@ -1327,7 +1346,7 @@ func (s *Settings) buildForm() {
 			default:
 				return s.providerPresetDescription("Herald prefills the known IMAP/SMTP defaults for this provider." + providerPresetSummary(s.provider))
 			}
-		}, &s.provider)
+		}), &s.provider)
 
 	// Group 2a — Credentials for Standard IMAP and experimental vendor presets
 	credentialsGroup := huh.NewGroup(
@@ -1336,9 +1355,9 @@ func (s *Settings) buildForm() {
 		huh.NewInput().Title("Password").Inline(true).EchoMode(huh.EchoModePassword).Value(&s.password),
 		s.passwordCommandField(),
 		huh.NewInput().Title("IMAP Host").Inline(true).Value(&s.imapHost).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "imap-host") }, &s.provider),
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "imap-host") }), &s.provider),
 		huh.NewInput().Title("IMAP Port").Inline(true).Value(&s.imapPort).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "imap-port") }, &s.provider).
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "imap-port") }), &s.provider).
 			Validate(func(v string) error {
 				if v == "" {
 					return nil
@@ -1350,9 +1369,9 @@ func (s *Settings) buildForm() {
 				return nil
 			}),
 		huh.NewInput().Title("SMTP Host").Inline(true).Value(&s.smtpHost).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "smtp-host") }, &s.provider),
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "smtp-host") }), &s.provider),
 		huh.NewInput().Title("SMTP Port").Inline(true).Value(&s.smtpPort).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "smtp-port") }, &s.provider).
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "smtp-port") }), &s.provider).
 			Validate(func(v string) error {
 				if v == "" {
 					return nil
@@ -1431,15 +1450,19 @@ func (s *Settings) buildForm() {
 	).Title("Google account")
 
 	sharingFields := []huh.Field{
-		huh.NewConfirm().Title("Allow AI data sharing?").DescriptionFunc(func() string {
-			return "AI uses mail, contacts, calendar, attachments, prompts and retained history. Accounts — " + s.sharingPreviewConfig().SharingAccounts() + "\nDestinations\n" + s.sharingPreviewConfig().SharingRecipients() + "\nProviders may retain data. Revoking stops future calls."
-		}, []any{&s.aiProvider, &s.ollamaHost, &s.openAIBaseURL, &s.embeddingProvider}).Affirmative("Allow").Negative("No").Value(&s.allowAISharing),
+		huh.NewConfirm().Title("Allow AI data sharing?").DescriptionFunc(s.formLabel(func() string {
+			if s.mode == SettingsModePanel && s.panelSection != settingsPanelSectionAI {
+				return ""
+			}
+			preview := s.sharingPreviewConfig()
+			return "AI uses mail, contacts, calendar, attachments, prompts and retained history. Accounts — " + preview.SharingAccounts() + "\nDestinations\n" + preview.SharingRecipients() + "\nProviders may retain data. Revoking stops future calls."
+		}), []any{&s.aiProvider, &s.ollamaHost, &s.openAIBaseURL, &s.embeddingProvider}).Affirmative("Allow").Negative("No").Value(&s.allowAISharing),
 		huh.NewConfirm().Title("Allow background AI processing?").Description("Optional: index, classify and enrich mail and contacts automatically, even while you are not using AI. Uses destinations above; requires AI permission.").Affirmative("Allow").Negative("No").Value(&s.allowBackgroundSharing),
 		huh.NewConfirm().Title("Allow MCP clients to read all accounts?").Description("Clients may forward mail, contacts, calendars and history to their providers. Accounts — " + s.cfg.SharingAccounts()).Affirmative("Allow").Negative("No").Value(&s.allowMCPSharing),
 		huh.NewConfirm().Title("Also allow MCP actions?").Description("Send, delete, save files, sync, use AI and change calendars. Each action requires local approval via mcp_approval_command.").Affirmative("Allow").Negative("No").Value(&s.allowMCPWrites),
 	}
 	if s.mode == SettingsModePanel {
-		sharingFields = append(sharingFields, huh.NewConfirm().Title(s.sharingSaveTitle()).TitleFunc(s.sharingSaveTitle, []any{&s.allowAISharing, &s.allowBackgroundSharing, &s.allowMCPSharing, &s.allowMCPWrites, &s.aiProvider}).Affirmative("Save").Negative("Cancel").Value(&s.saveButton))
+		sharingFields = append(sharingFields, huh.NewConfirm().Title(s.sharingSaveTitle()).TitleFunc(s.formLabel(s.sharingSaveTitle), []any{&s.allowAISharing, &s.allowBackgroundSharing, &s.allowMCPSharing, &s.allowMCPWrites, &s.aiProvider}).Affirmative("Save").Negative("Cancel").Value(&s.saveButton))
 	}
 	sharingGroup := huh.NewGroup(sharingFields...).Title("AI stays off until you allow access")
 
@@ -1665,9 +1688,12 @@ func (s *Settings) buildForm() {
 		hideSettingsFieldWhen(
 			huh.NewNote().
 				Title("Current status").
-				DescriptionFunc(func() string {
+				DescriptionFunc(s.formLabel(func() string {
+					if s.mode == SettingsModePanel && s.panelSection != settingsPanelSectionMemories {
+						return ""
+					}
 					return s.memoryStatusDescription()
-				}, []any{
+				}), []any{
 					&s.memoryEnabled,
 					&s.memoryDirectory,
 					&s.memorySourceFolders,
@@ -1724,9 +1750,9 @@ func (s *Settings) buildForm() {
 	memoryTasksGroup := huh.NewGroup(
 		huh.NewMultiSelect[string]().
 			Title("Memory tasks").
-			DescriptionFunc(func() string {
+			DescriptionFunc(s.formLabel(func() string {
 				return settingsMemoryTaskSummary(s.memoryTaskChoices)
-			}, []any{&s.memoryTaskChoices}).
+			}), []any{&s.memoryTaskChoices}).
 			Options(settingsMemoryTaskOptions()...).
 			Value(&s.memoryTaskChoices),
 	).Title("Memory Tasks")
@@ -1811,9 +1837,12 @@ func (s *Settings) buildForm() {
 	memoryPromptGroup := huh.NewGroup(
 		huh.NewNote().
 			Title("Prompt template inventory").
-			DescriptionFunc(func() string {
+			DescriptionFunc(s.formLabel(func() string {
+				if s.mode == SettingsModePanel && s.panelSection != settingsPanelSectionMemories {
+					return ""
+				}
 				return s.memoryPromptTemplateSummary()
-			}, []any{&s.memoryPromptTemplateChoice}),
+			}), []any{&s.memoryPromptTemplateChoice}),
 	).Title("Prompt Templates")
 
 	memoryAdvancedGroup := huh.NewGroup(
@@ -1967,9 +1996,13 @@ func (s *Settings) buildForm() {
 		newThemeColorPickerField("Background Picker", &s.themeBG).Key(settingsThemeBackgroundPickerKey),
 		huh.NewNote().
 			Title("Live preview").
-			DescriptionFunc(func() string {
-				return s.themePreviewDescription()
-			}, []any{&s.themeName, &s.themeRole, &s.themeFG, &s.themeBG}),
+			DescriptionFunc(s.formLabel(func() string {
+				if s.mode == SettingsModePanel && !isThemeEditorSection(s.panelSection) {
+					return ""
+				}
+				preview := *s
+				return preview.themePreviewDescription()
+			}), []any{&s.themeName, &s.themeRole, &s.themeFG, &s.themeBG}),
 		huh.NewConfirm().
 			Title("Reset selected role").
 			Affirmative("Reset Role").
@@ -2048,23 +2081,23 @@ func (s *Settings) buildForm() {
 		huh.NewInput().
 			Title("CalDAV URL").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				return calendarProviderURLPlaceholder(s.effectiveCalendarProvider())
-			}, []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
+			}), []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
 			Value(&s.caldavURL),
 		huh.NewInput().
 			Title("CalDAV Username").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				return calendarProviderUsernamePlaceholder(s.effectiveCalendarProvider())
-			}, []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
+			}), []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
 			Value(&s.caldavUsername),
 		huh.NewInput().
 			Title("CalDAV Password").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				return calendarProviderPasswordPlaceholder(s.effectiveCalendarProvider())
-			}, []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
+			}), []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
 			EchoMode(huh.EchoModePassword).
 			Value(&s.caldavPassword),
 	).WithHideFunc(func() bool {
@@ -2109,13 +2142,13 @@ func (s *Settings) buildForm() {
 
 	existingAccountEditGroup := huh.NewGroup(
 		&settingsTitleNote{
-			Note: huh.NewNote().DescriptionFunc(func() string {
+			Note: huh.NewNote().DescriptionFunc(s.formLabel(func() string {
 				capability := s.accountDetailCapability()
 				if capability == "" {
 					capability = "Account"
 				}
 				return capability + ". Edit the label and credentials, then save."
-			}, []any{&s.provider, &s.calendarProvider, &s.alsoAddCalendar}),
+			}), []any{&s.provider, &s.calendarProvider, &s.alsoAddCalendar}),
 			title: func() string {
 				name := strings.TrimSpace(s.accountDisplayName)
 				if name == "" {
@@ -2127,21 +2160,21 @@ func (s *Settings) buildForm() {
 		huh.NewInput().
 			Title("Display Name").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				if s.accountDetailShowsCalendar() && !s.accountDetailShowsMail() {
 					return "Family Calendar"
 				}
 				return "Work Gmail"
-			}, []any{&s.provider, &s.calendarProvider, &s.alsoAddCalendar}).
+			}), []any{&s.provider, &s.calendarProvider, &s.alsoAddCalendar}).
 			Value(&s.accountDisplayName),
 		hideSettingsFieldWhen(
 			huh.NewInput().
-				TitleFunc(func() string {
+				TitleFunc(s.formLabel(func() string {
 					if s.provider == "gmail-oauth" {
 						return "Gmail address"
 					}
 					return "Email address"
-				}, &s.provider).
+				}), &s.provider).
 				Inline(true).
 				Value(&s.email).
 				Validate(s.validateSetupEmail),
@@ -2164,12 +2197,12 @@ func (s *Settings) buildForm() {
 		),
 		hideSettingsFieldWhen(
 			huh.NewInput().
-				TitleFunc(func() string {
+				TitleFunc(s.formLabel(func() string {
 					if s.provider == "gmail" {
 						return "App Password"
 					}
 					return "Password"
-				}, &s.provider).
+				}), &s.provider).
 				Inline(true).
 				EchoMode(huh.EchoModePassword).
 				Value(&s.password),
@@ -2229,13 +2262,13 @@ func (s *Settings) buildForm() {
 		huh.NewInput().Title("Password").Inline(true).EchoMode(huh.EchoModePassword).Value(&s.password),
 		s.passwordCommandField(),
 		huh.NewInput().Title("IMAP Host").Inline(true).Value(&s.imapHost).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "imap-host") }, &s.provider),
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "imap-host") }), &s.provider),
 		huh.NewInput().Title("IMAP Port").Inline(true).Value(&s.imapPort).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "imap-port") }, &s.provider),
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "imap-port") }), &s.provider),
 		huh.NewInput().Title("SMTP Host").Inline(true).Value(&s.smtpHost).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "smtp-host") }, &s.provider),
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "smtp-host") }), &s.provider),
 		huh.NewInput().Title("SMTP Port").Inline(true).Value(&s.smtpPort).
-			PlaceholderFunc(func() string { return providerPresetPlaceholder(s.provider, "smtp-port") }, &s.provider),
+			PlaceholderFunc(s.formLabel(func() string { return providerPresetPlaceholder(s.provider, "smtp-port") }), &s.provider),
 		inlineSaveField("Connect account", "Connect"),
 	).WithHideFunc(func() bool {
 		return s.mailSettingsHidden() || s.accountEditMode != settingsAccountEditAddMail || s.provider == "gmail" || s.provider == "gmail-oauth"
@@ -2271,23 +2304,23 @@ func (s *Settings) buildForm() {
 		huh.NewInput().
 			Title("CalDAV URL").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				return calendarProviderURLPlaceholder(s.effectiveCalendarProvider())
-			}, []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
+			}), []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
 			Value(&s.caldavURL),
 		huh.NewInput().
 			Title("CalDAV Username").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				return calendarProviderUsernamePlaceholder(s.effectiveCalendarProvider())
-			}, []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
+			}), []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
 			Value(&s.caldavUsername),
 		huh.NewInput().
 			Title("CalDAV Password").
 			Inline(true).
-			PlaceholderFunc(func() string {
+			PlaceholderFunc(s.formLabel(func() string {
 				return calendarProviderPasswordPlaceholder(s.effectiveCalendarProvider())
-			}, []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
+			}), []any{&s.calendarProvider, &s.provider, &s.alsoAddCalendar}).
 			EchoMode(huh.EchoModePassword).
 			Value(&s.caldavPassword),
 		inlineSaveField("Connect calendar", "Connect"),
@@ -3668,6 +3701,13 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Going back to change a recipient must not carry an earlier affirmative choice.
 	_, key := msg.(tea.KeyPressMsg)
 	_, paste := msg.(tea.PasteMsg)
+	if key || paste {
+		defer func() {
+			for _, refresh := range s.refreshLabels {
+				refresh()
+			}
+		}()
+	}
 	if (key || paste) && s.cfg != nil {
 		previous := s.sharingPreviewConfig()
 		before := previous.SharingFingerprint("ai")
