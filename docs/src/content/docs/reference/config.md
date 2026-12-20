@@ -49,6 +49,7 @@ theme:
   name: inherited
   image_style: auto
   symbols: true
+  wide_emoji: false
   overrides:
     chrome.tab_active:
       fg: "#ffffff"
@@ -250,7 +251,9 @@ chmod 600 ~/.herald/conf.yaml
 
 ## Theme Files
 
-Mail symbols and emoji are on by default. Turn off **Mail symbols and emoji** in **Settings → Theme Selection**, or set `theme.symbols: false`, for plain-text star (`[S]`), unread (`!`), attachment (`[file]`) and thread markers. This changes decorative mail markers, not message content; use the toggle if your terminal font renders symbols poorly.
+**Mail symbols and emoji** in **Settings → Theme Selection** controls decorative markers. It defaults to On. Choose **Plain text** or set `theme.symbols: false` for text markers including `[S]` for stars, `!` for unread and `[file]` for attachments.
+
+**Wide emoji in Timeline** defaults to **Auto**. Terminals that report Unicode grapheme support show original emoji. Otherwise Timeline uses `+` for attachments, `[emoji]` in the list and `[]` in the split header to keep columns aligned. The full reader and copied text keep the originals. If your terminal displays emoji in two cells, select **Wide** or set `theme.wide_emoji: true`. The separate plain-text marker preference still applies.
 
 Local theme files can be installed from Settings. A validated theme is copied to `~/.herald/themes/<name>.yaml` with private permissions.
 

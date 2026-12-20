@@ -11,7 +11,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/backend"
-	"github.com/herald-email/herald-mail-app/internal/filesafe"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
@@ -33,6 +32,7 @@ func saveAttachmentCmd(b backend.Backend, ref models.MessageRef, att *models.Att
 		if len(att.Data) == 0 && (ref.MessageID != "" || ref.UID != 0) {
 			toSave, result.Err = fetchReaderAttachment(b, ref, att)
 			if result.Err != nil {
+				result.sourceFailed = true
 				return result
 			}
 			if toSave == nil {
@@ -70,17 +70,6 @@ func fetchReaderAttachment(b backend.Backend, ref models.MessageRef, att *models
 		part = att.Filename
 	}
 	return b.GetAttachment(ref.MessageID, part)
-}
-
-func attachmentSaveCollision(path string) (suggested string, warning string, blocked bool) {
-	suggested, exists, err := filesafe.SuggestIfExists(path)
-	if err != nil {
-		return path, fmt.Sprintf("Cannot check destination: %v", err), true
-	}
-	if !exists {
-		return path, "", false
-	}
-	return suggested, fmt.Sprintf("%s already exists. Suggested: %s", path, suggested), true
 }
 
 // addAttachmentCmd reads a file from path and returns an AttachmentAddedMsg.

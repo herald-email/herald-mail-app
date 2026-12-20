@@ -46,7 +46,7 @@ var settingsCategories = []struct {
 	{settingsPanelSectionCalendar, "Calendar", []string{"Week starts on"}},
 	{settingsPanelSectionKeyboard, "Keyboard", []string{"Keyboard Profile", "Custom Keymap"}},
 	{settingsPanelSectionThemeSelection, "Theme Selection", []string{
-		"Current Theme", "Image style", "Mail symbols and emoji", "Install local theme YAML",
+		"Current Theme", "Image style", "Mail symbols and emoji", "Wide emoji in Timeline", "Install local theme YAML",
 	}},
 	{settingsPanelSectionThemeEditor, "Theme Editor", []string{
 		"Theme Role", "Foreground", "Background", "Live preview", "Reset selected role",

@@ -358,7 +358,9 @@ func (m *Model) renderStatusBar() string {
 	if m.dryRun {
 		badges = append(badges, chromeBarPart(statusRole, m.theme.Badges.DryRun.Style().Render("[DRY RUN]")))
 	}
-	compact := m.compactLayout(m.windowHeight)
+	// Timeline badges must survive a narrow window even when the reader
+	// has room for expanded metadata. Fit optional details as whole items.
+	compact := m.activeTab == tabTimeline || m.compactLayout(m.windowHeight)
 	if compact {
 		parts = append(parts, badges...)
 	}
@@ -625,7 +627,11 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 	confirmation := m.pendingComposeExitPrompt || m.pendingDeleteConfirm || m.pendingUnsubscribe || m.activeTab == tabCalendar && m.calendarDelete.Active
 	if !m.showSettings && !m.showProblemReport && !m.previewPrintChooser && !chrome.ShowLogs &&
 		(confirmation || !inSearch && m.questionMarkBelongsToTextInput() && !m.composeAIReviewActive()) {
-		hints = joinHintSegments(m.functionHelpHint(), hints)
+		help := m.functionHelpHint()
+		if files := m.activeReaderAttachments(); files.attachmentSavePrompt && files.detail != "" {
+			help += "/details"
+		}
+		hints = joinHintSegments(help, hints)
 	}
 	// Dialogs and text fields own their keys. A transient Shift from opening
 	// Settings or typing uppercase must never replace their instructions.
@@ -651,22 +657,24 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 		hints = m.modifierHintText(layer, chrome, hints)
 		return wrapModifierSegments(hints, width-2, 2)
 	}
-	if compact && chrome.ActiveTab == tabTimeline && !chrome.ShowLogs {
-		if line := m.compactTimelineHints(hints, width-2, chrome.FocusedPanel); line != "" {
+	if chrome.ActiveTab == tabTimeline && !chrome.ShowLogs {
+		if line := m.fitTimelineHints(hints, width-2, chrome.FocusedPanel, compact); line != "" {
 			return []string{line}
 		}
 	}
 	return wrapChromeSegments(hints, width-2, 2)
 }
 
-func (m *Model) compactTimelineHints(hints string, width, focus int) string {
+// Tighter separators can keep Search on the same line even in a tall
+// window. Only condense individual controls when height is also scarce.
+func (m *Model) fitTimelineHints(hints string, width, focus int, compact bool) string {
 	separator := "  │  "
 	line := hints
 	if ansi.StringWidth(line) > width {
 		separator = "  "
 		line = strings.ReplaceAll(hints, "  │  ", separator)
 	}
-	if ansi.StringWidth(line) > width && m.timeline.selectedEmail != nil && !m.timeline.searchMode {
+	if compact && ansi.StringWidth(line) > width && m.timeline.selectedEmail != nil && !m.timeline.searchMode {
 		if focus == panelPreview {
 			line = strings.Replace(line, m.timelineAction(CommandPreviewFullScreen, "full-screen"), m.timelineAction(CommandPreviewFullScreen, "full"), 1)
 		} else if focus == panelTimeline {
@@ -679,7 +687,7 @@ func (m *Model) compactTimelineHints(hints string, width, focus int) string {
 	if ansi.StringWidth(line) > width {
 		return "" // retain the regular two rows for longer sets of controls
 	}
-	if key := m.commandHelpKey(keyboardScopeGlobal, CommandLayoutToggle); key != "" && !m.timeline.searchMode {
+	if key := m.commandHelpKey(keyboardScopeGlobal, CommandLayoutToggle); compact && key != "" && !m.timeline.searchMode {
 		if extra := separator + key + ": layout"; ansi.StringWidth(line+extra) <= width {
 			line += extra
 		}

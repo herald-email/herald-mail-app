@@ -300,6 +300,7 @@ type Settings struct {
 
 	// form field backing variables — theme
 	mailSymbols      bool
+	wideEmoji        bool
 	themeName        string
 	imageStyle       string
 	themeInstallPath string
@@ -571,6 +572,7 @@ func NewSettingsWithPathAndOptions(mode SettingsMode, existing *config.Config, c
 		s.customKeymap = existing.Keyboard.CustomKeymap
 		s.themeName = existing.Theme.Name
 		s.mailSymbols = existing.Theme.SymbolsEnabled()
+		s.wideEmoji = existing.Theme.WideEmoji
 		s.imageStyle = existing.Theme.ImageStyle
 		s.themeOverrides = cloneThemeOverrides(existing.Theme.Overrides)
 		s.themeRole = firstThemeRole(existing.Theme.Overrides)
@@ -1988,6 +1990,7 @@ func (s *Settings) buildForm() {
 			huh.NewOption("Haunted Broadcast", "haunted-broadcast"),
 		).Value(&s.imageStyle),
 		huh.NewConfirm().Title("Mail symbols and emoji").Description("Stars, unread, attachment and thread markers. Off uses plain text for limited fonts.").Affirmative("On").Negative("Plain text").Value(&s.mailSymbols),
+		huh.NewConfirm().Title("Wide emoji in Timeline").Description("Choose Wide if emoji take two columns. Auto uses [emoji] on unverified terminals.").Affirmative("Wide").Negative("Auto").Value(&s.wideEmoji),
 		huh.NewInput().
 			Title("Install local theme YAML").
 			Description("Validated and copied into ~/.herald/themes. Leave blank to skip install.").
@@ -4498,6 +4501,7 @@ func (s *Settings) buildConfig() *config.Config {
 	cfg.Keyboard.CustomKeymap = strings.TrimSpace(s.customKeymap)
 	symbols := s.mailSymbols
 	cfg.Theme.Symbols = &symbols
+	cfg.Theme.WideEmoji = s.wideEmoji
 	cfg.Theme.ImageStyle = s.imageStyle
 	cfg.Theme.Name = strings.TrimSpace(s.themeName)
 	if cfg.Theme.Name == "" {

@@ -467,6 +467,7 @@ func TestUpdateTimelineTable_SenderCellsReserveIndicatorPadding(t *testing.T) {
 func TestUpdateTimelineTable_AttachmentMarkerLivesInSubject(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	m := New(&stubBackend{}, nil, "", nil, false)
+	m.timeline.unicodeCore = true
 	m.timeline.senderWidth = 28
 	m.timeline.subjectWidth = 48
 	m.timeline.emails = []*models.EmailData{
@@ -494,6 +495,7 @@ func TestUpdateTimelineTable_AttachmentMarkerLivesInSubject(t *testing.T) {
 func TestUpdateTimelineTable_CollapsedThreadMarksSubjectWhenAnyEmailHasAttachment(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	m := New(&stubBackend{}, nil, "", nil, false)
+	m.timeline.unicodeCore = true
 	m.timeline.senderWidth = 30
 	m.timeline.subjectWidth = 56
 	m.timeline.emails = []*models.EmailData{

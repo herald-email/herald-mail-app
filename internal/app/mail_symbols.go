@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -59,4 +60,26 @@ func mailCursorMark(theme Theme) string {
 		return ">"
 	}
 	return "›"
+}
+
+// timelineCompatibleText substitutes only pictographs with uncertain cell
+// widths. Never alter the stored row, message or selectable reader text.
+func timelineCompatibleText(value, replacement string) string {
+	if !strings.ContainsFunc(value, func(r rune) bool {
+		return r >= 0x1f000 && r <= 0x1faff || r >= 0x2300 && r <= 0x27ff || r == 0xfe0f
+	}) {
+		return value
+	}
+	var out strings.Builder
+	for len(value) > 0 {
+		cluster, width := ansi.FirstGraphemeCluster(value, ansi.GraphemeWidth)
+		r, _ := utf8.DecodeRuneInString(cluster)
+		if width == 2 && (r >= 0x1f000 && r <= 0x1faff || r >= 0x2300 && r <= 0x27ff || strings.ContainsRune(cluster, 0xfe0f)) {
+			out.WriteString(replacement)
+		} else {
+			out.WriteString(cluster)
+		}
+		value = value[len(cluster):]
+	}
+	return out.String()
 }

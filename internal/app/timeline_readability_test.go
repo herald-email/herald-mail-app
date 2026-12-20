@@ -16,6 +16,7 @@ func TestTimelineReadingCursorAndMailStates(t *testing.T) {
 		for _, plain := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/plain=%v", theme.Name, plain), func(t *testing.T) {
 				m := makeSizedModel(t, 120, 30)
+				m.timeline.unicodeCore = true
 				theme.PlainMailSymbols = plain
 				m.applyTheme(theme)
 				m.showSidebar = false

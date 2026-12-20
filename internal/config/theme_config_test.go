@@ -12,6 +12,7 @@ func TestThemeConfigDefaultsAndRoundTrip(t *testing.T) {
 
 	original := minimalOAuthConfig()
 	original.Theme.Name = "herald-light"
+	original.Theme.WideEmoji = true
 	original.Theme.Overrides = map[string]ThemeOverride{
 		"chrome.tab_active": {
 			Foreground: "#ffffff",
@@ -35,6 +36,9 @@ func TestThemeConfigDefaultsAndRoundTrip(t *testing.T) {
 
 	if got := loaded.Theme.Name; got != "herald-light" {
 		t.Fatalf("Theme.Name = %q, want herald-light", got)
+	}
+	if !loaded.Theme.WideEmoji {
+		t.Fatal("wide emoji preference lost on reload")
 	}
 	tab := loaded.Theme.Overrides["chrome.tab_active"]
 	if tab.Foreground != "#ffffff" || tab.Background != "#1a73e8" || !tab.Bold {

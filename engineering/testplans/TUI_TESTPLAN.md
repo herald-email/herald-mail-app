@@ -3233,3 +3233,11 @@ Use a disposable demo, the virtual mail lab and a controlled Chat runner. Confir
 - [x] Forward Step 3, type x in text fields and exclude only the marked file from the attachment list. Verify the kept count and recipient before saving. Reopen from Drafts and compare sender identity, recipient, body and remaining CSV. Distinguish demo session persistence and simulated file saves from the virtual mail lab.
 - [x] In Contacts at 80×18 and 80×24 try /ZZZXX, /?cloud and /Park?. Show mode, query and count before and after Help. Empty results have no stale actions. Esc clears the filter. In Settings find spacing, compact, attachments and show files by name, reach the correct Layout control, and recover from zero matches.
 - [x] After a cited answer, keep an unfinished question while opening Sources and returning. Check the active profile and an alternative key. Reserve local commands when evidence is unavailable. With a spy runner, fail a follow-up, reopen earlier evidence, preview Retry, cancel and submit it deliberately. Stop once without closing the drawer. Preserve the sharing notice, scope units, original draft and no-queue behavior across Help, resizing and recovery.
+
+## TC-UI-Fit — Attachment recovery, vertical space and stable columns
+
+Use synthetic mail and a disposable Downloads folder. Compare tmux with two terminal width tables, and resize twice through the small-terminal guard without resetting the active task.
+
+- [x] At 80×18 in both keyboard profiles, select the second Step 3 file and save under a regular file. Show the cause before the path, identify the component and make details available. Try a missing folder, a target already on disk, cancel and a valid retry. Keep the path, caret, file selection and numbered alternative without overwriting data.
+- [x] Grow the same inbox from 18 to 26 rows at 80, 120 and 220 columns. Never lose a visible message on growth. Preserve short hints, active reading position, selected file and pinned layout after resizing or restart. Check long paragraphs, code and tables at wide sizes.
+- [x] Mix CJK, emoji, plain text, stars, unread, selection and attachment markers in light, dark and unstyled views. Compare borders on redraw, resize and focus change in two width modes and a native terminal where available. Check the accessible focus label and optional symbols.

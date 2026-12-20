@@ -51,6 +51,7 @@ type timelineSearchOrigin struct {
 }
 
 type TimelineState struct {
+	unicodeCore          bool
 	emails               []*models.EmailData
 	senderWidth          int
 	subjectWidth         int
@@ -147,7 +148,7 @@ type LayoutPlan struct {
 	Width          int
 	Height         int
 	ContentHeight  int
-	Compact        bool
+	HintDivider    bool
 	HintRows       []string
 	SidebarVisible bool
 	ChatVisible    bool
@@ -391,9 +392,21 @@ func (m *Model) reflowIfTopSyncStripChanged(wasVisible bool) {
 	}
 }
 
+// Reserve a header and twenty rows of mail before spending extra height
+// on a divider or repeating controls already shown in the file list.
+const timelineReadingRows = 1 + 20
+
+func (m *Model) compactFooter(height int) bool {
+	if m.activeTab != tabTimeline || m.showLogs || m.layoutPrefs.Mode == "comfortable" {
+		return m.compactLayout(height)
+	}
+	const bordersAndFooter = 2 + 3 // panel borders, status, divider, controls
+	return m.compactLayout(height) || height-m.mouseContentTop()-bordersAndFooter < timelineReadingRows
+}
+
 func (plan LayoutPlan) footerHeight() int {
 	rows := 1 + len(plan.HintRows) // status and controls
-	if !plan.Compact {
+	if plan.HintDivider {
 		rows++ // divider
 	}
 	return rows
@@ -409,7 +422,6 @@ func (m *Model) buildLayoutPlan(width, height int) LayoutPlan {
 	plan := LayoutPlan{
 		Width:          width,
 		Height:         height,
-		Compact:        m.compactLayout(height),
 		SidebarVisible: false,
 		ChatVisible:    m.showChat,
 	}
@@ -480,8 +492,15 @@ func (m *Model) buildLayoutPlan(width, height int) LayoutPlan {
 
 	// Reserve exactly the rows that renderMainView will draw. Text entry
 	// and modal actions can still take a second line in compact mode.
-	plan.HintRows = m.keyHintRows(width, m.chromeState(plan), plan.Compact)
-	plan.ContentHeight = max(5, height-m.mouseContentTop()-plan.footerHeight()-2) // panel borders
+	compact := m.compactFooter(height)
+	plan.HintRows = m.keyHintRows(width, m.chromeState(plan), compact)
+	available := height - m.mouseContentTop() - 2 // panel borders
+	plan.HintDivider = !compact
+	if m.activeTab == tabTimeline && m.layoutPrefs.Mode != "comfortable" && !m.showLogs {
+		// A second row of commands may still need the divider's space.
+		plan.HintDivider = plan.HintDivider && available-plan.footerHeight() >= timelineReadingRows
+	}
+	plan.ContentHeight = max(5, available-plan.footerHeight())
 
 	return plan
 }

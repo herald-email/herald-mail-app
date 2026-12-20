@@ -149,8 +149,17 @@ func normalizeRenderedSignatureDelimiterLine(line string) string {
 
 func renderGlamourEmailBodyLines(body string, width int) ([]string, error) {
 	linkTargets := markdownLinkTargets(body)
+	style := glamourEmailStyle()
+	// Glamour subtracts indentation from the paragraph's wrap budget.
+	// An empty indent token keeps the left edge aligned without adding
+	// padding to copied text or narrowing tables and code blocks.
+	const measure = 86
+	if width > measure {
+		style.Paragraph.Indent = uintPtr(uint(width - measure))
+		style.Paragraph.IndentToken = stringPtr("")
+	}
 	renderer, err := glamour.NewTermRenderer(
-		glamour.WithStyles(glamourEmailStyle()),
+		glamour.WithStyles(style),
 		glamour.WithWordWrap(width),
 	)
 	if err != nil {

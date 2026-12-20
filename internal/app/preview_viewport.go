@@ -23,6 +23,7 @@ type previewLayoutOptions struct {
 }
 
 type previewRenderedRow struct {
+	block            int
 	Content          string
 	TerminalConsumed bool
 	NativeImageRows  int
@@ -35,9 +36,11 @@ type previewRenderedRow struct {
 }
 
 type previewDocumentLayout struct {
-	ImageMode previewImageMode
-	Rows      []previewRenderedRow
-	TotalRows int
+	anchor      previewPosition
+	viewportTop int
+	ImageMode   previewImageMode
+	Rows        []previewRenderedRow
+	TotalRows   int
 }
 
 type previewNativeOverlay struct {
@@ -64,14 +67,17 @@ func layoutPreviewDocument(doc previewDocument, opts previewLayoutOptions) previ
 	}
 
 	var rows []previewRenderedRow
-	for _, block := range doc.Blocks {
+	for index, block := range doc.Blocks {
 		startLen := len(rows)
 		blockRows := layoutPreviewDocumentBlock(block, opts)
 		if len(blockRows) == 0 {
 			continue
 		}
 		if startLen > 0 {
-			rows = append(rows, previewRenderedRow{})
+			rows = append(rows, previewRenderedRow{block: rows[startLen-1].block})
+		}
+		for i := range blockRows {
+			blockRows[i].block = index
 		}
 		rows = append(rows, blockRows...)
 	}

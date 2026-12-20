@@ -15,6 +15,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/accountcheck"
 	"github.com/herald-email/herald-mail-app/internal/agent"
 	"github.com/herald-email/herald-mail-app/internal/ai"
@@ -432,10 +433,12 @@ type EmbeddingDoneMsg struct {
 
 // AttachmentSavedMsg signals an attachment save completed
 type AttachmentSavedMsg struct {
-	Contacts bool
-	Filename string
-	Path     string
-	Err      error
+	attempt      *attachmentSaveAttempt
+	sourceFailed bool
+	Contacts     bool
+	Filename     string
+	Path         string
+	Err          error
 }
 
 // AttachmentAddedMsg signals a compose attachment was loaded from disk
@@ -1939,13 +1942,14 @@ func (m *Model) SetLaunchTheme(value string) error {
 		return err
 	}
 	theme.PlainMailSymbols = m.theme.PlainMailSymbols
+	theme.WideEmoji = m.theme.WideEmoji
 	m.themeWarn = ""
 	m.applyTheme(theme)
 	return nil
 }
 
 func (m *Model) applyTheme(theme Theme) {
-	symbolsChanged := m.theme.PlainMailSymbols != theme.PlainMailSymbols
+	symbolsChanged := m.theme.PlainMailSymbols != theme.PlainMailSymbols || m.theme.WideEmoji != theme.WideEmoji
 	m.theme = theme
 	m.clearTimelinePreviewDocumentCache()
 	m.baseStyle = theme.BasePanelStyle()
@@ -2166,9 +2170,18 @@ func (m *Model) applySettingsSaved(msg SettingsSavedMsg) tea.Cmd {
 
 // update handles app events; Update also schedules background image styling.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if report, ok := msg.(tea.ModeReportMsg); ok && report.Mode == ansi.ModeUnicodeCore {
+		// Match the mode that Bubble Tea enables after its terminal query.
+		supported := report.Value == ansi.ModeReset || report.Value == ansi.ModeSet || report.Value == ansi.ModePermanentlySet
+		if m.timeline.unicodeCore != supported {
+			m.timeline.unicodeCore = supported
+			m.updateTimelineTable()
+		}
+		return m, nil
+	}
 	// A modal hidden by the terminal-size warning cannot safely accept a
 	// choice or a pasted query. Resize and background updates still run.
-	if m.belowMinimumSize() && m.topDialog() != dialogNone {
+	if m.belowMinimumSize() && (m.topDialog() != dialogNone || m.activeReaderAttachments().attachmentSavePrompt) {
 		switch v := msg.(type) {
 		case tea.KeyPressMsg:
 			if shortcutKey(v) != "ctrl+c" {
@@ -2656,9 +2669,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if files := m.activeReaderAttachments(); files.attachmentSavePrompt {
-			var cmd tea.Cmd
-			files.attachmentSaveInput, cmd = files.attachmentSaveInput.Update(msg)
-			return m, cmd
+			return m, files.editDestination(msg)
 		}
 		if m.activeTab == tabContacts && m.contactSearchMode != "" && !m.showSettings && !m.showLogs && !(m.showChat && m.focusedPanel == panelChat) {
 			m.appendContactSearch(msg.Content)
@@ -3272,17 +3283,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case AttachmentSavedMsg:
-		status := fmt.Sprintf("Saved: %s", msg.Path)
-		if msg.Err == backend.ErrDemoAttachmentSave {
-			status = demoAttachmentSaveNotice
-		} else if msg.Err != nil {
-			status = fmt.Sprintf("Save failed: %v", msg.Err)
-		}
-		if msg.Contacts {
-			m.contactStatusMessage = status
-		} else {
-			m.statusMessage = status
-		}
+		m.applyAttachmentSaveResult(msg)
 		return m, nil
 
 	case AttachmentAddedMsg:
@@ -4483,7 +4484,7 @@ func (m *Model) renderMainView() string {
 		content.WriteString(strings.Repeat("\n", missing))
 	}
 	content.WriteString(m.renderStatusBar() + "\n")
-	if !plan.Compact {
+	if plan.HintDivider {
 		content.WriteString(m.renderStatusHintDivider() + "\n")
 	}
 	content.WriteString(renderChromeLines(plan.HintRows, plan.Width, m.theme.Chrome.HintBar))

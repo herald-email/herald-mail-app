@@ -460,6 +460,17 @@ func formatPreviewHeaderDate(date time.Time, compact bool) string {
 	return date.Local().Format("Mon, Jan 2, 2006 at 3:04 PM MST")
 }
 
+func (m *Model) timelineWideEmoji() bool {
+	return m.timeline.unicodeCore || m.theme.WideEmoji
+}
+
+func (m *Model) timelineRowSubject(subject string, hasAttachments bool) string {
+	if hasAttachments && !m.theme.PlainMailSymbols && !m.timelineWideEmoji() {
+		return "+ " + timelineSubjectText(m.theme, subject, false)
+	}
+	return timelineSubjectText(m.theme, subject, hasAttachments)
+}
+
 func timelineSubjectText(theme Theme, subject string, hasAttachments bool) string {
 	subject = mailHeaderText(subject)
 	if subject == "" {
@@ -1268,7 +1279,7 @@ func (m *Model) updateTimelineTable() {
 	emailRow := func(email *models.EmailData, senderPrefix string) table.Row {
 		senderPrefix = mailSymbolPrefix(m.theme, senderPrefix)
 		dateStr := formatTimelineListDate(email.Date)
-		subject := timelineSubjectText(m.theme, email.Subject, email.HasAttachments)
+		subject := m.timelineRowSubject(email.Subject, email.HasAttachments)
 		if email.IsDraft {
 			subject = draftKindLabel(email) + ": " + subject
 			senderPrefix += draftLabel(1) + " "
@@ -1337,7 +1348,7 @@ func (m *Model) updateTimelineTable() {
 			}
 			tag := ""
 			tag = m.classificationForEmail(newest)
-			threadSubj := timelineSubjectText(m.theme, fmt.Sprintf("[%d] %s", len(g.emails), newest.Subject), anyAtt)
+			threadSubj := m.timelineRowSubject(fmt.Sprintf("[%d] %s", len(g.emails), newest.Subject), anyAtt)
 			if drafts := threadDraftCount(g.emails); drafts > 0 {
 				threadSubj = draftLabel(drafts) + " " + threadSubj
 			}
@@ -1430,8 +1441,12 @@ func (m *Model) renderTimelineViewFrame(mainTopRow int) timelineViewRender {
 			style = style.BorderForeground(m.theme.Focus.PanelBorderFocused.ForegroundColor())
 			tableStyles = m.activeTableStyle
 		}
-		opts := tableRenderOptions{cursorMark: mailCursorMark(m.theme)}
-		tableView = m.renderTimelineGroupingNotice(style.Render(renderStyledTableViewWithStylesAndOptions(&m.timelineTable, tableStyles, opts)))
+		opts := tableRenderOptions{
+			cursorMark:      mailCursorMark(m.theme),
+			compactFileMark: !m.timelineWideEmoji() && !m.theme.PlainMailSymbols,
+			replaceEmoji:    !m.timelineWideEmoji(),
+		}
+		tableView = m.renderTimelineGroupingNotice(style.Render(renderStyledTableViewWithStylesAndOptions(&m.timelineTable, tableStyles, opts)), chrome.FocusedPanel)
 	}
 
 	var mainContent string
@@ -1468,44 +1483,65 @@ func (m *Model) renderTimelineViewFrame(mainTopRow int) timelineViewRender {
 }
 
 func (m *Model) timelineGroupingNoticeText(maxWidth int) string {
-	if maxWidth < 16 {
-		return ""
-	}
 	key := displayShortcutKey(m.commandKey("timeline", CommandTimelineGroupCycle), keyDisplayHint)
 	if key == "" {
 		key = "G"
 	}
-	text := fmt.Sprintf("Grouped by: %s (%s to change)", m.timeline.groupingMode.Label(), key)
-	if ansi.StringWidth(text) > maxWidth {
-		text = truncateVisual(text, maxWidth)
+	mode := m.timeline.groupingMode.Label()
+	for _, text := range []string{
+		fmt.Sprintf("Grouped by: %s (%s to change)", mode, key),
+		fmt.Sprintf("Grouped by: %s (%s)", mode, key),
+		fmt.Sprintf("%s (%s)", mode, key),
+	} {
+		if ansi.StringWidth(text) <= maxWidth {
+			return text
+		}
 	}
-	return text
+	return truncateVisual(mode+" "+key, maxWidth)
 }
 
-func (m *Model) renderTimelineGroupingNotice(view string) string {
-	lines := strings.Split(view, "\n")
-	if len(lines) == 0 {
+func (m *Model) timelinePaneFocus(panel int) string {
+	switch {
+	case m.topDialog() != dialogNone || m.showSettings || m.showLogs || m.shouldShowDemoWelcomeOverlay() ||
+		m.mailMove != nil || m.mailLabels != nil || m.pendingDeleteConfirm || m.activeReaderAttachments().attachmentSavePrompt ||
+		m.showRuleEditor || m.showCleanupMgr || m.showPromptEditor || m.timeline.quickReplyOpen:
+		return ""
+	case panel == panelChat:
+		return "Chat"
+	case m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusInput:
+		return "Search"
+	case panel == panelPreview:
+		return "Reader"
+	case panel == panelSidebar:
+		return "Folders"
+	default:
+		return "List"
+	}
+}
+
+func (m *Model) renderTimelineGroupingNotice(view string, panel int) string {
+	line, body, ok := strings.Cut(view, "\n")
+	if !ok {
 		return view
 	}
-	lineWidth := ansi.StringWidth(lines[0])
-	maxTextWidth := lineWidth - 4
-	text := m.timelineGroupingNoticeText(maxTextWidth)
-	if text == "" {
+	width := ansi.StringWidth(line)
+	// Reuse the top border so the label costs no row or subject cells.
+	left := ""
+	if focus := m.timelinePaneFocus(panel); focus != "" {
+		label := "Focus: " + focus
+		if width < 28 {
+			label = "> " + focus
+		}
+		left = m.theme.Text.Primary.Style().Bold(true).Render(" " + label + " ")
+	}
+	start := 1 + ansi.StringWidth(left)
+	group := m.timelineGroupingNoticeText(width - start - 4)
+	right := m.theme.Text.Dim.Style().Render(" " + group + " ")
+	end := width - 1 - ansi.StringWidth(right)
+	if end < start {
 		return view
 	}
-
-	notice := defaultTheme.Text.Dim.Style().Render(" " + text + " ")
-	noticeWidth := ansi.StringWidth(notice)
-	startX := lineWidth - noticeWidth - 2
-	if startX < 1 {
-		startX = 1
-	}
-
-	line := lines[0]
-	left := padANSIToWidth(ansi.Cut(line, 0, startX), startX)
-	right := ansi.Cut(line, startX+noticeWidth, lineWidth)
-	lines[0] = ansi.Cut(left+notice+right, 0, lineWidth)
-	return strings.Join(lines, "\n")
+	return ansi.Cut(line, 0, 1) + left + ansi.Cut(line, start, end) + right + ansi.Cut(line, width-1, width) + "\n" + body
 }
 
 func (m *Model) timelineSortColumnTitle(title string, criterion timelineSortCriterion) string {
@@ -3048,7 +3084,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		// already show the attachment controls directly above the files.
 		if m.timeline.selectedEmail == nil || !m.timeline.selectedEmail.IsDraft {
 			files := ""
-			if hasAttachments && !m.compactLayout(m.windowHeight) {
+			if hasAttachments && !m.compactFooter(m.windowHeight) {
 				files = "s: save attachment"
 				if hasMultipleAttachments {
 					files = joinHintSegments("[ / ]: files", files)
@@ -3086,7 +3122,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		return joinHintSegments(segments...), true
 	}
 	if m.timeline.selectedEmail != nil {
-		if m.usesDefaultKeyboardProfile() || m.compactLayout(m.windowHeight) {
+		if m.usesDefaultKeyboardProfile() || m.compactFooter(m.windowHeight) {
 			return m.timelineBrowseActions(), true
 		}
 		segments := append([]string{m.readerFocusKey() + ": read", m.timelineAction(CommandBrowseBack, "close"), m.commandHint("timeline", CommandComposeNew, "compose")}, m.timelineMessageActionHintSegments()...)

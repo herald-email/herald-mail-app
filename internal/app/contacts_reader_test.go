@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -201,7 +203,11 @@ func (b *scopedContactFilesBackend) GetMessage(_ context.Context, ref models.Mes
 }
 
 func TestContactsReaderSaveUsesScopedPart(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "Downloads"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	m := contactsReader(t, 120, 40)
 	b := &scopedContactFilesBackend{}
 	m.backend = b

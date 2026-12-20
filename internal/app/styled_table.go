@@ -25,6 +25,8 @@ func renderStyledTableView(t *table.Model, _ int) string {
 type tableRenderOptions struct {
 	compactLeadingCell bool
 	cursorMark         string
+	compactFileMark    bool
+	replaceEmoji       bool
 }
 
 func renderStyledTableViewWithStyles(t *table.Model, styles table.Styles) string {
@@ -135,7 +137,11 @@ func renderTableHeader(cols []table.Column, styles table.Styles, opts tableRende
 		if col.Width <= 0 {
 			continue
 		}
-		cell := ansi.Truncate(col.Title, col.Width, "…")
+		title := col.Title
+		if opts.compactFileMark && strings.HasPrefix(title, "Subject") && ansi.StringWidth(title)+9 <= col.Width {
+			title += " (+ file)"
+		}
+		cell := ansi.Truncate(title, col.Width, "…")
 		rendered := headerStyle.
 			Width(col.Width).MaxWidth(col.Width).Inline(true).
 			Render(cell)
@@ -163,6 +169,9 @@ func renderTableRow(cols []table.Column, row table.Row, styles table.Styles, opt
 		}
 		// ansi.Truncate respects ANSI escape sequences so styled values are
 		// clipped at the correct visual position.
+		if opts.replaceEmoji {
+			value = timelineCompatibleText(value, "[emoji]")
+		}
 		cell := ansi.Truncate(value, col.Width, "…")
 		cellStyle := lipgloss.NewStyle().Width(col.Width).MaxWidth(col.Width).Inline(true)
 		cellWrapper := styles.Cell

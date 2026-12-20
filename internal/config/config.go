@@ -278,6 +278,7 @@ type Config struct {
 }
 
 type ThemeConfig struct {
+	WideEmoji  bool                     `yaml:"wide_emoji,omitempty"`
 	Symbols    *bool                    `yaml:"symbols,omitempty"`
 	ImageStyle string                   `yaml:"image_style,omitempty"`
 	Name       string                   `yaml:"name,omitempty"`

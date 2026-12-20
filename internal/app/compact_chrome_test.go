@@ -49,14 +49,14 @@ func TestCompactChromeListAndReader(t *testing.T) {
 
 func TestCompactChromeTransitionKeepsInputAndConfirmation(t *testing.T) {
 	m := makeMouseTimelineModel(t)
-	for _, height := range []int{24, 25, 24} {
+	for _, height := range []int{24, 25, 26, 27, 24} {
 		m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
 		view := strings.Split(stripANSI(m.renderMainView()), "\n")
 		if len(view) != height {
 			t.Fatalf("height after resize to %d: %d", height, len(view))
 		}
 		divider := strings.Repeat("─", 80)
-		if got := strings.Contains(strings.Join(view[height-4:], "\n"), divider); got != (height > 24) {
+		if got := strings.Contains(strings.Join(view[height-4:], "\n"), divider); got != (height >= 27) {
 			t.Fatalf("divider at height %d: %t", height, got)
 		}
 	}

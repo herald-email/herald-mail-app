@@ -14,12 +14,13 @@ import (
 // Both readers use the same file window and save editor. Their selections
 // and destination paths belong to the originating reader.
 type readerAttachments struct {
-	selectedAttachment    int
-	attachmentSavePrompt  bool
-	attachmentSaveInput   textinput.Model
-	attachmentSaveWarning string
-	saveRef               models.MessageRef
-	saveFile              *models.Attachment
+	selectedAttachment   int
+	attachmentSavePrompt bool
+	attachmentSaveInput  textinput.Model
+	attachmentSaveIssue
+	pendingSave *attachmentSaveAttempt
+	saveRef     models.MessageRef
+	saveFile    *models.Attachment
 }
 
 func newReaderAttachments() readerAttachments {
@@ -46,10 +47,12 @@ func (f *readerAttachments) openSave(email *models.EmailData, body *models.Email
 	if name == "." || name == ".." || name == "/" {
 		name = "attachment"
 	}
-	path, warning, _ := attachmentSaveCollision(expandTilde("~/Downloads/" + name))
+	f.pendingSave = nil
+	path, issue := checkAttachmentDestination(expandTilde("~/Downloads/"+name), false)
 	f.attachmentSaveInput.SetValue(path)
+	f.attachmentSaveInput.CursorEnd()
 	f.attachmentSaveInput.Focus()
-	f.attachmentSaveWarning = warning
+	f.attachmentSaveIssue = issue
 	f.attachmentSavePrompt = true
 }
 
@@ -73,24 +76,43 @@ func (m *Model) handleReaderAttachmentSave(msg tea.KeyPressMsg) tea.Cmd {
 				break
 			}
 			path := expandTilde(f.attachmentSaveInput.Value())
-			if suggested, warning, blocked := attachmentSaveCollision(path); blocked {
-				f.attachmentSaveInput.SetValue(suggested)
-				f.attachmentSaveWarning = warning
+			if suggested, issue := checkAttachmentDestination(path, true); issue.attachmentSaveWarning != "" {
+				if suggested != path {
+					f.attachmentSaveInput.SetValue(suggested)
+					f.attachmentSaveInput.CursorEnd()
+				}
+				f.attachmentSaveIssue = issue
 				return nil
 			}
-			att := body.Attachments[f.selectedAttachment]
-			cmd = saveAttachmentCmd(m.backend, email.MessageRef(), &att, path, contacts)
+			attempt := &attachmentSaveAttempt{ref: email.MessageRef(), file: &body.Attachments[f.selectedAttachment], input: f.attachmentSaveInput.Value(), cursor: f.attachmentSaveInput.Position()}
+			f.pendingSave = attempt
+			att := *attempt.file
+			save := saveAttachmentCmd(m.backend, attempt.ref, &att, path, contacts)
+			cmd = func() tea.Msg {
+				result := save().(AttachmentSavedMsg)
+				result.attempt = attempt
+				return result
+			}
 		}
 	case "esc":
 	default:
-		f.attachmentSaveInput, cmd = f.attachmentSaveInput.Update(msg)
-		return cmd
+		return f.editDestination(msg)
 	}
 	f.saveFile = nil
 	f.saveRef = models.MessageRef{}
 	f.attachmentSavePrompt = false
-	f.attachmentSaveWarning = ""
+	f.attachmentSaveIssue = attachmentSaveIssue{}
 	f.attachmentSaveInput.Blur()
+	return cmd
+}
+
+func (f *readerAttachments) editDestination(msg tea.Msg) tea.Cmd {
+	before := f.attachmentSaveInput.Value()
+	var cmd tea.Cmd
+	f.attachmentSaveInput, cmd = f.attachmentSaveInput.Update(msg)
+	if f.attachmentSaveInput.Value() != before {
+		f.attachmentSaveIssue = attachmentSaveIssue{}
+	}
 	return cmd
 }
 
@@ -235,6 +257,9 @@ func (m *Model) readerAttachmentLines(width int, full bool, f *readerAttachments
 				warning = "File already exists. Suggested path:"
 			}
 			lines = append(lines, m.theme.Severity.Warning.Style().Render(truncateVisual(mailHeaderText(warning), width)))
+			if f.component != "" {
+				lines = append(lines, style.Render(truncateVisual(mailHeaderText(f.component), width)))
+			}
 		}
 		const prompt = "Save to: "
 		input := f.attachmentSaveInput
@@ -301,6 +326,9 @@ func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
 	hints := " " + exits + ": exit full-screen"
 	if m.timeline.attachmentSavePrompt {
 		hints = " Enter: save  Esc: cancel"
+		if m.timeline.detail != "" {
+			return truncateVisual(hints+"  "+m.functionHelpHint()+"/details", width)
+		}
 	} else if m.timelineBodyLoadedFor(m.timeline.selectedEmail) {
 		if len(m.timeline.body.Attachments) > 1 {
 			hints += "  [/] file"

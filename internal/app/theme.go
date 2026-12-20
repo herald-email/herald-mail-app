@@ -200,6 +200,7 @@ type ThemeRuleRoles struct {
 
 type Theme struct {
 	PlainMailSymbols bool
+	WideEmoji        bool
 	Name             string
 	Text             ThemeTextRoles
 	Chrome           ThemeChromeRoles
@@ -814,6 +815,7 @@ func ResolveThemeForConfig(cfg *config.Config, themeDir string) (Theme, string) 
 	plain := cfg != nil && !cfg.Theme.SymbolsEnabled()
 	fallback := inheritedTheme
 	fallback.PlainMailSymbols = plain
+	fallback.WideEmoji = cfg != nil && cfg.Theme.WideEmoji
 	name := "inherited"
 	overrides := map[string]config.ThemeOverride(nil)
 	if cfg != nil {
@@ -832,6 +834,7 @@ func ResolveThemeForConfig(cfg *config.Config, themeDir string) (Theme, string) 
 		}
 	}
 	theme.PlainMailSymbols = plain
+	theme.WideEmoji = fallback.WideEmoji
 	return theme, ""
 }
 

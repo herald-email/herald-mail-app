@@ -370,6 +370,9 @@ func (m *Model) renderShortcutHelpPanel() string {
 	if parent := m.dialogBelowHelp(); parent != dialogNone {
 		scroll = "/ search   ·   Esc back to " + string(parent)
 	}
+	if m.activeReaderAttachments().attachmentSavePrompt {
+		scroll = "/ search   ·   Esc back to Save"
+	}
 	if m.helpSearchActive || m.helpSearch != "" {
 		scroll = fmt.Sprintf("Search shortcuts · %s", m.helpSearch)
 	}
@@ -784,11 +787,19 @@ func (m *Model) keyboardProfileLabel() string {
 }
 
 func (m *Model) shortcutHelpSections() []shortcutHelpSection {
-	if m.activeReaderAttachments().attachmentSavePrompt {
-		return []shortcutHelpSection{{"Save attachment", []shortcutHelpEntry{
+	if files := m.activeReaderAttachments(); files.attachmentSavePrompt {
+		entries := []shortcutHelpEntry{
 			{"Enter", "Save attachment to the displayed path"},
 			{"Esc", "Cancel and return to the same file"},
-		}}}
+		}
+		if files.detail != "" {
+			entries = append(entries, shortcutHelpEntry{"Problem", files.attachmentSaveWarning})
+			if files.component != "" {
+				entries = append(entries, shortcutHelpEntry{"Component", mailHeaderText(files.component)})
+			}
+			entries = append(entries, shortcutHelpEntry{"Details", mailHeaderText(files.detail)}, shortcutHelpEntry{"Path", mailHeaderText(files.attachmentSaveInput.Value())})
+		}
+		return []shortcutHelpSection{{"Save attachment", entries}}
 	}
 	if m.dialogBelowHelp() == dialogNone && m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil {
 		return m.sourceShortcutHelp(false)
