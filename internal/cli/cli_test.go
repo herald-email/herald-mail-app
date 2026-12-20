@@ -411,3 +411,46 @@ func TestRootHelpTextAdvertisesMCPAndSSHSubcommands(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsurePrivateConfigDirNeverChangesLinkTarget(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "other")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, ".herald")
+	if err := os.Symlink("other", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePrivateConfigDir(path); err == nil {
+		t.Error("accepted symlinked private directory")
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal("changed permissions on link target")
+	}
+}
+
+func TestConfigNeedsOnboardingRejectsProfileLinks(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "profile.yaml")
+	if err := os.Symlink("other.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"dangling", "empty", "nonempty"} {
+		if state != "dangling" {
+			var data []byte
+			if state == "nonempty" {
+				data = []byte("vendor: imap")
+			}
+			if err := os.WriteFile(filepath.Join(dir, "other.yaml"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if needs, err := configNeedsOnboarding(link); err == nil || needs {
+			t.Errorf("accepted %s profile link", state)
+		}
+	}
+}

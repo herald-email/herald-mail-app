@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 var researchURLPattern = regexp.MustCompile(`https?://[^\s<>)"\]]+`)
@@ -35,10 +33,7 @@ func LoadConfiguredObsidianNotes(ctx context.Context, settings Settings) ([]Obsi
 		if err := ctx.Err(); err != nil {
 			return notes, err
 		}
-		if err := storageguard.Check(path); err != nil {
-			return nil, err
-		}
-		data, err := os.ReadFile(path)
+		data, modified, err := readRootedFile(root, path)
 		if err != nil {
 			return notes, err
 		}
@@ -47,17 +42,8 @@ func LoadConfiguredObsidianNotes(ctx context.Context, settings Settings) ([]Obsi
 		if body == "" {
 			continue
 		}
-		info, _ := os.Stat(path)
-		modified := time.Time{}
-		if info != nil {
-			modified = info.ModTime()
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			rel = filepath.Base(path)
-		}
 		notes = append(notes, ObsidianNoteSnapshot{
-			Path:       filepath.ToSlash(rel),
+			Path:       filepath.ToSlash(path),
 			Title:      markdownTitle(body, path),
 			BodyText:   body,
 			ModifiedAt: modified,
@@ -85,10 +71,7 @@ func LoadConfiguredResearchNotes(ctx context.Context, settings Settings) ([]Rese
 		if err := ctx.Err(); err != nil {
 			return notes, err
 		}
-		if err := storageguard.Check(path); err != nil {
-			return nil, err
-		}
-		data, err := os.ReadFile(path)
+		data, modified, err := readRootedFile(root, path)
 		if err != nil {
 			return notes, err
 		}
@@ -100,10 +83,8 @@ func LoadConfiguredResearchNotes(ctx context.Context, settings Settings) ([]Rese
 		if url == "" {
 			continue
 		}
-		info, _ := os.Stat(path)
-		retrievedAt := time.Now()
-		if info != nil && !info.ModTime().IsZero() {
-			retrievedAt = info.ModTime()
+		if modified.IsZero() {
+			modified = time.Now()
 		}
 		title := markdownTitle(body, path)
 		summary := bounded(firstUsefulSentence(removeURLs(body), title), 300)
@@ -113,7 +94,7 @@ func LoadConfiguredResearchNotes(ctx context.Context, settings Settings) ([]Rese
 			Summary:     summary,
 			URL:         strings.TrimRight(url, ".,;"),
 			Query:       "saved research note",
-			RetrievedAt: retrievedAt,
+			RetrievedAt: modified,
 			Confidence:  settings.Thresholds.Dossier,
 		})
 	}
@@ -125,7 +106,11 @@ func expandedObsidianVault(settings Settings) (string, error) {
 	if vault == "" {
 		return "", nil
 	}
-	return ExpandDirectory(vault)
+	root, err := ExpandDirectory(vault)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(root), nil
 }
 
 func obsidianMemoryDirs(settings Settings) []string {
@@ -141,17 +126,27 @@ func obsidianMemoryDirs(settings Settings) []string {
 }
 
 func markdownFilesUnderConfiguredDirs(ctx context.Context, root string, dirs []string, limit int) ([]string, error) {
-	root = filepath.Clean(root)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	vault, err := os.OpenRoot(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer vault.Close()
 	var paths []string
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return paths, err
 		}
-		child, ok := safeVaultChild(root, dir)
-		if !ok {
+		child := filepath.Clean(filepath.FromSlash(strings.TrimSpace(dir)))
+		if !filepath.IsLocal(child) || child == "." || strings.HasPrefix(child, "..") {
 			continue
 		}
-		err := filepath.WalkDir(child, func(path string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(vault.FS(), filepath.ToSlash(child), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					return nil
@@ -172,7 +167,7 @@ func markdownFilesUnderConfiguredDirs(ctx context.Context, root string, dirs []s
 				return nil
 			}
 			if strings.EqualFold(filepath.Ext(path), ".md") {
-				paths = append(paths, path)
+				paths = append(paths, filepath.FromSlash(path))
 			}
 			return nil
 		})
@@ -186,26 +181,6 @@ func markdownFilesUnderConfiguredDirs(ctx context.Context, root string, dirs []s
 		paths = paths[:limit]
 	}
 	return paths, nil
-}
-
-func safeVaultChild(root, rel string) (string, bool) {
-	rel = strings.TrimSpace(filepath.FromSlash(rel))
-	if rel == "" {
-		return "", false
-	}
-	if filepath.IsAbs(rel) {
-		return "", false
-	}
-	clean := filepath.Clean(rel)
-	if clean == "." || strings.HasPrefix(clean, "..") {
-		return "", false
-	}
-	child := filepath.Join(root, clean)
-	relative, err := filepath.Rel(root, child)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return child, true
 }
 
 func stripYAMLFrontmatter(text string) string {

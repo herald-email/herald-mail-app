@@ -3184,3 +3184,11 @@ Use the virtual mail lab and synthetic CalDAV responses to check upgrades withou
 - [x] Reject invalid imports and unapproved replacements, retain the previous certificate after failure, then explicitly rotate and reconnect. Confirm other providers and remote hosts never inherit Bridge trust.
 - [x] Check same-origin and supported Apple discovery redirects and reject disallowed changes before forwarding authenticated requests. Review scanner exceptions for the service label and calendar password hints.
 - [x] Verify a non-demo lab session with system Contacts disabled never invokes the native importer or writes contacts. Exercise the enabled behavior with a fake importer.
+
+## Medium security alert regression checks
+
+Use a synthetic mailbox and a temporary vault. The controls must preserve ordinary compose, search, notification and note workflows while keeping each operation within its approved scope.
+
+- [x] Select a local image through Compose and reference it from Markdown. Verify only the selected bytes are embedded, with no duplicate file attachment. Verify a Markdown reference alone cannot read local files in SMTP or Gmail.
+- [x] Verify ordinary vault imports and approved sync, then reject files and parent links that leave the vault. Verify a memory record and its control log cannot be redirected outside the store.
+- [x] Test private profile, daemon, editor, log and fixture paths with ordinary files and unsafe entries. Check notifications preserve text and SQL treats input as values.

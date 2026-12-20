@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,7 +38,12 @@ var (
 // LoadCorpus reads sanitized fixture scenarios from root. Each immediate child
 // directory is a scenario; each .eml or .ics file inside it is a message.
 func LoadCorpus(root string) (map[string]CorpusScenario, error) {
-	entries, err := os.ReadDir(root)
+	base, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	entries, err := fs.ReadDir(base.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +54,7 @@ func LoadCorpus(root string) (map[string]CorpusScenario, error) {
 		}
 		name := entry.Name()
 		dir := filepath.Join(root, name)
-		files, err := os.ReadDir(dir)
+		files, err := fs.ReadDir(base.FS(), name)
 		if err != nil {
 			return nil, err
 		}
@@ -58,7 +64,14 @@ func LoadCorpus(root string) (map[string]CorpusScenario, error) {
 				continue
 			}
 			path := filepath.Join(dir, file.Name())
-			data, err := os.ReadFile(path)
+			info, err := file.Info()
+			if err != nil {
+				return nil, err
+			}
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("expected a regular corpus file in %s", name)
+			}
+			data, err := base.ReadFile(filepath.Join(name, file.Name()))
 			if err != nil {
 				return nil, err
 			}

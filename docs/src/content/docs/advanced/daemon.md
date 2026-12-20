@@ -49,7 +49,9 @@ Treat the socket and its adjacent bearer file as full mailbox access. Keep them 
 
 ## Troubleshooting
 
-If `status` reports a stale pidfile, remove it through `stop` behavior or delete the configured pidfile after verifying no daemon is running.
+An unreadable or unsafe PID file can block migration. Verify that the old daemon is stopped using your service manager before repairing a stale record. If you cannot confirm that it is stopped, leave the file in place.
+
+The configured `daemon.pid_file` and bearer token must be regular files owned by the daemon user, with no group or public permissions or additional links. After confirming the daemon is stopped, remove only the stale PID record and restart Herald to create a new one. Keep the token private and use the same token for authorized clients.
 
 If `sync` fails, compare the profile path, file ownership and permissions used by each process.
 

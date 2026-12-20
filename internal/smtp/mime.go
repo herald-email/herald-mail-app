@@ -3,14 +3,16 @@ package smtp
 import (
 	"bytes"
 	"fmt"
-	"github.com/herald-email/herald-mail-app/internal/models"
+	"html"
 	"mime/multipart"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/yuin/goldmark"
 	goldmarkhtml "github.com/yuin/goldmark/renderer/html"
 )
@@ -24,85 +26,117 @@ type InlineImage struct {
 	OriginalRef string // the original src path reference
 }
 
-// imgTagRe matches <img ...src="..."> tags to extract src attributes.
-var imgTagRe = regexp.MustCompile(`<img[^>]+src="([^"]+)"`)
+// ComposeBody separates the user's selected files into ordinary attachments
+// and related image parts for both SMTP and the Gmail API.
+type ComposeBody struct {
+	HTML        string
+	Plain       string
+	Inlines     []InlineImage
+	Attachments []models.ComposeAttachment
+}
 
-// BuildInlineImages scans a markdown body for ![alt](localpath) references
-// where localpath starts with / or ~/. It converts the markdown to HTML,
-// reads each local image file, assigns a Content-ID, and substitutes
-// src="path" with src="cid:ContentID" in the HTML.
-//
-// Returns:
-//   - htmlBody: the HTML version with cid: src references substituted
-//   - inlines: the list of resolved inline images
-//   - err: first file read error encountered, if any
-func BuildInlineImages(markdownBody string) (htmlBody string, inlines []InlineImage, err error) {
-	htmlBody, _ = MarkdownToHTMLAndPlain(markdownBody)
+// Goldmark emits the image source first. Only replace that attribute.
+var imgTagRe = regexp.MustCompile(`<img src="([^"]+)"`)
 
-	matches := imgTagRe.FindAllStringSubmatchIndex(htmlBody, -1)
+// BuildComposeBody treats Markdown as untrusted, including in restored drafts.
+// A local reference can only select bytes the user already attached to this
+// message. Never open an image path during MIME generation.
+func BuildComposeBody(markdown string, attachments []models.ComposeAttachment) (ComposeBody, error) {
+	rendered, plain := MarkdownToHTMLAndPlain(markdown)
+	body := ComposeBody{HTML: rendered, Plain: plain, Attachments: attachments}
+	matches := imgTagRe.FindAllStringSubmatchIndex(rendered, -1)
 	if len(matches) == 0 {
-		return htmlBody, nil, nil
+		return body, nil
 	}
 
-	// Process matches in reverse order so indices remain valid after replacements.
-	inlines = make([]InlineImage, 0)
-	// We need a forward pass to assign deterministic Content-IDs, then replace.
-	type replacement struct {
-		src string
-		cid string
+	selected := make(map[string][]byte)
+	paths := make([]string, len(attachments))
+	for i, a := range attachments {
+		if a.Path == "" || a.Data == nil {
+			continue
+		}
+		path, err := filepath.Abs(a.Path)
+		if err != nil {
+			continue
+		}
+		paths[i] = path
+		if previous, ok := selected[path]; ok && (previous == nil || !bytes.Equal(previous, a.Data)) {
+			// A file changed between selections. Do not silently choose a version.
+			selected[path] = nil
+		} else {
+			selected[path] = a.Data
+		}
 	}
-	var replacements []replacement
-	imgIndex := 0
-
-	for _, match := range matches {
-		// match[2]:match[3] is the capture group — the src value
-		src := htmlBody[match[2]:match[3]]
-
-		// Only handle local paths (absolute or home-relative)
+	cids := make(map[string]string)
+	var b strings.Builder
+	offset := 0
+	for _, m := range matches {
+		src := html.UnescapeString(rendered[m[2]:m[3]])
 		if !strings.HasPrefix(src, "/") && !strings.HasPrefix(src, "~/") {
-			replacements = append(replacements, replacement{src: src, cid: ""})
 			continue
 		}
-
-		resolvedPath := src
-		if strings.HasPrefix(src, "~/") {
-			homeDir, homeErr := os.UserHomeDir()
-			if homeErr != nil {
-				return htmlBody, nil, fmt.Errorf("expand home dir: %w", homeErr)
+		path, err := url.PathUnescape(src)
+		if err != nil {
+			return ComposeBody{}, fmt.Errorf("invalid local inline image path")
+		}
+		if strings.HasPrefix(path, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return ComposeBody{}, fmt.Errorf("expand home dir: %w", err)
 			}
-			resolvedPath = filepath.Join(homeDir, src[2:])
+			path = filepath.Join(home, path[2:])
 		}
-
-		data, readErr := os.ReadFile(resolvedPath)
-		if readErr != nil {
-			return htmlBody, nil, fmt.Errorf("read inline image %q: %w", resolvedPath, readErr)
+		path = filepath.Clean(path)
+		data, ok := selected[path]
+		if !ok {
+			return ComposeBody{}, fmt.Errorf("attach each local inline image to this message before sending")
 		}
-
-		imgIndex++
-		cid := fmt.Sprintf("img%03d@herald", imgIndex)
-		mimeType := mimeTypeFromExt(filepath.Ext(resolvedPath))
-
-		inlines = append(inlines, InlineImage{
-			ContentID:   cid,
-			MIMEType:    mimeType,
-			Data:        data,
-			OriginalRef: src,
-		})
-		replacements = append(replacements, replacement{src: src, cid: cid})
+		if data == nil {
+			return ComposeBody{}, fmt.Errorf("multiple versions of an inline image are attached, select only one")
+		}
+		cid := cids[path]
+		if cid == "" {
+			cid = fmt.Sprintf("img%03d@herald", len(body.Inlines)+1)
+			cids[path] = cid
+			body.Inlines = append(body.Inlines, InlineImage{
+				ContentID: cid, MIMEType: mimeTypeFromExt(filepath.Ext(path)),
+				Data: data, OriginalRef: src,
+			})
+		}
+		b.WriteString(rendered[offset:m[2]])
+		b.WriteString("cid:" + cid)
+		offset = m[3]
 	}
-
-	// Substitute src="path" with src="cid:..." in the HTML.
-	for _, r := range replacements {
-		if r.cid == "" {
+	if len(cids) == 0 {
+		return body, nil
+	}
+	b.WriteString(rendered[offset:])
+	body.HTML = b.String()
+	// A reopened draft carries pathless attachment snapshots. They cannot
+	// authorize a reference, but reselecting the same image makes an identical
+	// restored copy redundant. Preserve unrelated files even if names collide.
+	embedded := make(map[string][][]byte)
+	for i, a := range attachments {
+		if cids[paths[i]] != "" {
+			embedded[a.Filename] = append(embedded[a.Filename], a.Data)
+		}
+	}
+	body.Attachments = nil
+files:
+	for i, a := range attachments {
+		if cids[paths[i]] != "" {
 			continue
 		}
-		htmlBody = strings.ReplaceAll(htmlBody,
-			fmt.Sprintf(`src="%s"`, r.src),
-			fmt.Sprintf(`src="cid:%s"`, r.cid),
-		)
+		if a.Path == "" && a.Data != nil {
+			for _, data := range embedded[a.Filename] {
+				if bytes.Equal(data, a.Data) {
+					continue files
+				}
+			}
+		}
+		body.Attachments = append(body.Attachments, a)
 	}
-
-	return htmlBody, inlines, nil
+	return body, nil
 }
 
 // mimeTypeFromExt returns the MIME type for common image extensions.

@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 var (
@@ -125,11 +123,11 @@ func PlanObsidianSync(ctx context.Context, memories []Memory, settings Settings,
 		if err := ctx.Err(); err != nil {
 			return ObsidianSyncPlan{}, err
 		}
-		notePath, err := obsidianSafeNotePath(vaultRoot, path)
+		notePath, err := obsidianRelativeNotePath(path)
 		if err != nil {
 			return ObsidianSyncPlan{}, err
 		}
-		data, err := os.ReadFile(notePath)
+		data, _, err := readRootedFile(vaultRoot, notePath)
 		if err == nil {
 			existingByPath[path] = string(data)
 			continue
@@ -190,12 +188,9 @@ func (s *FileStore) ApplyObsidianSync(ctx context.Context, plan ObsidianSyncPlan
 		if !preview.WouldCreate && !preview.WouldUpdate {
 			continue
 		}
-		notePath, err := obsidianSafeNotePath(plan.VaultPath, preview.Path)
+		notePath, err := obsidianRelativeNotePath(preview.Path)
 		if err == nil {
-			err = os.MkdirAll(filepath.Dir(notePath), 0o700)
-		}
-		if err == nil {
-			err = os.WriteFile(notePath, []byte(preview.Merged), 0o600)
+			err = writeRootedFile(plan.VaultPath, notePath, []byte(preview.Merged))
 		}
 		if err != nil {
 			result.Failures = append(result.Failures, ObsidianSyncFailure{Path: preview.Path, Error: err.Error()})
@@ -291,11 +286,7 @@ func (s *FileStore) ReadObsidianSyncState(ctx context.Context) (ObsidianSyncStat
 	if s == nil {
 		return ObsidianSyncState{}, fmt.Errorf("memory store is nil")
 	}
-	path := filepath.Join(s.root, obsidianSyncStateRelPath)
-	if err := storageguard.Check(path); err != nil {
-		return ObsidianSyncState{}, err
-	}
-	data, err := os.ReadFile(path)
+	data, _, err := readRootedFile(s.root, obsidianSyncStateRelPath)
 	if err != nil {
 		return ObsidianSyncState{}, err
 	}
@@ -318,14 +309,7 @@ func (s *FileStore) writeObsidianSyncState(ctx context.Context, state ObsidianSy
 		return err
 	}
 	data = append(data, '\n')
-	path := filepath.Join(s.root, obsidianSyncStateRelPath)
-	if err := storageguard.Check(path); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o600)
+	return writeRootedFile(s.root, obsidianSyncStateRelPath, data)
 }
 
 func RenderGeneratedSection(memories []Memory, settings Settings) string {
@@ -671,29 +655,10 @@ func obsidianVaultRoot(settings Settings) (string, error) {
 	return filepath.Clean(root), nil
 }
 
-func obsidianSafeNotePath(vaultRoot, notePath string) (string, error) {
-	vaultRoot = filepath.Clean(vaultRoot)
-	notePath = strings.TrimSpace(notePath)
-	if notePath == "" {
-		return "", fmt.Errorf("empty Obsidian note path")
-	}
-	rel := filepath.Clean(filepath.FromSlash(notePath))
-	if filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+func obsidianRelativeNotePath(notePath string) (string, error) {
+	rel := filepath.Clean(filepath.FromSlash(strings.TrimSpace(notePath)))
+	if rel == "." || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("unsafe Obsidian note path %q", notePath)
 	}
-	rootAbs, err := filepath.Abs(vaultRoot)
-	if err != nil {
-		return "", err
-	}
-	noteAbs, err := filepath.Abs(filepath.Join(rootAbs, rel))
-	if err != nil {
-		return "", err
-	}
-	if noteAbs != rootAbs && !strings.HasPrefix(noteAbs, rootAbs+string(os.PathSeparator)) {
-		return "", fmt.Errorf("Obsidian note path escapes vault: %q", notePath)
-	}
-	if err := storageguard.Check(noteAbs); err != nil {
-		return "", err
-	}
-	return noteAbs, nil
+	return rel, nil
 }

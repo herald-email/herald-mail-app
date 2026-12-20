@@ -4,6 +4,8 @@ import sys
 
 required = {
     "README.md": ["mcp_approval_command", "HERALD_TOKEN_STORE_KEY", "Unix socket"],
+    "docs/src/content/docs/features/attachments.md": ["ctrl+a", "local image", "reopening the draft"],
+    "docs/src/content/docs/features/memories.md": ["vault", "linked note", "write time"],
     "docs/src/content/docs/features/settings.md": ["credential store", "MCP permissions"],
     "docs/src/content/docs/features/ai.md": ["cloud model", "background processing"],
     "docs/src/content/docs/first-run-wizard.md": ["credential store", "background", "MCP", "migration"],
@@ -17,7 +19,7 @@ required = {
     ],
     "docs/src/content/docs/advanced/mcp.md": ["mcp_approval_command", "Unix socket", "read"],
     "docs/src/content/docs/advanced/ssh-mode.md": ["-daemon auto"],
-    "docs/src/content/docs/advanced/daemon.md": ["daemon.tcp", "Unix socket", "bearer"],
+    "docs/src/content/docs/advanced/daemon.md": ["daemon.tcp", "Unix socket", "bearer", "unsafe PID file"],
     "docs/src/content/docs/reference/config.md": ["service_ref", "daemon.tcp", "mcp_approval_command", "herald migrate --check", "herald migrate --dry-run", "herald migrate --rollback", ".migration/"],
     "engineering/security/GOOGLE_DATA_CONTROLS.md": ["mcp_approval_command", "service_ref", "background"],
 }

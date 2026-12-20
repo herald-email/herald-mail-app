@@ -678,3 +678,10 @@ The layout plan and the renderer share a row budget so resizing changes the read
 
 - [x] Resolve the saved layout and file list choices against the terminal height. Use the resulting file rows for rendering, text selection and inline image placement.
 - [x] Keep layout preferences independent of mail accounts and preserve the existing credentials and sharing policy on save.
+
+## Local files in Compose and Memories
+
+Compose selects files before the message reaches a mail provider. Memories uses the configured vault and store as separate filesystem roots.
+
+- [x] Share the same inline image selection rule across direct SMTP, local accounts and Gmail API MIME generation. Message text supplies references and only selected attachments supply bytes.
+- [x] Keep filesystem operations anchored at the configured root for note imports, vault updates and memory records.

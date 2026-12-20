@@ -8,12 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 const (
@@ -188,18 +185,11 @@ func (s *FileStore) AppendControlEvent(ctx context.Context, event ControlEvent) 
 		return ControlEvent{}, fmt.Errorf("memory store is nil")
 	}
 	event = prepareControlEvent(event)
-	path := filepath.Join(s.root, controlLogRelPath)
-	if err := storageguard.Check(path); err != nil {
-		return ControlEvent{}, err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return ControlEvent{}, err
-	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return ControlEvent{}, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	file, err := openRootedFile(s.root, controlLogRelPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		return ControlEvent{}, err
 	}
@@ -217,11 +207,7 @@ func (s *FileStore) ReadControlEvents(ctx context.Context) ([]ControlEvent, erro
 	if s == nil {
 		return nil, fmt.Errorf("memory store is nil")
 	}
-	path := filepath.Join(s.root, controlLogRelPath)
-	if err := storageguard.Check(path); err != nil {
-		return nil, err
-	}
-	file, err := os.Open(path)
+	file, err := openRootedFile(s.root, controlLogRelPath, os.O_RDONLY)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

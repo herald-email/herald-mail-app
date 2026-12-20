@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"crypto/rand"
 	"fmt"
 	"log"
 	"os"
@@ -70,18 +71,30 @@ func Init(debug bool, opts ...Option) error {
 	if err != nil {
 		return err
 	}
-	if err := storageguard.Check(filepath.Join(logDir, filename)); err != nil {
+	if err := storageguard.Check(logDir); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		return fmt.Errorf("failed to create log directory %s: %w", logDir, err)
 	}
 
-	path := filepath.Join(logDir, filename)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	// Multiple clients can start in the same second. Never append to a
+	// pre-existing entry, even if it appears to be a private regular file.
+	root, err := os.OpenRoot(logDir)
+	if err != nil {
+		return fmt.Errorf("failed to open log directory: %w", err)
+	}
+	defer root.Close()
+	const flags = os.O_CREATE | os.O_EXCL | os.O_WRONLY | os.O_APPEND
+	file, err := root.OpenFile(filename, flags, 0o600)
+	if os.IsExist(err) {
+		filename = fmt.Sprintf("herald_%s_%s.log", timestamp, rand.Text())
+		file, err = root.OpenFile(filename, flags, 0o600)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)
 	}
+	path := filepath.Join(logDir, filename)
 
 	stateMu.Lock()
 	if logFile != nil {

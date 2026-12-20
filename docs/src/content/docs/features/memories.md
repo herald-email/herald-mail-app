@@ -5,6 +5,12 @@ description: Use local, source-backed email memories with Compose Radar, dossier
 
 Herald Memories turns important email history into local, source-backed context for replies, contacts, companies, threads, chat, and Obsidian-friendly Markdown notes. It is designed for work threads, job search, recruiting, consulting, founder/customer conversations, and other relationships where continuity matters.
 
+## Vault and memory file boundaries
+
+Herald reads and updates notes inside the vault selected in Settings. The separate memory directory holds records, sync state and the control log. Each configured root is trusted, so select directories you control.
+
+Use ordinary Markdown files inside the vault. If an existing setup uses a linked note or points a subdirectory outside the vault, move a regular copy into the configured directory and review the preview again. Updates recheck the destination at write time.
+
 ## Overview
 
 Memories are stored as immutable local records under `~/.herald/memories` by default. Herald can refresh them from cached Inbox and Sent mail, then use the results in Compose Radar, Contacts dossiers, email-preview thread dossiers, chat tools, Obsidian sync previews, and daily briefing diffs.

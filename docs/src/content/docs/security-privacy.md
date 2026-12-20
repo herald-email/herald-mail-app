@@ -31,6 +31,12 @@ The default SQLite cache under `~/.herald/cached/` includes mail, indexes, embed
 
 Herald Memories are local immutable records under `~/.herald/memories` by default. They store compact claims, evidence pointers, bounded snippets, prompt version, confidence, freshness, and optional Obsidian target metadata.
 
+## Local file access after upgrading
+
+Use the real default profile directory and a regular configuration file. If a legacy daemon PID file blocks startup, follow the [daemon recovery steps](/advanced/daemon/#troubleshooting). If you use an external editor, save the draft as a regular file in its private temporary directory.
+
+Compose requires [explicit attachment selection for local images](/features/attachments/#embed-a-local-image-in-markdown). [Memories](/features/memories/#vault-and-memory-file-boundaries) checks note locations during preview and again during sync.
+
 ## Local mail and contacts
 
 Both IMAP and SMTP verify the server certificate before authenticating a Proton Mail Bridge connection. See [Bridge trust and upgrades](/custom-imap/#proton-mail-bridge-trust) for importing, checking and replacing a self-signed certificate.

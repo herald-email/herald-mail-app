@@ -63,24 +63,30 @@ func attachmentSaveCollision(path string) (suggested string, warning string, blo
 }
 
 // addAttachmentCmd reads a file from path and returns an AttachmentAddedMsg.
-func addAttachmentCmd(path string) tea.Cmd {
+func addAttachmentCmd(path string, session uint64) tea.Cmd {
 	return func() tea.Msg {
-		info, err := os.Stat(path)
-		if err != nil {
-			return AttachmentAddedMsg{Err: fmt.Errorf("cannot read %s: %w", path, err)}
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return AttachmentAddedMsg{Err: err}
-		}
-		return AttachmentAddedMsg{
-			Attachment: models.ComposeAttachment{
-				Path:     path,
-				Filename: filepath.Base(path),
-				Size:     info.Size(),
-				Data:     data,
-			},
-		}
+		result := readComposeAttachment(path)
+		result.Session = session
+		return result
+	}
+}
+
+func readComposeAttachment(path string) AttachmentAddedMsg {
+	info, err := os.Stat(path)
+	if err != nil {
+		return AttachmentAddedMsg{Err: fmt.Errorf("cannot read %s: %w", path, err)}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return AttachmentAddedMsg{Err: err}
+	}
+	return AttachmentAddedMsg{
+		Attachment: models.ComposeAttachment{
+			Path:     path,
+			Filename: filepath.Base(path),
+			Size:     info.Size(),
+			Data:     data,
+		},
 	}
 }
 

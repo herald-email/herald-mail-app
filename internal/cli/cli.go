@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/accountcheck"
@@ -562,40 +564,62 @@ func daemonClient(command string, args []string) (*config.Config, *http.Client, 
 }
 
 func configNeedsOnboarding(path string) (bool, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if info.IsDir() {
-		return false, fmt.Errorf("config path is a directory: %s", path)
+	// Match migration's regular-file requirement even for an empty profile.
+	if !info.Mode().IsRegular() {
+		return false, errors.New("config must be a regular file")
 	}
-
-	data, err := os.ReadFile(path)
+	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(string(data)) == "", nil
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return false, errors.New("config changed during onboarding")
+	}
+
+	// Stop at the first non-space character instead of copying a profile
+	// containing credentials just to determine whether it is empty.
+	r := bufio.NewReader(f)
+	for {
+		ch, _, err := r.ReadRune()
+		if err == io.EOF {
+			return true, nil
+		}
+		if err != nil || !unicode.IsSpace(ch) {
+			return false, err
+		}
+	}
 }
 
 func ensurePrivateConfigDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-
-	info, err := os.Stat(dir)
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("config directory path is not a directory: %s", dir)
+		return errors.New("default config directory must be a real directory")
 	}
-	if info.Mode().Perm() != 0o700 {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return err
-		}
+	f, err := os.OpenInRoot(filepath.Dir(dir), filepath.Base(dir))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return errors.New("config directory changed during setup")
+	}
+	if opened.Mode().Perm() != 0o700 {
+		return f.Chmod(0o700)
 	}
 	return nil
 }

@@ -1,28 +1,19 @@
 package rules
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/herald-email/herald-mail-app/internal/models"
+	"github.com/herald-email/herald-mail-app/internal/notifications"
 )
 
-// notify sends a desktop notification.
-// On macOS uses osascript; on Linux uses notify-send; on other OS is a no-op.
 func notify(title, body string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		script := fmt.Sprintf(`display notification %q with title %q`, body, title)
-		return exec.Command("osascript", "-e", script).Run()
-	case "linux":
-		return exec.Command("notify-send", title, body).Run()
-	default:
-		return nil
-	}
+	return notifications.SendCommand(context.Background(), notifications.Request{Title: title, Body: body})
 }
 
 // webhook sends an HTTP POST to url. bodyTmpl is a Go template rendered with ctx.

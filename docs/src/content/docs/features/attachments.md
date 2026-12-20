@@ -59,6 +59,12 @@ Use Timeline preview attachment controls when receiving files. Use Compose `ctrl
 5. Confirm the attachment appears in the draft.
 6. Send with `ctrl+s`.
 
+### Embed a local image in Markdown
+
+Select the image with `ctrl+a` before sending. For example, attach `~/Pictures/chart.png` and include `![Chart](~/Pictures/chart.png)` in the body. Herald uses the bytes you selected for that message, even if the file changes later. Repeated references share one inline part.
+
+Older drafts may contain a path without a current selection. Select the image again after reopening the draft or remove its Markdown reference. If sending stops, your draft stays available. Review any older attachments before resending. Links to web images do not need a local file.
+
 ## States
 
 | State | What happens |
@@ -73,7 +79,7 @@ Use Timeline preview attachment controls when receiving files. Use Compose `ctrl
 
 ## Data And Privacy
 
-Saving an attachment writes a file to the local destination path. Adding an outgoing attachment reads the local file and sends it over SMTP with the message. Attachment metadata is derived from the parsed email body and cached message state.
+Saving an attachment writes a file to the local destination path. Adding a file reads it into the draft. SMTP and Gmail API sends both use the selected copy. Attachment metadata is derived from the parsed email body and cached message state.
 
 ## Troubleshooting
 

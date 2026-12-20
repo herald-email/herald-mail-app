@@ -209,7 +209,12 @@ func createToken(path string) error {
 	if err := storageguard.Check(path); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return nil
 	}
@@ -225,14 +230,39 @@ func createToken(path string) error {
 	return f.Close()
 }
 
+// OpenPrivateRecord checks both the directory entry and the opened handle
+// before any PID or token bytes are read. Reject links and substitution, but
+// allow a new private file to be installed atomically between requests.
+func OpenPrivateRecord(root *os.Root, name string) (*os.File, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !privateRecord(info) {
+		return nil, errors.New("daemon record must be an owner-only regular file with exactly one link")
+	}
+	f, err := root.OpenFile(name, privateReadFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !privateRecord(opened) {
+		_ = f.Close()
+		return nil, errors.New("daemon record changed during open")
+	}
+	return f, nil
+}
+
 func readToken(path string) (string, error) {
 	if err := storageguard.Check(path); err != nil {
 		return "", err
 	}
-	if err := checkPrivate(path, 0); err != nil {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(path)
+	defer root.Close()
+	f, err := OpenPrivateRecord(root, filepath.Base(path))
 	if err != nil {
 		return "", err
 	}

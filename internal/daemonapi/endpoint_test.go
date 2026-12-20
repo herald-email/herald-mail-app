@@ -278,3 +278,32 @@ func TestLongHomeFallsBackToShortPrivateSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDaemonTokenRejectsHardLinksAndAcceptsRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "token")
+	if err := createToken(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readToken(path); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other")
+	if err := os.Link(path, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readToken(path); err == nil {
+		t.Error("accepted a multiply linked token")
+	}
+	replacement := filepath.Join(dir, "new")
+	next := strings.Repeat("a0", 32)
+	if err := os.WriteFile(replacement, []byte(next+"\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readToken(path); err != nil || got != next {
+		t.Fatalf("rotated token rejected: %v", err)
+	}
+}

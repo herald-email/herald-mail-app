@@ -37,7 +37,7 @@ A maintainer must record the owner, affected build, evidence, compensating contr
 
 ## December 2026 baseline review
 
-The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The first pass through `e191216` removed 19 recorded fingerprints and the additional layout alert. The follow-up retired the seven remaining high fingerprints. The baseline now contains 84 locations with no new fingerprints. Run the checks again on the exact release commit.
+The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The first pass through `e191216` removed 19 recorded fingerprints and the additional layout alert. The follow-up retired the seven remaining high fingerprints. The review at `27ff7fe` left 84 locations. The medium review retired 20 more without adding any fingerprints. Run the checks again on the exact release commit.
 
 | Rating or area | Disposition and owner |
 | --- | --- |
@@ -46,11 +46,23 @@ The December 20 review started at `ff5fce2` with 111 locations, including one ou
 | 4 high G101 false positives | Configuration and Settings maintainers annotated only the keyring service name and the Fastmail, iCloud and Yahoo password placeholders. These four constants contain display text. Recheck the literals when presets or store naming change. See #127. |
 | 2 high G402 warnings | Mail transport maintainers removed both verification bypasses. Check [Bridge certificate migration](../../docs/src/content/docs/custom-imap.md#proton-mail-bridge-trust), credential ordering, and all SMTP submission paths at each release. See #33. |
 | 1 high G704 warning | Calendar maintainers validate the initial request and every redirect against the configured origin, using the validated URL directly. Recheck the Apple exception, header allowlist and request replay on any routing change. See #138. |
-| 54 medium and 30 low warnings | Continue reviewing file and process permissions, parameter binding, error propagation and bounds by changed component under #33. Keep the fingerprints active pending review. |
+| 17 medium file and permission alerts | Compose requires selected bytes, vault and memory operations stay rooted, the editor has a private directory, and the fixture loader rejects linked files. Check daemon records, profile permissions, onboarding and log creation on every supported OS. |
+| 3 medium process alerts | Notification text is passed as data, with a constant AppleScript program and an explicit Linux option terminator. The external editor remains operator-selected. Three G204 annotations cover those invocations. Check the command arguments whenever these paths change. |
+| 34 remaining medium and 30 low warnings | Keep existing fingerprints active under #33. Repeat the boundary checks below after changes to callers, inputs or permissions. Low alerts still need separate review. |
 
-To audit the four local annotations, run `gosec -include=G101 -nosec -quiet -no-fail ./internal/app ./internal/config` privately. With gosec v2.30.0, disabling annotations reports exactly those four literals. The regular scan reports zero high findings. No TLS or CalDAV warning is suppressed.
+To audit the annotations, compare a private `gosec -nosec -quiet -no-fail -fmt=json ./...` scan with the ordinary run. With gosec v2.30.0 on macOS, the difference must be exactly the four G101 constants and three G204 invocations above. No TLS, calendar, SQL or file warning is suppressed.
 
 The MCP dependency update targets [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911). The previous module-only match cleared on `mcp-go` v1.10.0. Repeat dependency checks whenever versions or imports change. Attach the [release worksheet](RELEASE_REVIEW.md), including the separate credential-owner decision for #137, to the private release record.
+
+## Medium findings retained for change detection
+
+The 34 remaining locations matched the earlier snapshot exactly. The review found no input crossing the reported boundary under the documented operating assumptions. Revisit these conclusions if a new caller can choose a path, command or SQL fragment.
+
+| Count | Assumption to verify | Evidence to repeat |
+| --- | --- | --- |
+| 15 SQL | Table names and contact ordering come from fixed choices. Generated clauses contain predicates and placeholders. Values are bound separately. | Cache query binding, scope, account purge, search and FTS5 tests. Include punctuation in account, folder and message values. |
+| 10 process | Six browser calls use fixed platform programs and separate URL arguments. Operators choose the password helper, approval program and rule command. Printing uses the app helper. | Check scheme selection and argument boundaries, password resolution timing, reviewer stdin, rule environment data and print helper flags. Message content must never select a program. |
+| 9 file | Users select the keymap, attachment and profile. Credential record identifiers are validated. Cache and export creation is exclusive. Device metadata comes from the OS. | Verify picker selection, configuration and sharing reloads, encrypted token references, collision refusal and storage probes. Keep the operator-controlled directories private. |
 
 ## Transport and cancellation checks
 

@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,39 +34,63 @@ func composeExternalEditorCommand() (string, []string) {
 func (m *Model) openComposeExternalEditorCmd() tea.Cmd {
 	body := m.composeBody.Value()
 	editor, args := composeExternalEditorCommand()
-	tmpFile, err := storageguard.CreateTemp("herald-compose-*.md")
+	// Editors may replace their input atomically. Confine the replacement to a
+	// fresh directory rather than requiring the original inode to survive.
+	dir, err := newEditorDraft(body)
 	if err != nil {
-		return func() tea.Msg {
-			return composeExternalEditorFinishedMsg{Err: err}
-		}
+		return func() tea.Msg { return composeExternalEditorFinishedMsg{Err: err} }
 	}
-
-	path := tmpFile.Name()
-	if _, err = tmpFile.WriteString(body); err == nil {
-		err = tmpFile.Close()
-	} else {
-		_ = tmpFile.Close()
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return func() tea.Msg {
-			return composeExternalEditorFinishedMsg{Err: err}
-		}
-	}
-
-	cmd := exec.Command(editor, append(args, path)...)
+	path := filepath.Join(dir, editorDraftName)
+	cmd := exec.Command(editor, append(args, path)...) // #nosec G204 -- VISUAL or EDITOR is chosen by the operator. The only added argument is an absolute, generated path.
 	return tea.ExecProcess(cmd, func(runErr error) tea.Msg {
+		defer os.RemoveAll(dir)
 		if runErr != nil {
-			_ = os.Remove(path)
 			return composeExternalEditorFinishedMsg{Err: runErr}
 		}
-		content, readErr := os.ReadFile(path)
-		_ = os.Remove(path)
-		if readErr != nil {
-			return composeExternalEditorFinishedMsg{Err: readErr}
-		}
-		return composeExternalEditorFinishedMsg{Body: string(content)}
+		content, err := readEditorDraft(dir)
+		return composeExternalEditorFinishedMsg{Body: string(content), Err: err}
 	})
+}
+
+const editorDraftName = "draft.md"
+
+func newEditorDraft(body string) (string, error) {
+	tmp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	if err := storageguard.Check(tmp); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(tmp, "herald-compose-*")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, editorDraftName), []byte(body), 0600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+func readEditorDraft(dir string) ([]byte, error) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, errors.New("editor draft directory unavailable")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	draft, err := root.Lstat(editorDraftName)
+	if err != nil {
+		return nil, err
+	}
+	if !draft.Mode().IsRegular() {
+		return nil, errors.New("editor draft must be a regular file")
+	}
+	return root.ReadFile(editorDraftName)
 }
 
 func (m *Model) applyComposeExternalEditorResult(msg composeExternalEditorFinishedMsg) {
