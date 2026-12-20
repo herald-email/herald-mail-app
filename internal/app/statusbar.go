@@ -348,6 +348,18 @@ func (m *Model) renderStatusBar() string {
 	if hover := m.terminalLinkHoverStatus(); hover != "" {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(hover)))
 	}
+	// Keep the final filename visible when a numbered path is wider than
+	// the status bar. Recalculate on resize using the original destination.
+	if path, saved := strings.CutPrefix(msg, attachmentSavedPrefix); saved {
+		room := w - 2 - ansi.StringWidth(filterPrefix+attachmentSavedPrefix)
+		for _, part := range parts {
+			room -= ansi.StringWidth(part + "  │  ")
+		}
+		if excess := ansi.StringWidth(path) - room; excess > 0 && room > 1 {
+			// Reserve the ellipsis and a cell for a wide character at the cut.
+			msg = attachmentSavedPrefix + ansi.TruncateLeft(path, excess+2, "…")
+		}
+	}
 	if msg != "" && !(m.demoMode && msg == "Demo data loaded") {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(msg)))
 	}

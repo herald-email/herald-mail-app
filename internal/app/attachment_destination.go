@@ -121,6 +121,8 @@ func (m *Model) resumeAttachmentSaveAfterHelp() {
 	}
 }
 
+const attachmentSavedPrefix = "Saved: "
+
 func (m *Model) applyAttachmentSaveResult(msg AttachmentSavedMsg) {
 	f := &m.timeline.readerAttachments
 	email, body := m.timeline.selectedEmail, m.timeline.body
@@ -170,7 +172,7 @@ func (m *Model) applyAttachmentSaveResult(msg AttachmentSavedMsg) {
 			}
 		}
 	}
-	status := fmt.Sprintf("Saved: %s", msg.Path)
+	status := attachmentSavedPrefix + msg.Path
 	if msg.Err == backend.ErrDemoAttachmentSave {
 		status = demoAttachmentSaveNotice
 	} else if msg.Err != nil {

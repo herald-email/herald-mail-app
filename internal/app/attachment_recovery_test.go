@@ -345,3 +345,79 @@ func TestAttachmentSaveFailureAfterHelpChecksTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentSaveLongCollisionKeepsExtension(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		contacts, late bool
+	}{
+		{"existing file", false, false},
+		{"file created during save", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, dir := openSecondSave(t, tc.contacts, false)
+			// Hit the former editor limit without exceeding any component limit.
+			for len([]rune(dir)) < 390 {
+				dir = filepath.Join(dir, strings.Repeat("d", 90))
+			}
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			stem := filepath.Join(dir, strings.Repeat("a", 512-len([]rune(dir))-len("/.csv")))
+			path, want := stem+".csv", stem+" (1).csv"
+			m.Update(keyCtrl('u'))
+			m.Update(tea.PasteMsg{Content: path})
+			enter := func() tea.Cmd {
+				_, cmd := m.Update(keyCode(tea.KeyEnter))
+				return cmd
+			}
+			var pending tea.Cmd
+			if tc.late {
+				pending = enter()
+				if pending == nil {
+					t.Fatal("expected a save before the collision")
+				}
+			}
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.late {
+				m.Update(pending())
+			} else if enter() != nil {
+				t.Fatal("existing file requires confirmation of a new name")
+			}
+			f := m.activeReaderAttachments()
+			if !f.attachmentSavePrompt || f.attachmentSaveInput.Value() != want || !strings.Contains(stripANSI(m.View().Content), " (1).csv") {
+				t.Fatalf("expected a complete, visible numbered name, got %q", filepath.Base(f.attachmentSaveInput.Value()))
+			}
+			retry := enter()
+			if retry == nil {
+				t.Fatal("expected the numbered path to be accepted")
+			}
+			m.Update(retry())
+			for _, width := range []int{80, 120, 220} {
+				m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+				if bar := stripANSI(m.renderStatusBar()); !strings.Contains(bar, "Saved: ") || !strings.Contains(bar, " (1).csv") {
+					t.Errorf("at %d columns the save confirmation hid the extension: %q", width, bar)
+				}
+			}
+			for file, expected := range map[string]string{path: "original", want: "only second"} {
+				if data, err := os.ReadFile(file); err != nil || string(data) != expected {
+					t.Fatalf("wrong data at %s: %q, %v", filepath.Base(file), data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestAttachmentSaveOverlongNameStaysEditable(t *testing.T) {
+	m, dir := openSecondSave(t, false, false)
+	path := filepath.Join(dir, strings.Repeat("x", 520)+".csv")
+	m.Update(keyCtrl('u'))
+	m.Update(tea.PasteMsg{Content: path})
+	_, cmd := m.Update(keyCode(tea.KeyEnter))
+	f := m.activeReaderAttachments()
+	if cmd != nil || !f.attachmentSavePrompt || f.attachmentSaveInput.Value() != path || !strings.Contains(f.attachmentSaveWarning, "too long") {
+		t.Fatal("a filesystem length error should keep the entire path available for correction")
+	}
+}

@@ -27,7 +27,8 @@ type readerAttachments struct {
 func newReaderAttachments() readerAttachments {
 	input := textinput.New()
 	input.Placeholder = "~/Downloads/"
-	input.CharLimit = 512
+	// A textinput limit silently truncates pasted paths and numbered suggestions.
+	// Keep the full destination so the filesystem can reject an overlong name.
 	return readerAttachments{attachmentSaveInput: input}
 }
 
