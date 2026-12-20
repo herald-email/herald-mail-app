@@ -271,6 +271,8 @@ func (m *Model) readerAttachmentLines(width int, full bool, f *readerAttachments
 	return lines
 }
 
+const demoAttachmentSaveNotice = "Demo save simulated · no file written"
+
 func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
 	switch m.topDialog() {
 	case dialogUnsubscribe:
@@ -287,8 +289,13 @@ func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
 	if back == "Esc" {
 		back = "esc"
 	}
-	if !m.timeline.attachmentSavePrompt && (m.statusMessage == layoutSaveFailed || m.statusMessage == timelineReaderChanged || strings.HasPrefix(m.statusMessage, "Unsubscribe ")) {
-		return truncateVisual(" "+back+": exit  "+m.statusMessage, width)
+	if !m.timeline.attachmentSavePrompt {
+		switch status := m.statusMessage; {
+		case status == layoutSaveFailed, status == timelineReaderChanged, status == demoAttachmentSaveNotice,
+			strings.HasPrefix(status, "Draft saved ·"), strings.HasPrefix(status, "Draft could not be saved:"),
+			strings.HasPrefix(status, "Unsubscribe "):
+			return truncateVisual(" "+back+": exit  "+status, width)
+		}
 	}
 	exits := strings.Trim(m.commandHelpKey("timeline", CommandPreviewFullScreen)+"/"+back, "/")
 	hints := " " + exits + ": exit full-screen"

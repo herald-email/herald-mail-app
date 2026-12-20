@@ -73,6 +73,9 @@ const (
 	CommandHelpSearch        = "help.search"
 	CommandLogsToggle        = "logs.toggle"
 	CommandChatToggle        = "chat.toggle"
+	CommandChatSources       = "chat.sources"
+	CommandChatRetry         = "chat.retry"
+	CommandChatStop          = "chat.stop"
 	CommandAccountSwitcher   = "account.switcher"
 	CommandAccountSignIn     = "account.sign_in"
 
@@ -177,6 +180,9 @@ var commandCatalog = map[string]struct{}{
 	CommandHelpSearch:        {},
 	CommandLogsToggle:        {},
 	CommandChatToggle:        {},
+	CommandChatSources:       {},
+	CommandChatRetry:         {},
+	CommandChatStop:          {},
 	CommandAccountSwitcher:   {},
 	CommandAccountSignIn:     {},
 
@@ -395,6 +401,10 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add(keyboardScopeGlobal, keyboardModeNormal, "B", CommandSidebarToggle)
 	add(keyboardScopeGlobal, keyboardModeNormal, "L", CommandLogsToggle)
 	add(keyboardScopeGlobal, keyboardModeNormal, "g", CommandChatToggle)
+	add("chat", keyboardModeNormal, "f9", CommandChatSources)
+	add("chat", keyboardModeNormal, "ctrl+o", CommandChatSources)
+	add("chat", keyboardModeNormal, "f10", CommandChatRetry)
+	add("chat", keyboardModeNormal, "f11", CommandChatStop)
 	add(keyboardScopeGlobal, keyboardModeNormal, "1", CommandTabTimeline)
 	add(keyboardScopeGlobal, keyboardModeNormal, "2", CommandTabContacts)
 	add(keyboardScopeGlobal, keyboardModeNormal, "3", CommandTabCalendar)
@@ -702,6 +712,12 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "z"
 	case CommandLogsToggle:
 		return "L"
+	case CommandChatSources:
+		return "f9"
+	case CommandChatRetry:
+		return "f10"
+	case CommandChatStop:
+		return "f11"
 	case CommandChatToggle:
 		return "g"
 	case CommandPaneLeft:

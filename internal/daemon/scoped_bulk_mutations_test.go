@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/herald-email/herald-mail-app/internal/backend"
@@ -167,15 +168,26 @@ func TestDaemonThreadSenderAndDraftMutationsAcceptSourceScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveDraftForAccount: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodDelete, "/v1/drafts/1?folder="+folder+"&source_id=personal-mail&account_id=personal", nil)
-	req.SetPathValue("uid", "1")
-	rr = httptest.NewRecorder()
-	if uid != 1 {
-		t.Fatalf("demo draft UID = %d, want deterministic first UID 1", uid)
+	// Both accounts allocate UIDs after their seeded mail. Only the scoped
+	// draft should be deleted, even when the other account has the same UID.
+	workUID, workFolder, err := mb.SaveDraftForAccount("work-mail", "to@example.test", "", "", "Scoped draft", "body")
+	if err != nil || uid == 0 || workUID != uid || workFolder != folder {
+		t.Fatalf("expected matching draft identities across accounts, got %s/%d and %s/%d: %v", folder, uid, workFolder, workUID, err)
 	}
+	if drafts, err := mb.SearchEmails(folder, "Scoped draft", false); err != nil || len(drafts) != 2 {
+		t.Fatalf("expected both drafts before delete, got %d: %v", len(drafts), err)
+	}
+	uidStr := strconv.FormatUint(uint64(uid), 10)
+	req = httptest.NewRequest(http.MethodDelete, "/v1/drafts/"+uidStr+"?folder="+folder+"&source_id=personal-mail&account_id=personal", nil)
+	req.SetPathValue("uid", uidStr)
+	rr = httptest.NewRecorder()
 	s.handleDeleteDraft(rr, req)
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("expected scoped delete draft to succeed, got %d: %s", rr.Code, rr.Body.String())
+	}
+	drafts, err := mb.SearchEmails(folder, "Scoped draft", false)
+	if err != nil || len(drafts) != 1 || drafts[0].SourceID != "work-mail" || drafts[0].UID != workUID {
+		t.Fatalf("expected only the matching work draft to remain, got %+v: %v", drafts, err)
 	}
 }
 

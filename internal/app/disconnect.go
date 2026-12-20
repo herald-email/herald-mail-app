@@ -53,8 +53,8 @@ func (m *Model) clearDisconnectedState() {
 	m.resetContactMemoryDossier()
 	m.cancelContactPreview()
 	m.contactFiles = newReaderAttachments()
-	m.contactSearch, m.contactSearchMode = "", ""
-	m.contactsList, m.contactsFiltered = nil, nil
+	m.contactsList = nil
+	m.clearContactSearch()
 	m.contactDetail, m.contactDetailEmails = nil, nil
 	m.contactPreviewEmail, m.contactPreviewBody = nil, nil
 	m.contactsIdx, m.contactDetailIdx, m.contactFocusPanel = 0, 0, 0

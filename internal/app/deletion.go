@@ -782,6 +782,7 @@ func isConnectionErrorStr(s string) bool {
 
 // cleanup cleans up resources
 func (m *Model) cleanup() {
+	m.finishChatRequest()
 	m.cancelContactPreview()
 	if m.citation != nil {
 		m.citation.cancel()

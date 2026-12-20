@@ -982,7 +982,27 @@ func (m *Model) contactsRightPanelSelectableRows(rightW, contentH int) []preview
 		return m.contactsInlinePreviewSelectableRows(rightInnerW, contentH)
 	}
 	if m.contactDetail == nil {
-		return selectableRowsFromRendered([]string{lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor()).Render("  Select a contact and press " + m.commandHelpKey("contacts", CommandContactsActivate))})
+		lines := []string{"Select a contact and press " + m.commandHelpKey("contacts", CommandContactsActivate)}
+		switch {
+		case m.contactSearchMode != "":
+			lines = []string{"Type ? first for semantic search.", "A later ? is literal."}
+			if len(m.contactsFiltered) == 0 {
+				lines = append([]string{"No matches. Edit the query or press Esc."}, lines...)
+			}
+		case len(m.contactsFiltered) == 0 && m.contactFilterMode != "":
+			lines = []string{
+				"No matching contacts.",
+				m.commandHelpKey("contacts", CommandBrowseBack) + " clears the filter.",
+				m.commandHelpKey("contacts", CommandHelpSearch) + " starts a new search.",
+			}
+		case len(m.contactsFiltered) == 0:
+			lines = nil
+		}
+		dim := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
+		for i, line := range lines {
+			lines[i] = dim.Render(truncateVisual("  "+line, rightInnerW))
+		}
+		return selectableRowsFromRendered(lines)
 	}
 	return m.contactsDetailSelectableRows(rightInnerW, max(3, contentH-2))
 }

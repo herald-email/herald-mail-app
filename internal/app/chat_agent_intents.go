@@ -327,6 +327,9 @@ func (m *Model) finishChatMatches() tea.Cmd {
 
 // Source details stay local and are never added to the provider's chat history.
 type chatSourceView struct {
+	ids      []string
+	claim    string
+	sourceID models.SourceID
 	text     string
 	index    int
 	source   mailCitation
@@ -341,29 +344,26 @@ func chatSourceList(ids []string) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *Model) lastChatClaim() string {
-	for i := len(m.chatMessages) - 1; i >= 0; i-- {
-		if m.chatMessages[i].Role == "assistant" {
-			return strings.TrimSpace(strings.TrimSuffix(m.chatMessages[i].Content, chatSourceList(m.chatCitations)))
-		}
-	}
-	return ""
-}
-
 func (m *Model) openChatSources() {
 	if len(m.chatCitations) == 0 {
 		return
 	}
-	m.chatSourceView = &chatSourceView{returnTo: m.chatAnchor}
+	// A follow-up can fail or finish while the user is inspecting evidence.
+	// Keep the claim, message IDs and account from the same successful turn.
+	claim := ""
+	if m.chatCitedTurn < len(m.chatMessages) {
+		claim = strings.TrimSpace(strings.TrimSuffix(m.chatMessages[m.chatCitedTurn].Content, chatSourceList(m.chatCitations)))
+	}
+	m.chatSourceView = &chatSourceView{ids: m.chatCitations, claim: claim, sourceID: m.chatSourceID, returnTo: m.chatAnchor}
 	m.selectChatSource(0)
 }
 
 func (m *Model) selectChatSource(index int) {
 	v := m.chatSourceView
-	v.index = min(max(0, index), len(m.chatCitations)-1)
-	ref := models.MessageRef{MessageID: m.chatCitations[v.index]}
-	if m.chatSourceID != backend.AllAccountsSourceID {
-		ref.SourceID = m.chatSourceID
+	v.index = min(max(0, index), len(v.ids)-1)
+	ref := models.MessageRef{MessageID: v.ids[v.index]}
+	if v.sourceID != backend.AllAccountsSourceID {
+		ref.SourceID = v.sourceID
 	}
 	v.source = m.resolveCitation(ref)
 	lines := []string{}
@@ -377,7 +377,7 @@ func (m *Model) selectChatSource(index int) {
 	} else {
 		lines = append(lines, "Not loaded · Locate to check")
 	}
-	lines = append(lines, v.source.label, "", "Claim", m.lastChatClaim())
+	lines = append(lines, v.source.label, "", "Claim", v.claim)
 	v.text = strings.Join(lines, "\n")
 	m.chatAnchor = &chatPosition{}
 	m.chatWrappedLines = nil

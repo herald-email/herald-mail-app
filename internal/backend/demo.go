@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/demo"
+	"github.com/herald-email/herald-mail-app/internal/imap"
 	"github.com/herald-email/herald-mail-app/internal/memory"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	rulesengine "github.com/herald-email/herald-mail-app/internal/rules"
@@ -48,7 +50,8 @@ type DemoBackend struct {
 	nextCleanupRuleID   int64
 	nextPromptID        int64
 	unsubscribedSenders map[string]bool
-	drafts              []*models.Draft
+	draftBodies         map[string]*models.EmailBody
+	draftAccount        AccountInfo
 	nextDraftUID        uint32
 }
 
@@ -59,6 +62,8 @@ var _ Backend = (*DemoBackend)(nil)
 func NewDemoBackend() *DemoBackend {
 	d := &DemoBackend{
 		emails:              seedDemoEmails(),
+		draftBodies:         make(map[string]*models.EmailBody),
+		draftAccount:        AccountInfo{Address: "demo@demo.local"},
 		rules:               seedDemoRules(),
 		cleanupRules:        seedDemoCleanupRules(),
 		classifications:     demo.Classifications(),
@@ -76,12 +81,16 @@ func NewDemoBackend() *DemoBackend {
 		nextCleanupRuleID:   100,
 		nextPromptID:        1,
 	}
+	for _, email := range d.emails {
+		d.nextDraftUID = max(d.nextDraftUID, email.UID)
+	}
 	return d
 }
 
 func NewScopedDemoBackend(info AccountInfo) *DemoBackend {
 	info = normalizeAccountInfo(info)
 	d := NewDemoBackend()
+	d.draftAccount = info
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, email := range d.emails {
@@ -234,11 +243,14 @@ func (d *DemoBackend) Load(folder string) {
 			Phase:      models.SyncPhaseSnapshotReady,
 			Message:    "Rendering demo data…",
 		})
+		d.mu.Lock()
+		count := len(d.emails)
+		d.mu.Unlock()
 		phases := []models.ProgressInfo{
 			{Phase: "connecting", Message: "Connecting to demo backend…"},
 			{Phase: "scanning", Message: "Scanning demo emails…", Current: 25, Total: 50},
 			{Phase: "scanning", Message: "Scanning demo emails…", Current: 50, Total: 50},
-			{Phase: "complete", Message: "Demo data loaded", ProcessedEmails: len(d.emails), NewEmails: len(d.emails)},
+			{Phase: "complete", Message: "Demo data loaded", ProcessedEmails: count, NewEmails: count},
 		}
 		for _, p := range phases {
 			time.Sleep(50 * time.Millisecond)
@@ -427,6 +439,14 @@ func (d *DemoBackend) GetEmailByRef(ref models.MessageRef) (*models.EmailData, e
 	return match, nil
 }
 
+// Callers hold d.mu. Return a copy so reader edits cannot mutate a saved draft.
+func (d *DemoBackend) demoBodyLocked(messageID string) (*models.EmailBody, bool) {
+	if body := d.draftBodies[messageID]; body != nil {
+		return cloneEmailBody(body), true
+	}
+	return demo.BodyByMessageID(messageID)
+}
+
 // FetchEmailBody returns a synthetic email body.
 func (d *DemoBackend) FetchEmailBody(folder string, uid uint32) (*models.EmailBody, error) {
 	d.mu.Lock()
@@ -434,7 +454,7 @@ func (d *DemoBackend) FetchEmailBody(folder string, uid uint32) (*models.EmailBo
 
 	for _, e := range d.emails {
 		if e.UID == uid && (folder == "" || folder == e.Folder) {
-			if body, ok := demo.BodyByUID(uid); ok {
+			if body, ok := d.demoBodyLocked(e.MessageID); ok {
 				d.bodyCache[e.MessageID] = body.TextPlain
 				return body, nil
 			}
@@ -443,9 +463,11 @@ func (d *DemoBackend) FetchEmailBody(folder string, uid uint32) (*models.EmailBo
 	return &models.EmailBody{TextPlain: "(Demo body unavailable)"}, nil
 }
 
-// SaveAttachment is a no-op in demo mode.
+// ErrDemoAttachmentSave distinguishes a simulated save from a write to disk.
+var ErrDemoAttachmentSave = errors.New("demo attachment save simulated")
+
 func (d *DemoBackend) SaveAttachment(attachment *models.Attachment, destPath string) error {
-	return nil
+	return ErrDemoAttachmentSave
 }
 
 // DeleteSenderEmails removes all emails from a sender.
@@ -538,7 +560,7 @@ func (d *DemoBackend) MoveEmail(messageID, fromFolder, toFolder string) error {
 // The seeded demo historically treats INBOX as an aggregate. Preserve that
 // tutorial behavior for untouched rows, but respect explicit user moves.
 func (d *DemoBackend) demoEmailInFolder(email *models.EmailData, folder string) bool {
-	return folder == "" || email.Folder == folder || (folder == "INBOX" && !d.movedIDs[email.MessageID])
+	return folder == "" || email.Folder == folder || (folder == "INBOX" && !d.movedIDs[email.MessageID] && d.draftBodies[email.MessageID] == nil)
 }
 
 // ListFolders returns a fixed folder list derived from demo emails.
@@ -667,7 +689,7 @@ func (d *DemoBackend) SearchEmails(folder, query string, bodySearch bool) ([]*mo
 		}
 		bodyText := ""
 		if bodySearch {
-			if body, ok := demo.BodyByMessageID(e.MessageID); ok {
+			if body, ok := d.demoBodyLocked(e.MessageID); ok {
 				bodyText = body.TextPlain
 			}
 		}
@@ -844,7 +866,7 @@ func (d *DemoBackend) GetBodyText(messageID string) (string, error) {
 	if body := d.bodyCache[messageID]; body != "" {
 		return body, nil
 	}
-	if body, ok := demo.BodyByMessageID(messageID); ok {
+	if body, ok := d.demoBodyLocked(messageID); ok {
 		return body.TextPlain, nil
 	}
 	return "", nil
@@ -855,7 +877,7 @@ func (d *DemoBackend) FetchAndCacheBody(messageID string) (*models.EmailBody, er
 	defer d.mu.Unlock()
 	for _, e := range d.emails {
 		if e.MessageID == messageID {
-			if body, ok := demo.BodyByMessageID(messageID); ok {
+			if body, ok := d.demoBodyLocked(messageID); ok {
 				d.bodyCache[messageID] = body.TextPlain
 				return body, nil
 			}
@@ -1493,14 +1515,18 @@ func (d *DemoBackend) ForwardEmailWithOptions(_ string, _ models.ForwardEmailOpt
 }
 
 func (d *DemoBackend) ListAttachments(messageID string) ([]models.Attachment, error) {
-	if body, ok := demo.BodyByMessageID(messageID); ok {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if body, ok := d.demoBodyLocked(messageID); ok {
 		return body.Attachments, nil
 	}
 	return nil, nil
 }
 
 func (d *DemoBackend) GetAttachment(messageID, partPath string) (*models.Attachment, error) {
-	if body, ok := demo.BodyByMessageID(messageID); ok {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if body, ok := d.demoBodyLocked(messageID); ok {
 		for _, attachment := range body.Attachments {
 			if attachment.PartPath == partPath || attachment.Filename == partPath {
 				att := attachment
@@ -1514,62 +1540,71 @@ func (d *DemoBackend) GetAttachment(messageID, partPath string) (*models.Attachm
 // --- Drafts ---
 
 func (d *DemoBackend) SaveDraft(to, cc, bcc, subject, body string) (uint32, string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.nextDraftUID++
-	draft := &models.Draft{
-		UID:     d.nextDraftUID,
-		Folder:  "Drafts",
-		To:      to,
-		CC:      cc,
-		BCC:     bcc,
-		Subject: subject,
-		Body:    body,
-		Date:    time.Now(),
-	}
-	d.drafts = append(d.drafts, draft)
-	return draft.UID, draft.Folder, nil
+	return d.storeDraft(&models.EmailBody{From: d.draftAccount.Address, To: to, CC: cc, BCC: bcc, Subject: subject, TextPlain: body}, len(body))
 }
 
 func (d *DemoBackend) SaveRawDraft(raw []byte) (uint32, string, error) {
+	body, err := imap.ParseMIMEBody(raw)
+	if err != nil {
+		return 0, "", err
+	}
+	return d.storeDraft(body, len(raw))
+}
+
+// Use the same rows as the folder, reader and search. Session drafts never
+// mutate demo fixtures or write MIME, attachments or metadata to disk.
+func (d *DemoBackend) storeDraft(body *models.EmailBody, size int) (uint32, string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.nextDraftUID++
-	draft := &models.Draft{
-		UID:     d.nextDraftUID,
-		Folder:  "Drafts",
-		Subject: "Preserved MIME draft",
-		Body:    string(raw),
-		Date:    time.Now(),
+	body.MessageID = fmt.Sprintf("demo-session-draft-%s-%d@demo.local", d.draftAccount.SourceID, d.nextDraftUID)
+	email := &models.EmailData{
+		SourceID: d.draftAccount.SourceID, AccountID: d.draftAccount.AccountID,
+		MessageID: body.MessageID, UID: d.nextDraftUID, Folder: "Drafts",
+		Sender: body.From, Subject: body.Subject, Date: time.Now(), Size: size,
+		IsDraft: true, IsRead: true, HasAttachments: len(body.Attachments) > 0,
+		InReplyTo: body.InReplyTo, References: body.References,
 	}
-	d.drafts = append(d.drafts, draft)
-	return draft.UID, draft.Folder, nil
+	email.LocalID = email.MessageRef().LocalID
+	d.draftBodies[email.MessageID] = body
+	d.emails = append(d.emails, email)
+	return email.UID, email.Folder, nil
 }
 
 func (d *DemoBackend) ListDrafts() ([]*models.Draft, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := make([]*models.Draft, len(d.drafts))
-	copy(out, d.drafts)
+	var out []*models.Draft
+	for _, email := range d.emails {
+		body := d.draftBodies[email.MessageID]
+		if body == nil || d.deletedIDs[email.MessageID] || email.Folder != "Drafts" {
+			continue
+		}
+		out = append(out, &models.Draft{
+			UID: email.UID, Folder: email.Folder, Date: email.Date,
+			To: body.To, CC: body.CC, BCC: body.BCC,
+			Subject: body.Subject, Body: body.TextPlain,
+		})
+	}
 	return out, nil
 }
 
 func (d *DemoBackend) DeleteDraft(uid uint32, folder string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, email := range d.emails {
-		if email != nil && email.UID == uid && (folder == "" || email.Folder == folder) {
-			d.deletedIDs[email.MessageID] = true
-			return nil
+	for i, email := range d.emails {
+		if email != nil && email.IsDraft && email.UID == uid && (folder == "" || email.Folder == folder) {
+			if d.draftBodies[email.MessageID] != nil {
+				delete(d.draftBodies, email.MessageID)
+				delete(d.bodyCache, email.MessageID)
+				d.emails = append(d.emails[:i], d.emails[i+1:]...)
+			} else {
+				d.deletedIDs[email.MessageID] = true
+			}
+			break
 		}
 	}
-	for i, dr := range d.drafts {
-		if dr.UID == uid {
-			d.drafts = append(d.drafts[:i], d.drafts[i+1:]...)
-			return nil
-		}
-	}
-	return nil // not found is not an error
+	return nil
 }
 
 func (d *DemoBackend) SendDraft(uid uint32, folder string) error {

@@ -93,3 +93,39 @@ func TestDemoBackend_SaveDraft_WithBCC(t *testing.T) {
 		t.Fatalf("expected BCC=bcc@e.com, got %q", drafts[0].BCC)
 	}
 }
+
+func TestDemoSessionDraftVisibilityAndCleanup(t *testing.T) {
+	info := AccountInfo{SourceID: "work-mail", AccountID: "work", Address: "reader@example.test"}
+	b := NewScopedDemoBackend(info)
+	fixed, _ := b.GetTimelineEmails("Drafts")
+	inbox, _ := b.GetTimelineEmails("INBOX")
+	uid, folder, err := b.SaveDraft("friend@example.test", "", "", "Forward review", "private-session-note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := b.GetTimelineEmails(folder)
+	if err != nil || len(rows) != len(fixed)+1 || rows[0].UID != uid || rows[0].SourceID != info.SourceID || rows[0].AccountID != info.AccountID || !rows[0].IsDraft {
+		t.Fatalf("new draft missing or unscoped: %+v %v", rows, err)
+	}
+	if got, _ := b.GetTimelineEmails("INBOX"); len(got) != len(inbox) {
+		t.Error("session draft leaked into tutorial Inbox")
+	}
+	if got, _ := b.SearchEmails(folder, "private-session-note", true); len(got) != 1 {
+		t.Error("draft body search failed")
+	}
+	if got, _ := NewDemoBackend().GetTimelineEmails(folder); len(got) != len(fixed) {
+		t.Error("session draft persisted across demo sessions")
+	}
+	if err := b.DeleteDraft(uid, folder); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := b.GetTimelineEmails(folder); len(got) != len(fixed) || got[0].MessageID != fixed[0].MessageID {
+		t.Error("wrong draft deleted")
+	}
+	if got, _ := b.ListDrafts(); len(got) != 0 {
+		t.Error("stale draft in ListDrafts")
+	}
+	if got, _ := b.FetchAndCacheBody(rows[0].MessageID); got != nil {
+		t.Error("stale deleted body")
+	}
+}

@@ -189,6 +189,7 @@ type Settings struct {
 	firstRunCustomizePreferences  bool
 	panelSection                  settingsPanelSection
 	panelMenuChoice               string
+	panelMenuFilter               string
 	panelStatus                   string
 	layoutPrefs                   config.LayoutPreferences
 	savedLayoutPrefs              config.LayoutPreferences
@@ -2521,23 +2522,8 @@ func (s *Settings) layoutGroup() *huh.Group {
 }
 
 func (s *Settings) buildPanelMenuForm() {
-	menu := huh.NewSelect[string]().
-		Title("Settings").
-		Description(strings.TrimSpace(s.panelStatus)).
-		Options(
-			huh.NewOption("Accounts", string(settingsPanelSectionAccounts)),
-			huh.NewOption("AI", string(settingsPanelSectionAI)),
-			huh.NewOption("Sync & Cleanup", string(settingsPanelSectionSync)),
-			huh.NewOption("Memories", string(settingsPanelSectionMemories)),
-			huh.NewOption("Calendar", string(settingsPanelSectionCalendar)),
-			huh.NewOption("Keyboard", string(settingsPanelSectionKeyboard)),
-			huh.NewOption("Theme Selection", string(settingsPanelSectionThemeSelection)),
-			huh.NewOption("Theme Editor", string(settingsPanelSectionThemeEditor)),
-			huh.NewOption("Signature", string(settingsPanelSectionSign)),
-			huh.NewOption("Layout", string(settingsPanelSectionLayout)),
-		).
-		Value(&s.panelMenuChoice)
-	s.panelLists = []*huh.Select[string]{menu}
+	menu := s.newSettingsMenu()
+	s.panelLists = []*huh.Select[string]{menu.Select}
 	s.form = huh.NewForm(huh.NewGroup(menu)).
 		WithTheme(huh.ThemeFunc(s.settingsFormTheme)).
 		WithShowHelp(true).
@@ -2555,9 +2541,9 @@ func (s *Settings) buildPanelMenuForm() {
 
 func (s *Settings) buildAccountsListForm() {
 	options := s.accountListOptions()
-	if !accountListHasOption(options, s.accountsMenuChoice) && len(options) > 0 {
+	if !settingsListHasOption(options, s.accountsMenuChoice) && len(options) > 0 {
 		s.accountsMenuChoice = settingsAccountEditAddMail
-		if !accountListHasOption(options, s.accountsMenuChoice) {
+		if !settingsListHasOption(options, s.accountsMenuChoice) {
 			s.accountsMenuChoice = options[0].Value
 		}
 	}
@@ -2586,7 +2572,7 @@ func (s *Settings) buildAccountsListForm() {
 	s.prepareFormForView()
 }
 
-func accountListHasOption(options []huh.Option[string], value string) bool {
+func settingsListHasOption(options []huh.Option[string], value string) bool {
 	for _, option := range options {
 		if option.Value == value {
 			return true
@@ -3659,7 +3645,17 @@ func (s *Settings) keyHints() string {
 
 	escHelp := s.focusedFieldEscHelp()
 	if s.panelSection == settingsPanelSectionMenu {
+		if menu, ok := s.form.GetFocusedField().(*settingsMenu); ok {
+			if menu.matches == 0 {
+				return "type: edit filter  │  esc: clear filter"
+			}
+			if menu.matches == 1 && !menu.editing {
+				return "enter: open  │  /: edit filter  │  esc: clear filter"
+			}
+		}
 		switch escHelp {
+		case "apply filter":
+			return "type: filter  │  enter: open  │  esc: apply filter"
 		case "exit filter":
 			return "type: filter  │  esc: exit filter  │  enter: open category"
 		case "clear filter":
@@ -3720,6 +3716,7 @@ func (s *Settings) returnToPanelMenu() tea.Cmd {
 	next.width = s.width
 	next.height = s.height
 	next.panelMenuChoice = choice
+	next.panelMenuFilter = s.panelMenuFilter
 	next.panelStatus = ""
 	*s = *next
 	// Form fields and callbacks must bind to the active instance, not next.
@@ -3741,10 +3738,11 @@ func (s *Settings) returnToAccountsList() tea.Cmd {
 	next.height = s.height
 	next.panelSection = settingsPanelSectionAccounts
 	next.panelMenuChoice = string(settingsPanelSectionAccounts)
+	next.panelMenuFilter = s.panelMenuFilter
 	next.accountsMenuChoice = s.accountsMenuChoice
-	if !accountListHasOption(next.accountListOptions(), next.accountsMenuChoice) {
+	if !settingsListHasOption(next.accountListOptions(), next.accountsMenuChoice) {
 		next.accountsMenuChoice = settingsAccountEditAddMail
-		if !accountListHasOption(next.accountListOptions(), next.accountsMenuChoice) {
+		if !settingsListHasOption(next.accountListOptions(), next.accountsMenuChoice) {
 			for _, option := range next.accountListOptions() {
 				next.accountsMenuChoice = option.Value
 				break
@@ -4026,10 +4024,16 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMenu {
+			menu := s.form.GetFocusedField().(*settingsMenu)
+			s.panelMenuFilter = menu.input.Value()
 			s.panelSection = settingsPanelSection(s.panelMenuChoice)
 			s.panelStatus = ""
 			s.saveButton = true
 			s.buildForm()
+			if s.panelSection == settingsPanelSectionLayout && menu.layoutField == 1 {
+				// Move focus only, without choosing or changing a preference.
+				s.form.NextField()
+			}
 			return s, tea.Batch(cmd, s.form.Init())
 		}
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAccounts {
@@ -4181,6 +4185,9 @@ func (s *Settings) renderPanel() string {
 	// Render their natural height and keep just movement next to the list.
 	if s.panelSection == settingsPanelSectionMenu || s.panelSection == settingsPanelSectionAccounts {
 		list := s.form.GetFocusedField().View()
+		if menu, ok := s.form.GetFocusedField().(*settingsMenu); ok && menu.matches <= 1 {
+			return s.renderPanelBox(list)
+		}
 		movement := defaultTheme.Chrome.FormHelp.Style().Render("↑ up • ↓ down")
 		return s.renderPanelBox(strings.Join([]string{list, s.panelDivider(), movement}, "\n"))
 	}

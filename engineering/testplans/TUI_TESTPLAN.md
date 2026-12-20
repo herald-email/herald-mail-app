@@ -3225,3 +3225,11 @@ Use demo mail and isolated fixtures to check whether the focused controls make t
 - [x] With Default and a custom profile at 80×18 and 80×24, focus the Step 3 reader and expand attachments. Verify Help, Close, full view and the file toggle remain visible and work. Check F7 Help, F11 files, selection and Save. Move must keep its own controls while modifiers are held.
 - [x] Filter Contacts and open both Northstar recent messages. Compare identity, date, zone and file count with Timeline. Inspect attachments and cancel Save without writing a file. Return to the same person, recent row, scroll and query after Help, resizing and workspace switches.
 - [x] Open Packet Press from /unsubscribe at 120×40 and 80×18. Confirm the receiving account, sender, list or unknown scope, method and destination domain are visible without private URL parameters. Check known, unknown, mailto and unavailable fixtures. Search Help for why, cancel each layer and verify no request. Distinguish hiding mail from leaving a list.
+
+## TC-UI-Recovery — Forward drafts, filtered lists and Chat recovery
+
+Use a disposable demo, the virtual mail lab and a controlled Chat runner. Confirm keystrokes act on the visible task and keep drafts safe through errors, Help and resizing.
+
+- [x] Forward Step 3, type x in text fields and exclude only the marked file from the attachment list. Verify the kept count and recipient before saving. Reopen from Drafts and compare sender identity, recipient, body and remaining CSV. Distinguish demo session persistence and simulated file saves from the virtual mail lab.
+- [x] In Contacts at 80×18 and 80×24 try /ZZZXX, /?cloud and /Park?. Show mode, query and count before and after Help. Empty results have no stale actions. Esc clears the filter. In Settings find spacing, compact, attachments and show files by name, reach the correct Layout control, and recover from zero matches.
+- [x] After a cited answer, keep an unfinished question while opening Sources and returning. Check the active profile and an alternative key. Reserve local commands when evidence is unavailable. With a spy runner, fail a follow-up, reopen earlier evidence, preview Retry, cancel and submit it deliberately. Stop once without closing the drawer. Preserve the sharing notice, scope units, original draft and no-queue behavior across Help, resizing and recovery.

@@ -2370,6 +2370,8 @@ func (m *Model) openTimelineDraftCompose(email *models.EmailData, body *models.E
 	m.composeBCC.SetValue(body.BCC)
 	m.composeSubject.SetValue(subject)
 	m.composeBody.SetValue(body.TextPlain)
+	// Keep the editable note visible above the quoted message on resume.
+	m.composeBody.MoveToBegin()
 	m.composeAttachments = nil
 	for _, att := range body.Attachments {
 		m.composeAttachments = append(m.composeAttachments, models.ComposeAttachment{Filename: att.Filename, Size: int64(att.Size), Data: append([]byte{}, att.Data...)})
@@ -2398,6 +2400,9 @@ func (m *Model) openTimelineDraftCompose(email *models.EmailData, body *models.E
 	m.composeSubject.Blur()
 	m.composeBody.Focus()
 	m.resetFieldKeyMode()
+	if m.windowWidth > 0 {
+		m.updateTableDimensions(m.windowWidth, m.windowHeight)
+	}
 }
 
 func (m *Model) startTimelineForward(email *models.EmailData) tea.Cmd {

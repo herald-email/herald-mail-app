@@ -361,8 +361,11 @@ func (m *Model) renderShortcutHelpPanel() string {
 	if m.activeTab == tabCompose {
 		scroll = "/ search   ·   Esc back to Compose"
 	}
-	if m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil {
-		scroll = "/ search   ·   Esc back to Chat Sources"
+	if m.showChat && m.focusedPanel == panelChat {
+		scroll = "/ search   ·   Esc back to Chat"
+		if m.chatSourceView != nil {
+			scroll += " Sources"
+		}
 	}
 	if parent := m.dialogBelowHelp(); parent != dialogNone {
 		scroll = "/ search   ·   Esc back to " + string(parent)
@@ -742,6 +745,10 @@ func (m *Model) helpReturnRoute(inbox string) string {
 		return closeHelp + "Use Esc to leave Compose. If asked, choose k to keep the draft or Esc to continue editing."
 	case m.activeTab == tabContacts && m.contactPreviewEmail != nil:
 		return closeHelp + "Then press " + m.commandHelpKey("contacts", CommandBrowseBack) + " to return to the same recent email."
+	case m.activeTab == tabContacts && m.contactSearchMode != "":
+		return closeHelp + "Press Esc again to clear the search."
+	case m.activeTab == tabContacts && m.contactFilterMode != "" && m.contactDetail == nil:
+		return closeHelp + "Then press " + m.commandHelpKey("contacts", CommandBrowseBack) + " to clear the filter."
 	case m.activeTab == tabTimeline && m.timeline.fullScreen:
 		key := m.commandHelpKey("timeline", CommandPreviewFullScreen)
 		if key == "" {
@@ -789,6 +796,12 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	// The parent dialog captures shortcuts until cancelled. Do not advertise
 	// tab switching or other workspace commands while it is open.
 	switch m.dialogBelowHelp() {
+	case dialogChatReview:
+		return []shortcutHelpSection{{"Chat question", []shortcutHelpEntry{
+			{"Enter", "send the displayed question with the shown scope"},
+			{"Esc", "cancel and return to the Chat draft"},
+			{"↑/↓ · PgUp/PgDn", "scroll the question · Home/End jump"},
+		}}}
 	case dialogUnsubscribe:
 		return m.unsubscribeHelp()
 	case dialogCitation:
@@ -849,17 +862,13 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 			{"q", "request exit when help is closed"},
 		}})
 	case m.focusedPanel == panelChat && m.showChat:
-		sections = append(sections, shortcutHelpSection{"Chat", []shortcutHelpEntry{
-			{"Enter", "send when ready, drafts are never queued"},
-			{"/matches", "view Timeline matches proposed by the last reply"},
-			{"/sources", "inspect cited message IDs and locally known senders and dates"},
-			{"Up / Down", "scroll the chat transcript by one line"},
-			{"PgUp / PgDn", "scroll the chat transcript by one page"},
-			{"Home / End", "jump to the oldest or newest chat transcript line"},
-			{"/clear / /clean", "reset the chat conversation"},
-			{"Esc", "close the chat drawer"},
-			{"Tab / Shift+Tab", "move focus between visible panels"},
-		}})
+		// Browse keys insert literal text here. Keep the global shortcuts
+		// searchable without advertising them as actions in the editor.
+		chat := m.chatShortcutHelpSection()
+		if m.helpSearch == "" {
+			return []shortcutHelpSection{chat}
+		}
+		sections = append(sections, chat)
 	case m.activeTab == tabCompose:
 		if m.composeAIReviewActive() {
 			return []shortcutHelpSection{m.composeShortcutHelpSection()}
@@ -916,6 +925,39 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		sections = append(sections, m.defaultLegacyShortcutHelpSection())
 	}
 	return sections
+}
+
+func (m *Model) chatShortcutHelpSection() shortcutHelpSection {
+	entries := []shortcutHelpEntry{
+		{"Esc", "close the chat drawer and let a running request finish"},
+		{"Tab / Shift+Tab", "move focus between visible panels"},
+	}
+	if m.chatAgent == nil {
+		entries[0].Desc = "close the chat drawer"
+		entries = append(entries, shortcutHelpEntry{m.commandHelpKey(keyboardScopeGlobal, CommandAppSettings), "after closing Chat, open Settings and choose AI"})
+		return shortcutHelpSection{"Chat", entries}
+	}
+	sources := m.chatActionKey(CommandChatSources)
+	if alternate, ok := m.scopedCommand("chat", "ctrl+o"); ok && alternate == CommandChatSources && sources != "Ctrl+O" {
+		sources += " / Ctrl+O"
+	}
+	send := "send when ready, drafts are never queued"
+	if m.chatWaiting {
+		send = "keep editing while Chat works · drafts are never queued"
+	}
+	return shortcutHelpSection{"Chat", append([]shortcutHelpEntry{
+		{"Enter", send},
+		{sources, "open Sources without changing your draft"},
+		{m.chatActionKey(CommandChatRetry), "review a failed or stopped question before retrying"},
+		{m.chatActionKey(CommandChatStop), "stop the running request and keep the draft"},
+		{"/sources", "inspect cited mail locally · type commands on their own line"},
+		{"/matches", "view Timeline matches proposed by the last reply"},
+		{"/retry / /stop", "review the last failure or stop a running request"},
+		{"/clear / /clean", "reset the chat conversation"},
+		{"Up / Down", "scroll the chat transcript by one line"},
+		{"PgUp / PgDn", "scroll the chat transcript by one page"},
+		{"Home / End", "jump to the oldest or newest chat transcript line"},
+	}, entries...)}
 }
 
 func (m *Model) sourceShortcutHelp(reader bool) []shortcutHelpSection {
@@ -1001,13 +1043,24 @@ func (m *Model) composeShortcutHelpSection() shortcutHelpSection {
 		entries = append(entries, shortcutHelpEntry{"Ctrl+O", "cycle preservation mode for the original reply or forward context"})
 		entries = append(entries, shortcutHelpEntry{"j / k", "scroll the focused original-message context"})
 		if m.hasForwardedAttachments() {
-			entries = append(entries, shortcutHelpEntry{"x", "toggle whether the selected forwarded attachment is included"})
+			if m.composeField == composeFieldForwardedAttachments {
+				entries = append(entries, shortcutHelpEntry{"↑ / ↓", "choose a forwarded file"}, shortcutHelpEntry{"x", "exclude or restore only the selected file"})
+			} else {
+				entries = append(entries, shortcutHelpEntry{"Tab", "move through fields to review forwarded files"})
+			}
 		}
 	}
 	return shortcutHelpSection{"Compose", entries}
 }
 
 func (m *Model) contactsShortcutHelpSection() shortcutHelpSection {
+	if m.contactSearchMode != "" {
+		return shortcutHelpSection{"Contacts Search", []shortcutHelpEntry{
+			{"?", "first for semantic search, literal anywhere else"},
+			{"Enter", "apply the filter"},
+			{"Esc", "clear the search and show all contacts"},
+		}}
+	}
 	if m.contactPreviewEmail != nil {
 		entries := []shortcutHelpEntry{
 			{"Mouse drag", "select visible header, address, and body text"},
@@ -1031,6 +1084,14 @@ func (m *Model) contactsShortcutHelpSection() shortcutHelpSection {
 			}
 		}
 		return shortcutHelpSection{"Contacts Preview", entries}
+	}
+	if len(m.contactsFiltered) == 0 && m.contactDetail == nil {
+		entries := []shortcutHelpEntry{}
+		if m.contactFilterMode != "" {
+			entries = append(entries, m.commandHelpEntry("contacts", CommandBrowseBack, "clear filter and show all contacts"))
+		}
+		entries = append(entries, m.commandHelpEntry("contacts", CommandHelpSearch, "start a new search, type ? first for semantic search"))
+		return shortcutHelpSection{"Contacts", entries}
 	}
 	next := shortcutHelpEntry{m.contactsPaneKeys(CommandPaneNext, keyDisplayHelp), "switch between the list and recent emails after opening a contact"}
 	prev := shortcutHelpEntry{m.contactsPaneKeys(CommandPanePrev, keyDisplayHelp), "switch panes in reverse"}

@@ -642,7 +642,7 @@ The TUI tracks per-source sync failures separately from cached mailbox availabil
 
 ## Draft update capability
 
-Draft saves should retain one logical provider draft across revisions. Gmail can update its draft resource while other providers may require append followed by deletion of the prior copy.
+Draft saves should retain one logical provider draft across revisions. Gmail can update its draft resource while other providers may require append followed by deletion of the prior copy. The demo keeps parsed MIME bodies and matching Drafts rows in memory for the current backend session.
 
 - [x] Add an optional account-scoped raw draft update capability; unsupported providers keep replacement saves, and errors must never silently trigger a new draft.
 - [x] Preserve provider draft identity when Gmail replaces the contained message and returns a new message UID.

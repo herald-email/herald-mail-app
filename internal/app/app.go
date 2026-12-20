@@ -810,6 +810,11 @@ type Model struct {
 	chatMatchReturn  *chatMatchOrigin
 	chatTools        string
 	chatCitations    []string
+	chatCitedTurn    int
+	chatRequest      *agent.ChatInput // Exact input for a running or retryable request.
+	chatCancel       context.CancelFunc
+	chatReview       *chatQuestionReview
+	chatNotice       string
 	chatSourceView   *chatSourceView
 	chatSourceID     models.SourceID
 	citation         *citationReader
@@ -983,16 +988,18 @@ type Model struct {
 	// Dry-run mode — log rule/cleanup actions without executing destructive ones
 	dryRun bool
 	// Contacts tab
-	contactsList        []models.ContactData
-	contactsFiltered    []models.ContactData
-	contactsIdx         int
-	contactSearch       string
-	contactSearchMode   string // "" | "keyword" | "semantic"
-	contactDetail       *models.ContactData
-	contactDetailEmails []*models.EmailData
-	contactDetailNotice string
-	contactDetailIdx    int
-	contactFocusPanel   int // 0 = list, 1 = detail
+	contactsList           []models.ContactData
+	contactsFiltered       []models.ContactData
+	contactsIdx            int
+	contactSearch          string
+	contactSearchMode      string // nonempty only while typing
+	contactFilterMode      string // keyword or semantic after Enter
+	contactKeywordFallback bool
+	contactDetail          *models.ContactData
+	contactDetailEmails    []*models.EmailData
+	contactDetailNotice    string
+	contactDetailIdx       int
+	contactFocusPanel      int // 0 = list, 1 = detail
 
 	contactMemoryDossier        memory.Dossier
 	contactCompanyMemoryDossier memory.Dossier
@@ -2172,7 +2179,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	// Scrolling a source over a hidden Chat drawer is still a Chat action.
-	if m.chatResize == chatHiddenByResize && m.citation == nil {
+	if m.chatResize == chatHiddenByResize && m.topDialog() == dialogNone {
 		m.noteHiddenChatInteraction(msg)
 	}
 	if _, ok := msg.(transientStatusTickMsg); ok {
@@ -2652,6 +2659,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			files.attachmentSaveInput, cmd = files.attachmentSaveInput.Update(msg)
 			return m, cmd
+		}
+		if m.activeTab == tabContacts && m.contactSearchMode != "" && !m.showSettings && !m.showLogs && !(m.showChat && m.focusedPanel == panelChat) {
+			m.appendContactSearch(msg.Content)
+			return m, nil
 		}
 		if m.activeTab == tabMemories && m.memories.searchMode && !m.showSettings && !(m.showChat && m.focusedPanel == panelChat) {
 			return m, m.appendMemoriesSearch(msg.Content)
@@ -3262,13 +3273,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case AttachmentSavedMsg:
 		status := fmt.Sprintf("Saved: %s", msg.Path)
-		if msg.Err != nil {
+		if msg.Err == backend.ErrDemoAttachmentSave {
+			status = demoAttachmentSaveNotice
+		} else if msg.Err != nil {
 			status = fmt.Sprintf("Save failed: %v", msg.Err)
 		}
 		if msg.Contacts {
 			m.contactStatusMessage = status
 		} else {
-			m.composeStatus = status
+			m.statusMessage = status
 		}
 		return m, nil
 
@@ -3359,10 +3372,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastDraftFolder = msg.Folder
 			m.lastDraftSourceID = msg.SourceID
 			m.lastDraftReplaceable = true
-			m.statusMessage = "Draft saved"
+			m.statusMessage = "Draft saved · resume in " + mailHeaderText(msg.Folder)
+			if m.sessionOnlyDraft(msg.SourceID) {
+				m.statusMessage += " · demo session only"
+			}
 			if msg.ReplaceUID != 0 && (msg.ReplaceUID != msg.UID || msg.ReplaceFolder != msg.Folder || msg.ReplaceSourceID != msg.SourceID) {
 				m.draftCleanupInFlight = true
 				draftCmds = append(draftCmds, m.deleteDraftForSourceCmd(msg.ReplaceSourceID, msg.ReplaceUID, msg.ReplaceFolder))
+			} else if m.sessionOnlyDraft(msg.SourceID) && m.activeTab == tabTimeline && m.currentFolder == msg.Folder {
+				draftCmds = append(draftCmds, m.loadTimelineEmails())
 			}
 		}
 		if sendPending && msg.Err == nil {
@@ -3385,6 +3403,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.UID != 0 {
 				m.pendingDraftDeletes = append(m.pendingDraftDeletes, msg)
 			}
+		} else if m.sessionOnlyDraft(msg.SourceID) && m.activeTab == tabTimeline && m.currentFolder == msg.Folder {
+			return m, m.loadTimelineEmails()
 		}
 		return m, nil
 
@@ -3643,8 +3663,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		defer m.syncChatTimelineHeight()
-		m.chatWaiting = false
-		m.chatStartedAt = time.Time{}
+		m.finishChatRequest()
+		m.chatNotice = ""
 		composeWasActive := m.activeTab == tabCompose
 		content := chatAgentAssistantContent(msg.Result, msg.Err)
 		timing := chatMessageTiming{}
@@ -3666,11 +3686,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.chatAnchor = &chatPosition{message: len(m.chatMessages) - 1}
 		}
 		m.chatProposal = nil
-		m.chatCitations = nil
 		notifyCmd := m.notifyChatResultCmd(content, msg.Err)
 		if msg.Err != nil {
 			return m, notifyCmd
 		}
+		m.chatRequest = nil
+		m.chatCitations = nil
+		m.chatCitedTurn = len(m.chatMessages) - 1
+		m.chatSourceID = m.activeSourceID
 		m.applyChatAgentComposeIntent(msg.Result.Compose, composeWasActive)
 		// A delayed result may arrive after the user has left Chat.
 		// Only the explicit /matches action can change the active view.
@@ -3832,8 +3855,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ContactsLoadedMsg:
 		m.contactsList = msg.Contacts
 		// A refresh may complete after a filter or detail has been opened.
-		// Preserve that snapshot until the user returns to the unfiltered list.
-		if m.contactSearchMode != "" {
+		// Keep an open selection stable, but allow the first load to supply
+		// matches to a filter confirmed before contacts arrived.
+		if m.contactSearchMode != "" || (m.contactFilterMode != "" && len(m.contactsFiltered) == 0 && m.contactDetail == nil) {
 			m.applyContactSearch()
 			return m, nil
 		}
@@ -3919,6 +3943,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		var cmd tea.Cmd
+		if _, pasted := msg.(tea.PasteMsg); pasted {
+			m.chatNotice = ""
+		}
 		m.chatInput, cmd = m.chatInput.Update(msg)
 		cmds = append(cmds, cmd)
 		return m, tea.Batch(cmds...)
@@ -4025,6 +4052,8 @@ func (m *Model) View() tea.View {
 		return m.buildView(m.renderProblemReportOverlayView())
 	case dialogCitation:
 		return m.buildView(m.renderCitation())
+	case dialogChatReview:
+		return m.buildView(m.renderChatQuestionReview())
 	case dialogUnsubscribe:
 		return m.buildView(m.renderUnsubscribeReview())
 	case dialogPrint:
@@ -4100,6 +4129,15 @@ func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.handleReaderAttachmentSave(msg)
 	}
 
+	// Chat actions must win over legacy workspace function keys. Printable
+	// input stays in the editor, even with a custom browse profile.
+	if m.showChat && m.focusedPanel == panelChat && m.chatSourceView == nil && !m.showLogs {
+		if command, ok := m.scopedCommand("chat", shortcutKey(msg)); ok && (msg.Text == "" || msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModSuper) != 0) {
+			m.handleChatAction(command)
+			m.syncChatTimelineHeight()
+			return m, nil
+		}
+	}
 	if model, cmd, handled := m.handleGlobalCommandKey(msg); handled {
 		return model, cmd
 	}

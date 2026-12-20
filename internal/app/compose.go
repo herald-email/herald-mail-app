@@ -250,15 +250,16 @@ func (m *Model) composeAIReviewExtraRows() int {
 	return 12
 }
 
-// The full review needs at least 29 rows with bordered To and Subject
-// fields. Keep those fields on one line each until the footer fits.
-func (m *Model) compactComposeReviewHeaders() bool {
-	return m.windowHeight < 29 && m.composeAIReviewActive()
+// A review or file list can squeeze the footer off a short screen.
+// Collapse field borders first, preserving inputs and file selection.
+func (m *Model) compactComposeHeaders() bool {
+	return m.windowHeight < 29 && m.composeAIReviewActive() ||
+		m.windowHeight <= 21 && (m.hasForwardedAttachments() || len(m.composeAttachments) > 0)
 }
 
 func (m *Model) composeFixedRows() int {
 	fieldHeight := 3
-	if m.compactComposeReviewHeaders() {
+	if m.compactComposeHeaders() {
 		fieldHeight = 1
 	}
 	fieldRows := 2 * fieldHeight // To and Subject are always visible.
@@ -1337,9 +1338,17 @@ func (m *Model) buildPreservedComposeRequest(from, to, subject string, attachmen
 	var omitted []string
 	if ctx.kind == models.PreservedMessageKindForward && len(ctx.forwardedAttachments) > 0 {
 		originalAttachments = make([]models.Attachment, 0, len(ctx.forwardedAttachments))
+		// Exclusions apply to the marked MIME part. A filename alone cannot
+		// distinguish two attachments with the same display name.
+		kept := make(map[string]bool)
 		for _, item := range ctx.forwardedAttachments {
-			originalAttachments = append(originalAttachments, item.Attachment)
-			if !item.Include || item.LoadError != "" {
+			if item.Include && item.LoadError == "" {
+				originalAttachments = append(originalAttachments, item.Attachment)
+				kept[item.Attachment.Filename] = true
+			}
+		}
+		for _, item := range ctx.forwardedAttachments {
+			if !kept[item.Attachment.Filename] {
 				omitted = append(omitted, item.Attachment.Filename)
 			}
 		}
@@ -1371,33 +1380,19 @@ func (m *Model) buildPreservedComposeRequest(from, to, subject string, attachmen
 	}, nil
 }
 
-func hydratePreservedForwardAttachments(b backend.Backend, req *appsmtp.PreservedMessageRequest) error {
+func hydratePreservedForwardAttachments(b backend.Backend, ref models.MessageRef, req *appsmtp.PreservedMessageRequest) error {
 	if req == nil || req.Kind != models.PreservedMessageKindForward || req.OmitOriginalAttachments {
 		return nil
-	}
-	messageID := strings.TrimSpace(req.Original.MessageID)
-	omitted := make(map[string]bool, len(req.OmittedOriginalAttachmentNames))
-	for _, name := range req.OmittedOriginalAttachmentNames {
-		if name = strings.TrimSpace(name); name != "" {
-			omitted[name] = true
-		}
 	}
 	for i := range req.Original.Attachments {
 		att := &req.Original.Attachments[i]
 		if strings.TrimSpace(att.Filename) == "" || len(att.Data) > 0 {
 			continue
 		}
-		if omitted[att.Filename] {
-			continue
-		}
 		if b == nil {
 			return fmt.Errorf("forwarded attachment %q is not loaded", att.Filename)
 		}
-		lookup := strings.TrimSpace(att.PartPath)
-		if lookup == "" {
-			lookup = att.Filename
-		}
-		fetched, err := b.GetAttachment(messageID, lookup)
+		fetched, err := fetchReaderAttachment(b, ref, att)
 		if err != nil {
 			return fmt.Errorf("load forwarded attachment %q: %w", att.Filename, err)
 		}
@@ -1471,6 +1466,10 @@ func (m *Model) sendCompose() tea.Cmd {
 	markdownBody := m.composeBody.Value()
 	attachments := m.composeAttachments // snapshot; cleared on success in Update()
 	preserved := m.composePreserved
+	var originalRef models.MessageRef
+	if preserved != nil && preserved.email != nil {
+		originalRef = preserved.email.MessageRef()
+	}
 	preservedReq, preservedErr := appsmtp.PreservedMessageRequest{}, error(nil)
 	if preserved != nil {
 		preservedReq, preservedErr = m.buildPreservedComposeRequest(from, to, subject, attachments)
@@ -1501,7 +1500,7 @@ func (m *Model) sendCompose() tea.Cmd {
 			if preserved != nil && preservedErr != nil {
 				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", preservedErr), Err: preservedErr})
 			}
-			if err := hydratePreservedForwardAttachments(b, req.Preserved); err != nil {
+			if err := hydratePreservedForwardAttachments(b, originalRef, req.Preserved); err != nil {
 				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 			}
 			if err := accountSender.SendCompose(req); err != nil {
@@ -1524,7 +1523,7 @@ func (m *Model) sendCompose() tea.Cmd {
 			if preservedErr != nil {
 				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", preservedErr), Err: preservedErr})
 			}
-			if err := hydratePreservedForwardAttachments(b, &preservedReq); err != nil {
+			if err := hydratePreservedForwardAttachments(b, originalRef, &preservedReq); err != nil {
 				return result(ComposeStatusMsg{Message: fmt.Sprintf("Send failed: %v", err), Err: err})
 			}
 			if err := mailer.SendPreserved(preservedReq); err != nil {
@@ -1563,11 +1562,11 @@ func (m *Model) renderComposeView() string {
 		Border(lipgloss.NormalBorder()).
 		BorderForeground(m.theme.Focus.PanelBorder.ForegroundColor())
 
-	if m.compactComposeReviewHeaders() {
+	if m.compactComposeHeaders() {
 		activeFieldStyle = activeFieldStyle.Bold(true)
 	}
 	renderField := func(style lipgloss.Style, view string) string {
-		if m.compactComposeReviewHeaders() {
+		if m.compactComposeHeaders() {
 			style = style.Border(lipgloss.Border{})
 			// The input pads its value to the field width before adding
 			// the prompt. Only signal truncation for actual content.
@@ -2038,21 +2037,23 @@ func (m *Model) renderComposePreservedSummary(width int) string {
 			included++
 		}
 	}
-	attachmentText := ""
-	if ctx.kind == models.PreservedMessageKindForward {
-		attachmentText = fmt.Sprintf("  |  %d attachments", included)
-		if total != included {
-			attachmentText = fmt.Sprintf("  |  %d/%d attachments", included, total)
+	summary := "Preserved " + preservedKindLabel(ctx.kind)
+	controls := !m.pendingComposeExitPrompt && !m.attachmentInputActive && !m.composeAIReviewActive()
+	filesFocused := controls && m.composeField == composeFieldForwardedAttachments
+	if total > 0 {
+		summary += fmt.Sprintf("  |  %d/%d kept", included, total)
+		if controls && !filesFocused {
+			summary += "  |  Tab to files"
 		}
 	}
-	summary := fmt.Sprintf("Preserved %s  |  %s  |  %s  |  %d inline%s%s  |  Ctrl+O: mode",
-		preservedKindLabel(ctx.kind),
-		preservationModeLabel(ctx.mode),
-		htmlStatus,
-		inlineCount,
-		pluralSuffix(inlineCount),
-		attachmentText,
-	)
+	summary += fmt.Sprintf("  |  %s  |  %s  |  %d inline%s",
+		preservationModeLabel(ctx.mode), htmlStatus, inlineCount, pluralSuffix(inlineCount))
+	if total > 0 && ansi.StringWidth(summary) > width {
+		summary = strings.ReplaceAll(summary, "  |  ", " · ")
+	}
+	if mode := "  |  Ctrl+O: mode"; total == 0 || ansi.StringWidth(summary+mode) <= width {
+		summary += mode
+	}
 	rows := []string{truncateVisual(summary, width)}
 	if len(ctx.forwardedAttachments) > 0 {
 		selectedStyle := m.theme.Focus.SelectionActive.Style()
@@ -2072,12 +2073,14 @@ func (m *Model) renderComposePreservedSummary(width int) string {
 				style = removedStyle
 			}
 			prefix := "  "
-			if m.composeField == composeFieldForwardedAttachments && i == ctx.selectedAttachment {
+			suffix := ""
+			if filesFocused && i == ctx.selectedAttachment {
 				prefix = "> "
 				style = selectedStyle
+				suffix = "  (" + action + ")"
 			}
-			label := fmt.Sprintf("%s[%s] %s  (%s)", prefix, status, item.Attachment.Filename, action)
-			rows = append(rows, style.Render(truncateVisual(label, width)))
+			label := fmt.Sprintf("%s[%s] %s", prefix, status, item.Attachment.Filename)
+			rows = append(rows, style.Render(truncateVisual(label, max(1, width-ansi.StringWidth(suffix)))+suffix))
 		}
 	}
 	return strings.Join(rows, "\n")
@@ -2183,6 +2186,12 @@ func draftFolderIsReplaceable(folder string) bool {
 		strings.HasSuffix(name, ".drafts")
 }
 
+func (m *Model) sessionOnlyDraft(source models.SourceID) bool {
+	// A multi-account demo routes through MultiBackend, not DemoBackend.
+	account, ok := m.selectionAccount(source, "")
+	return m.demoMode || (ok && account.Provider == "demo-imap")
+}
+
 // saveDraftCmd saves the current compose content as a draft.
 // Snapshots the values before the goroutine to prevent data races.
 func (m *Model) saveDraftCmd() tea.Cmd {
@@ -2199,6 +2208,10 @@ func (m *Model) saveDraftCmd() tea.Cmd {
 	body := m.composeBody.Value()
 	attachments := m.composeAttachments
 	preserved := m.composePreserved
+	var originalRef models.MessageRef
+	if preserved != nil && preserved.email != nil {
+		originalRef = preserved.email.MessageRef()
+	}
 	replaceUID := uint32(0)
 	replaceFolder := ""
 	replaceSourceID := models.SourceID("")
@@ -2212,6 +2225,13 @@ func (m *Model) saveDraftCmd() tea.Cmd {
 		preservedReq, preservedErr = m.buildPreservedComposeRequest(from, to, subject, attachments)
 	}
 	return func() tea.Msg {
+		// Lightweight previews carry metadata only. A draft must include the
+		// bytes of every kept file, just as an immediate forward does.
+		if preserved != nil && preservedErr == nil {
+			if err := hydratePreservedForwardAttachments(b, originalRef, &preservedReq); err != nil {
+				return DraftSavedMsg{Session: session, SourceID: sourceID, Err: err}
+			}
+		}
 		if replaceUID != 0 && replaceSourceID == sourceID {
 			if updater, ok := b.(backend.AccountDraftUpdater); ok {
 				var raw []byte

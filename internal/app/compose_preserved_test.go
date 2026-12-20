@@ -154,7 +154,7 @@ func TestRenderComposePreservedSummary(t *testing.T) {
 	m := newPreservedComposeModel()
 	rendered := stripANSI(m.renderComposePreservedSummary(80))
 
-	for _, want := range []string{"Preserved forward", "Safe", "HTML", "1 inline", "2 attachments"} {
+	for _, want := range []string{"Preserved forward", "Safe", "HTML", "1 inline", "2/2 kept"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("summary missing %q:\n%s", want, rendered)
 		}

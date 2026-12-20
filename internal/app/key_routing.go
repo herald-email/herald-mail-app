@@ -18,6 +18,7 @@ const (
 	dialogProblem     dialogKind = "Report Problem"
 	dialogPrint       dialogKind = "Print Preview"
 	dialogCitation    dialogKind = "Source Mail"
+	dialogChatReview  dialogKind = "Chat question"
 	dialogUnsubscribe dialogKind = "Unsubscribe Confirmation"
 )
 
@@ -30,6 +31,8 @@ func (m *Model) topDialog() dialogKind {
 
 func (m *Model) dialogBelowHelp() dialogKind {
 	switch {
+	case m.chatReview != nil:
+		return dialogChatReview
 	case m.pendingUnsubscribe:
 		return dialogUnsubscribe
 	case m.citation != nil:
@@ -49,6 +52,8 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	switch m.topDialog() {
 	case dialogHelp:
 		return m.handleShortcutHelpKey(msg)
+	case dialogChatReview:
+		return m, m.handleChatReviewKey(msg), true
 	case dialogUnsubscribe:
 		switch shortcutKey(msg) {
 		case "y", "Y":
@@ -179,7 +184,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			switch command {
 			case CommandSourceOpen:
 				v := m.chatSourceView
-				return m, m.openCitation("Chat", v.index, len(m.chatCitations), m.lastChatClaim(), v.source), true
+				return m, m.openCitation("Chat", v.index, len(v.ids), v.claim, v.source), true
 			case CommandPaneUp, CommandPaneDown:
 				delta := 1
 				if command == CommandPaneUp {
@@ -211,16 +216,8 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		}
 		switch shortcutKey(msg) {
 		case "enter":
-			if !m.chatWaiting && m.chatAgent != nil {
-				cmd := m.submitChat()
-				m.syncChatTimelineHeight()
-				if cmd == nil {
-					return m, nil, true
-				}
-				if !m.chatStartedAt.IsZero() {
-					cmd = tea.Batch(cmd, chatElapsedTickCmd(m.chatStartedAt))
-				}
-				return m, cmd, true
+			if m.chatAgent != nil {
+				return m, m.chatCommandWithTick(m.submitChat()), true
 			}
 			return m, nil, true
 		case "esc":
@@ -260,6 +257,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			return m, nil, true
 		}
 		var cmd tea.Cmd
+		m.chatNotice = ""
 		m.chatInput, cmd = m.chatInput.Update(msg)
 		return m, cmd, true
 	}
@@ -409,7 +407,7 @@ func (m *Model) shouldRouteBrowseProfileCommands() bool {
 	if m.activeTab == tabCompose {
 		return false
 	}
-	if m.contactSearchMode != "" {
+	if m.activeTab == tabContacts && m.contactSearchMode != "" {
 		return false
 	}
 	if m.activeTab == tabMemories && m.memories.searchMode {

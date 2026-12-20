@@ -321,7 +321,12 @@ func (m *Model) renderStatusBar() string {
 			title = "Forward"
 		}
 		if m.composeDraftRef.MessageID != "" {
-			title = "Draft · " + title
+			title = "Draft"
+			if !m.composeAccountPickerVisible() {
+				if from := mailHeaderText(m.composeFromAddress()); from != "" {
+					title += " · From " + from
+				}
+			}
 		}
 		parts = append(parts, title)
 	}
@@ -559,7 +564,7 @@ func (m *Model) statusMessageForActiveTab() string {
 	if warning := m.accountSignInWarning(); warning != "" {
 		return warning
 	}
-	if m.chatResize == chatHiddenByResize {
+	if m.chatResize == chatHiddenByResize && m.chatReview == nil {
 		return chatHiddenWarning
 	}
 	if m.activeTab == tabContacts && strings.TrimSpace(m.contactStatusMessage) != "" {
@@ -607,6 +612,9 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 	if m.showHelp {
 		return wrapChromeSegments(m.shortcutHelpHintBarText(), width-2, 2)
 	}
+	if m.chatReview != nil {
+		return wrapChromeSegments("Enter: send  │  Esc: cancel  │  "+m.dialogHelpHint(), width-2, 2)
+	}
 	if m.showAccountSwitcher {
 		return wrapChromeSegments("up/down: move  │  enter: switch account  │  "+m.commandHelpKey("accounts", CommandAccountSignIn)+": sign in / credentials  │  esc: close", width-2, 2)
 	}
@@ -624,6 +632,7 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 	if m.showSettings || m.showProblemReport || m.previewPrintChooser || m.pendingComposeExitPrompt ||
 		m.pendingDeleteConfirm || m.pendingUnsubscribe || m.activeReaderAttachments().attachmentSavePrompt ||
 		m.activeTab == tabCompose && m.attachmentInputActive ||
+		m.activeTab == tabContacts && m.contactSearchMode != "" && !chrome.ShowLogs ||
 		m.activeTab == tabCalendar && m.calendarDelete.Active ||
 		chrome.FocusedPanel == panelChat && chrome.ShowChat {
 		return wrapChromeSegments(hints, width-2, 2)
@@ -749,8 +758,10 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 				}
 			}
 			if m.hasForwardedAttachments() {
-				hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "ctrl+x: editor", "ctrl+o: preserve mode", "ctrl+s: send", "ctrl+p: preview", "x: toggle fwd attach", "esc: back", "ctrl+c: quit")
-				if m.composeField == composeFieldOriginalMessage {
+				hints = joinHintSegments("Tab: next field", "Esc: back", "Ctrl+S: send", "Ctrl+O: preserve mode", "Ctrl+P: preview", "Ctrl+X: editor")
+				if m.composeField == composeFieldForwardedAttachments {
+					hints = joinHintSegments("↑↓: choose file", "x: toggle", "Esc: back", "Tab: next field", "Ctrl+S: send", "Ctrl+O: preserve mode", "Ctrl+P: preview")
+				} else if m.composeField == composeFieldOriginalMessage {
 					if selectionHints := previewSelectionHintSegments(m.previewSelection, previewSelectionComposeOriginal); len(selectionHints) > 0 {
 						segments := append([]string{m.primaryTabShortcutHint()}, selectionHints...)
 						segments = append(segments, "ctrl+c: quit")
@@ -762,13 +773,11 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			}
 		}
 	} else if m.activeTab == tabContacts {
-		if m.contactSearchMode == "keyword" {
-			hints = joinHintSegments("Search contacts", "enter: filter", "esc: clear search")
-			if m.contactSearch == "" {
-				hints = joinHintSegments("Type ? first for semantic search", hints)
+		if m.contactSearchMode != "" {
+			hints = joinHintSegments("enter: filter", "esc: clear")
+			if m.contactSearch == "" && m.contactSearchMode == "keyword" {
+				hints = joinHintSegments(hints, "? first: semantic")
 			}
-		} else if m.contactSearchMode == "semantic" {
-			hints = joinHintSegments("Semantic search", "enter: filter", "esc: clear search")
 		} else if m.contactPreviewEmail != nil {
 			if m.mouseSelectionMode {
 				hints = joinHintSegments("[mouse] select mode - m: restore TUI", m.commandHint("contacts", CommandBrowseBack, "back to contact"), "q: quit")
@@ -802,9 +811,17 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 				}
 				hints = joinHintSegments(open, m.contactsPaneKeys(CommandPaneNext, keyDisplayHint)+": contacts", m.commandHint("contacts", CommandBrowseBack, "close detail"), move, m.primaryTabShortcutHint(), "drag: select", "e: enrich", "m: mouse mode", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 			}
+		} else if len(m.contactsFiltered) == 0 && m.contactDetail == nil {
+			hints = joinHintSegments(m.commandHint("contacts", CommandHelpSearch, "search"), m.primaryTabShortcutHint())
+			if m.contactFilterMode != "" {
+				hints = joinHintSegments(m.commandHint("contacts", CommandBrowseBack, "clear filter"), m.commandHint("contacts", CommandHelpSearch, "new search"))
+			}
 		} else {
 			action := m.commandHint("contacts", CommandContactsActivate, "detail")
 			back := m.commandHint("contacts", CommandBrowseBack, "clear")
+			if m.contactFilterMode != "" {
+				back = m.commandHint("contacts", CommandBrowseBack, "clear filter")
+			}
 			if m.contactDetail != nil {
 				action = m.contactsPaneKeys(CommandPaneNext, keyDisplayHint) + ": recent emails"
 				back = m.commandHint("contacts", CommandBrowseBack, "close detail")

@@ -2,6 +2,7 @@ package demo
 
 import (
 	"encoding/base64"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -231,6 +232,26 @@ func cosine(a, b []float32) float64 {
 	return dot / (math.Sqrt(aa) * math.Sqrt(bb))
 }
 
+// Give Step 3 real file contents so saving a forwarded draft can round-trip
+// the same 2 KB checklist and 4 KB CSV that the original reader displayed.
+func withRoutingFiles(msg *Message) {
+	var checklist, routing strings.Builder
+	routing.WriteString("ticket,source,category,contact\r\n")
+	categories := []string{"delivery", "payments", "accounts"}
+	teams := []string{"east", "west"}
+	for i := 1; i <= 127; i++ {
+		fmt.Fprintf(&routing, "T%03d,portal,%s,team-%s\r\n", i, categories[i%len(categories)], teams[i%len(teams)])
+		if i <= 32 {
+			fmt.Fprintf(&checklist, "[ ] Ticket T%03d: verify the destination and confirm the owner.\r\n", i)
+		}
+	}
+	msg.Email.HasAttachments = true
+	msg.Body.Attachments = []models.Attachment{
+		{Filename: "herald-demo-checklist.txt", MIMEType: "text/plain", PartPath: "2", Size: checklist.Len(), Data: []byte(checklist.String())},
+		{Filename: "herald-demo-routing.csv", MIMEType: "text/csv", PartPath: "3", Size: routing.Len(), Data: []byte(routing.String())},
+	}
+}
+
 func buildMailbox() MailboxFixture {
 	var messages []Message
 	add := func(uid uint32, sender, subject, folder string, daysAgo int, size int, read, starred bool, category ai.Category, topics []string, body string, opts ...func(*Message)) {
@@ -422,13 +443,12 @@ Try now
 - Look for the file count above the message. Use the key beside it to show or hide the list. If the inbox has focus, press Tab to read.
 - Use [ and ] to move between attachments.
 - Press s to save the selected attachment.
-- In the Save to prompt, choose a path such as /tmp/herald-demo-attachment.txt.
+- Try a path in the Save to prompt. Demo mode simulates saving and writes no file.
 
 What Herald is doing
 The subject row shows an attachment marker when a message has files. Save actions use the selected attachment, not just the first one, so multi-file messages can be handled deliberately.`,
 		withDate(baseTime.Add(7*time.Hour)),
-		withAttachment("herald-demo-checklist.txt", "text/plain", 2048),
-		withAttachment("herald-demo-routing.csv", "text/csv", 4096))
+		withRoutingFiles)
 	add(40, "Herald Selection Coach <selection@herald.demo>", "Step 4: Select text from an email", "INBOX", 0, 10240, false, true, ai.CategoryImportant, []string{"onboarding", "text selection", "mouse capture", "copy", "full-screen preview"},
 		`Step 4 shows how to select and copy text from a message when Herald owns the mouse.
 

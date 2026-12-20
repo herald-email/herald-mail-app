@@ -186,27 +186,53 @@ func contactEmailDomain(email string) string {
 	return ""
 }
 
-// applyContactSearch filters contactsFiltered based on the current search query and mode.
+func (m *Model) clearContactSearch() {
+	m.contactSearch, m.contactSearchMode, m.contactFilterMode = "", "", ""
+	m.contactKeywordFallback = false
+	m.contactsFiltered = m.contactsList
+	m.contactsIdx = 0
+	m.contactFocusPanel = 0
+}
+
+func (m *Model) semanticContactSearch() bool {
+	return m.contactSearchMode == "semantic" || m.contactFilterMode == "semantic"
+}
+
+func (m *Model) appendContactSearch(text string) {
+	text = strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\t':
+			return ' '
+		}
+		if r < 32 || (r >= 127 && r <= 159) {
+			return -1
+		}
+		return r
+	}, ansi.Strip(text))
+	if m.contactSearch == "" {
+		if m.contactSearchMode == "keyword" && strings.HasPrefix(text, "?") {
+			m.contactSearchMode = "semantic"
+			text = strings.TrimPrefix(text, "?")
+		}
+		if m.contactSearchMode == "semantic" {
+			text = strings.TrimLeft(text, " ")
+		}
+	}
+	m.contactSearch += text
+	m.applyContactSearch()
+}
+
+// applyContactSearch keeps the requested mode even when only keyword results
+// are available. Rendering the filter must never reissue a semantic query.
 func (m *Model) applyContactSearch() {
+	m.contactsIdx = 0
+	m.contactKeywordFallback = false
 	if m.contactSearch == "" {
 		m.contactsFiltered = m.contactsList
-		m.contactsIdx = 0
 		return
 	}
-	if m.contactSearchMode == "keyword" {
-		q := strings.ToLower(m.contactSearch)
-		var out []models.ContactData
-		for _, c := range m.contactsList {
-			if strings.Contains(strings.ToLower(c.DisplayName), q) ||
-				strings.Contains(strings.ToLower(c.Email), q) ||
-				strings.Contains(strings.ToLower(c.Company), q) {
-				out = append(out, c)
-			}
-		}
-		m.contactsFiltered = out
-	} else {
-		// semantic: search via backend; fall back to keyword if classifier unavailable
-		var out []models.ContactData
+	var out []models.ContactData
+	if m.semanticContactSearch() {
 		if m.classifier != nil {
 			vec, embErr := ai.WithTaskKind(m.classifier, ai.TaskKindSemanticSearch).Embed(m.contactSearch)
 			if embErr == nil {
@@ -220,19 +246,19 @@ func (m *Model) applyContactSearch() {
 				}
 			}
 		}
-		if len(out) == 0 {
-			q := strings.ToLower(m.contactSearch)
-			for _, c := range m.contactsList {
-				if strings.Contains(strings.ToLower(c.DisplayName), q) ||
-					strings.Contains(strings.ToLower(c.Email), q) ||
-					strings.Contains(strings.ToLower(c.Company), q) {
-					out = append(out, c)
-				}
+		m.contactKeywordFallback = len(out) == 0
+	}
+	if len(out) == 0 {
+		q := strings.ToLower(m.contactSearch)
+		for _, c := range m.contactsList {
+			if strings.Contains(strings.ToLower(c.DisplayName), q) ||
+				strings.Contains(strings.ToLower(c.Email), q) ||
+				strings.Contains(strings.ToLower(c.Company), q) {
+				out = append(out, c)
 			}
 		}
-		m.contactsFiltered = out
 	}
-	m.contactsIdx = 0
+	m.contactsFiltered = out
 }
 
 // runSingleContactEnrichment enriches one specific contact by email address.
@@ -319,48 +345,45 @@ func (m *Model) closeContactDetail() {
 	m.resetContactMemoryDossier()
 }
 
+func (m *Model) closeContactPreview() {
+	m.cancelContactPreview()
+	m.contactPreviewEmail = nil
+	m.contactPreviewBody = nil
+	m.contactPreviewLoading = false
+	m.contactPreviewScroll = 0
+	m.clearPreviewSelection()
+}
+
 // handleContactsKey handles key events for the Contacts tab.
 func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
-	key := msg.String()
-
-	// In search mode route printable chars to the search buffer
-	if m.contactSearchMode == "keyword" || m.contactSearchMode == "semantic" {
-		switch key {
+	if m.contactSearchMode != "" {
+		switch msg.String() {
 		case "esc":
-			m.contactSearchMode = ""
-			m.contactSearch = ""
-			m.contactsFiltered = m.contactsList
-			m.contactsIdx = 0
-		case "?":
-			if m.contactSearchMode == "keyword" && m.contactSearch == "" {
-				m.contactSearchMode = "semantic"
-				m.contactSearch = ""
-				m.applyContactSearch()
-			} else {
-				m.contactSearch += key
-				m.applyContactSearch()
-			}
+			m.clearContactSearch()
 		case "backspace", "ctrl+h":
 			runes := []rune(m.contactSearch)
 			if len(runes) > 0 {
 				m.contactSearch = string(runes[:len(runes)-1])
+			} else {
+				m.contactSearchMode = "keyword"
 			}
 			m.applyContactSearch()
 		case "enter":
-			m.contactSearchMode = "" // confirm; keep results
+			if m.contactSearch == "" {
+				m.clearContactSearch()
+			} else {
+				m.contactFilterMode = m.contactSearchMode
+				m.contactSearchMode = ""
+			}
 		default:
-			if len(key) == 1 {
-				if m.contactSearchMode == "semantic" && strings.TrimSpace(m.contactSearch) == "" && strings.TrimSpace(key) == "" {
-					return m, nil
-				}
-				m.contactSearch += key
-				m.applyContactSearch()
+			if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModSuper|tea.ModMeta) == 0 {
+				m.appendContactSearch(msg.Text)
 			}
 		}
 		return m, nil
 	}
 
-	key = shortcutKey(msg)
+	key := shortcutKey(msg)
 	command, hasCommand := m.scopedCommand("contacts", key)
 	if m.contactPreviewEmail != nil {
 		switch {
@@ -369,12 +392,7 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 				m.clearPreviewSelection()
 				return m, nil
 			}
-			m.cancelContactPreview()
-			m.contactPreviewEmail = nil
-			m.contactPreviewBody = nil
-			m.contactPreviewLoading = false
-			m.contactPreviewScroll = 0
-			m.clearPreviewSelection()
+			m.closeContactPreview()
 			return m, nil
 		case command == CommandAttachmentsToggle:
 			if m.contactsHasAttachments() {
@@ -434,11 +452,14 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	}
 	switch {
 	case hasCommand && command == CommandHelpSearch:
-		if m.contactDetail != nil && m.contactPreviewEmail == nil {
+		if m.contactPreviewEmail != nil {
+			m.closeContactPreview()
+		}
+		if m.contactDetail != nil {
 			m.closeContactDetail()
 		}
+		m.clearContactSearch()
 		m.contactSearchMode = "keyword"
-		m.contactSearch = ""
 	case key == "?":
 		// Plain ? is reserved for global shortcut help; the app-level key
 		// router handles it before Contacts sees this branch.
@@ -452,11 +473,7 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 			m.closeContactDetail()
 			return m, nil
 		}
-		m.contactSearchMode = ""
-		m.contactSearch = ""
-		m.contactsFiltered = m.contactsList
-		m.contactsIdx = 0
-		m.contactFocusPanel = 0
+		m.clearContactSearch()
 	case command == CommandPaneNext || command == CommandPanePrev:
 		m.cycleBrowsePanel(command == CommandPaneNext)
 	case command == CommandPaneRight:
@@ -539,6 +556,24 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 	return m, nil
 }
 
+// Keep the mode marker and the end being edited visible for long queries.
+func (m *Model) contactFilterQuery(width int) string {
+	prefix := m.commandHelpKey("contacts", CommandHelpSearch)
+	if m.semanticContactSearch() {
+		prefix += "?"
+	}
+	query := m.contactSearch
+	if m.contactSearchMode != "" {
+		query += "_"
+	}
+	room := width - ansi.StringWidth(prefix)
+	if w := ansi.StringWidth(query); w > room && room > 1 {
+		// Reserve space for the ellipsis and a double-width cluster at the cut.
+		query = ansi.TruncateLeft(query, w-room+2, "…")
+	}
+	return truncateVisual(prefix+query, width)
+}
+
 // renderContactsTab renders the two-panel Contacts tab (left: list, right: detail).
 func (m *Model) renderContactsTab(width, height int) string {
 	if width < 20 {
@@ -578,28 +613,38 @@ func (m *Model) renderContactsTab(width, height int) string {
 	// --- Left panel: contact list ---
 	var leftSb strings.Builder
 
-	if m.contactSearchMode == "keyword" {
-		leftSb.WriteString(m.theme.Contacts.KeywordSearch.Style().Render(fmt.Sprintf("%s %s_", m.commandKey("contacts", CommandHelpSearch), m.contactSearch)) + "\n")
-	} else if m.contactSearchMode == "semantic" {
-		leftSb.WriteString(lipgloss.NewStyle().Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(fmt.Sprintf("? %s_", m.contactSearch)) + "\n")
-	} else {
-		heading := fmt.Sprintf("Contacts (%d)", len(m.contactsFiltered))
-		if m.contactSearch != "" {
-			heading += " " + m.commandKey("contacts", CommandHelpSearch) + m.contactSearch
+	filtering := m.contactSearchMode != "" || m.contactFilterMode != ""
+	heading := fmt.Sprintf("Contacts (%d)", len(m.contactsFiltered))
+	if filtering {
+		mode := "Keyword"
+		if m.semanticContactSearch() {
+			mode = "Semantic"
 		}
-		if m.contactFocusPanel == 0 {
-			heading = "› " + heading
+		heading = mode + " · " + countLabel(len(m.contactsFiltered), "match", "matches")
+		if ansi.StringWidth(heading) > leftW-6 {
+			heading = fmt.Sprintf("%s (%d)", mode, len(m.contactsFiltered))
 		}
-		leftSb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(truncateVisual(heading, leftW-4)) + "\n")
+	}
+	if m.contactFocusPanel == 0 {
+		heading = "› " + heading
+	}
+	leftSb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(truncateVisual(heading, leftW-4)) + "\n")
+	maxRows := contentH - 3
+	if filtering {
+		leftSb.WriteString(m.theme.Contacts.KeywordSearch.Style().Render(m.contactFilterQuery(leftW-4)) + "\n")
+		maxRows--
+		if m.contactKeywordFallback {
+			leftSb.WriteString(m.theme.Text.Muted.Style().Render(truncateVisual("Keyword fallback", leftW-4)) + "\n")
+			maxRows--
+		}
 	}
 
 	if len(m.contactsFiltered) == 0 {
-		leftSb.WriteString(lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor()).Render("  No contacts"))
-	} else {
-		maxRows := contentH - 3
-		if maxRows < 1 {
-			maxRows = 1
+		if !filtering {
+			leftSb.WriteString(lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor()).Render("  No contacts"))
 		}
+	} else {
+		maxRows = max(1, maxRows)
 		start := 0
 		if m.contactsIdx >= maxRows {
 			start = m.contactsIdx - maxRows + 1

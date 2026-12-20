@@ -37,52 +37,74 @@ func (m *Model) submitChat() tea.Cmd {
 	if question == "" {
 		return nil
 	}
-	if isChatResetCommand(question) {
-		m.chatInput.SetValue("")
+	// Exact commands are always local, even when there is no corresponding
+	// result. Only an ordinary question may reach the runner.
+	local := strings.ToLower(question)
+	switch local {
+	case "/clear", "/clean":
+		m.chatInput.Reset()
 		m.resetChatConversation()
+		return nil
+	case "/sources", "/retry", "/stop", "/matches":
+		m.chatInput.Reset()
+		if local == "/matches" {
+			if m.chatProposal == nil {
+				m.chatNotice = "No matches to open"
+				return nil
+			}
+			return m.viewChatMatches()
+		}
+		switch local {
+		case "/sources":
+			m.handleChatAction(CommandChatSources)
+		case "/retry":
+			m.handleChatAction(CommandChatRetry)
+		case "/stop":
+			m.handleChatAction(CommandChatStop)
+		}
 		return nil
 	}
 	if m.chatWaiting {
 		return nil
 	}
-	if question == "/sources" && len(m.chatCitations) > 0 {
-		m.chatInput.SetValue("")
-		m.openChatSources()
-		return nil
+	input := m.buildChatAgentInput(question, m.currentFolder, m.chatMessages)
+	for _, suffix := range []string{"/sources", "/matches", "/retry", "/stop", "/clear", "/clean"} {
+		if strings.HasSuffix(local, suffix) {
+			m.chatReview = &chatQuestionReview{input: input, suffix: suffix}
+			return nil
+		}
 	}
-	if question == "/matches" && m.chatProposal != nil {
-		m.chatInput.SetValue("")
-		return m.viewChatMatches()
-	}
-	m.chatInput.SetValue("")
-	m.chatCitations = nil
+	m.chatInput.Reset()
+	return m.startChatRequest(input)
+}
+
+func (m *Model) startChatRequest(input agent.ChatInput) tea.Cmd {
+	m.chatNotice = ""
 	m.chatProposal = nil
 	m.chatAnchor = nil
-	m.chatSourceID = m.activeSourceID
 	m.chatWaiting = true
 	startedAt := time.Now()
 	m.chatStartedAt = startedAt
 	m.chatScrollOffset = 0
-
-	currentFolder := m.currentFolder // snapshot before goroutine
-	previousMessages := append([]ai.ChatMessage(nil), m.chatMessages...)
 	generation := m.chatGeneration
 
 	// Append user message to history
 	m.ensureChatMessageTiming()
 	m.chatMessages = append(m.chatMessages, ai.ChatMessage{
 		Role:    "user",
-		Content: question,
+		Content: input.UserMessage,
 	})
 	m.chatMessageTimes = append(m.chatMessageTimes, chatMessageTiming{})
 	m.chatWrappedLines = nil // invalidate wrap cache
 
 	if runner := m.chatAgent; runner != nil {
-		input := m.buildChatAgentInput(question, currentFolder, previousMessages)
+		m.chatRequest = &input
+		ctx, cancel := context.WithCancel(context.Background())
+		m.chatCancel = cancel
 		logger.Debug("Chat submit: tab=%s question_chars=%d history_turns=%d visible_ids=%d selected_ids=%d compose_snapshot=%t", input.ActiveTab, len([]rune(input.UserMessage)), len(input.History), len(input.VisibleIDs), len(input.SelectedIDs), input.ComposeSnapshot != nil)
 		return func() tea.Msg {
 			started := time.Now()
-			result, err := runner.Run(context.Background(), input)
+			result, err := runner.Run(ctx, input)
 			logger.Debug("Chat response received: duration=%s error=%t reply_chars=%d timeline_intent=%t summary=%t compose_intent=%t", time.Since(started).Round(time.Millisecond), err != nil, len([]rune(result.Reply)), result.Timeline != nil, result.Summary != nil, result.Compose != nil)
 			return ChatAgentResponseMsg{Result: result, Err: err, Generation: generation, StartedAt: startedAt, Elapsed: time.Since(startedAt)}
 		}
@@ -93,29 +115,32 @@ func (m *Model) submitChat() tea.Cmd {
 	}
 }
 
-func isChatResetCommand(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "/clear", "/clean":
-		return true
-	default:
-		return false
+func (m *Model) finishChatRequest() {
+	if m.chatCancel != nil {
+		m.chatCancel()
+		m.chatCancel = nil
 	}
+	m.chatWaiting = false
+	m.chatStartedAt = time.Time{}
 }
 
 func (m *Model) resetChatConversation() {
+	m.finishChatRequest()
+	m.chatReview = nil
+	m.chatNotice = ""
+	m.chatRequest = nil
+	m.chatCitedTurn = 0
 	m.chatMatchReturn = nil
 	m.chatGeneration++
 	m.chatCitations = nil
 	m.chatSourceView = nil
 	m.chatAnchor = nil
 	m.chatProposal = nil
-	m.chatWaiting = false
 	m.chatMessages = nil
 	m.chatMessageTimes = nil
 	m.chatWrappedLines = nil
 	m.chatWrappedWidth = 0
 	m.chatScrollOffset = 0
-	m.chatStartedAt = time.Time{}
 }
 
 func (m *Model) buildChatAgentInput(question, currentFolder string, history []ai.ChatMessage) agent.ChatInput {
@@ -355,18 +380,29 @@ func (m *Model) chatHints() string {
 			"?: help",
 		)
 	}
-	action := "enter: send"
+	var hints []string
 	if m.chatWaiting {
-		return joinHintSegments("Wait to send · draft only, no queue", "esc: close chat", "pgup/pgdn: scroll", "tab: next panel")
+		hints = append(hints, m.chatActionKey(CommandChatStop)+": stop", "Wait to send · draft only, no queue")
 	} else if m.chatAgent == nil {
 		return joinHintSegments("esc: close chat", m.commandHint(keyboardScopeGlobal, CommandAppSettings, "settings after closing"), "tab: next panel")
-	} else if m.chatProposal != nil {
-		action = joinHintSegments("/matches: view matches", action)
+	} else {
+		if m.chatRequest != nil {
+			hints = append(hints, m.chatActionKey(CommandChatRetry)+": review retry")
+		}
+		hints = append(hints, "enter: send")
 	}
 	if len(m.chatCitations) > 0 {
-		action = joinHintSegments(action, "/sources: inspect")
+		label := "sources"
+		if m.chatRequest != nil {
+			label = "prior sources"
+		}
+		hints = append(hints, m.chatActionKey(CommandChatSources)+": "+label)
 	}
-	return joinHintSegments(action, "esc: close chat", "pgup/pgdn: scroll", "home/end: jump", "/clear: reset", "tab: next panel", "shift+tab: prev panel")
+	hints = append(hints, "esc: close chat")
+	if m.chatProposal != nil {
+		hints = append(hints, "/matches: view matches")
+	}
+	return joinHintSegments(append(hints, "pgup/pgdn: scroll", "home/end: jump", "/clear: reset", "tab: next panel", "shift+tab: prev panel")...)
 }
 
 func (m *Model) chatProviderLabel() string {
@@ -412,18 +448,23 @@ func (m *Model) renderChatPanel() string {
 	muted := m.theme.Text.Muted.Style()
 	title := "Chat · " + m.chatProviderLabel()
 	if m.chatSourceView != nil {
-		title = fmt.Sprintf("Sources %d/%d", m.chatSourceView.index+1, len(m.chatCitations))
+		title = fmt.Sprintf("Sources %d/%d", m.chatSourceView.index+1, len(m.chatSourceView.ids))
 	}
 	if len(m.chatWrappedLines) > visible {
 		title += fmt.Sprintf("  %d–%d/%d", start+1, end, len(m.chatWrappedLines))
+	} else if m.chatAgent != nil && m.chatSourceView == nil && m.activeTab == tabTimeline && m.timeline.groupingMode == timelineGroupingThread && len(m.timeline.threadGroups) > 0 {
+		// A collapsed Timeline row can contain multiple messages.
+		withCount := title + " · " + countLabel(len(m.timeline.threadGroups), "thread", "threads")
+		if ansi.StringWidth(withCount) <= w {
+			title = withCount
+		}
 	}
 	scope := "No provider connected"
 	if m.demoMode {
 		scope = "Demo mode · Sample mail only"
 	}
 	if m.chatAgent != nil {
-		counts := fmt.Sprintf(" · %d emails · %d selected", len(m.chatVisibleMessageIDs(chatAgentMaxVisibleIDs)), len(m.chatSelectedMessageIDs(chatAgentMaxSelectedIDs)))
-		scope = truncateVisual(firstNonEmptyString(m.currentFolder, "Mail"), max(1, w-ansi.StringWidth(counts))) + counts
+		scope = chatScopeLabel(m.currentFolder, len(m.chatVisibleMessageIDs(chatAgentMaxVisibleIDs)), len(m.chatSelectedMessageIDs(chatAgentMaxSelectedIDs)), w)
 	}
 	if v := m.chatSourceView; v != nil {
 		scope = m.commandHelpKey("sources", CommandSourceOpen) + " · " + v.source.action()
@@ -451,12 +492,18 @@ func (m *Model) renderChatPanel() string {
 	}
 	rows = chatPanelFitRows(rows, h-2)
 	status := strings.Repeat("─", w)
-	if m.chatWaiting {
-		status = titleStyle.Render(m.chatWaitingLabel() + " · Wait to send")
-	} else if m.chatSourceView != nil {
+	if m.chatSourceView != nil {
 		status = titleStyle.Render(m.commandHelpPair("sources", CommandPaneUp, CommandPaneDown) + " · Select source   ? Help")
+	} else if m.chatNotice != "" {
+		status = titleStyle.Render(m.chatNotice)
+	} else if m.chatWaiting {
+		status = titleStyle.Render(m.chatWaitingLabel() + " · Wait to send")
+	} else if m.chatRequest != nil {
+		status = titleStyle.Render(m.chatActionKey(CommandChatRetry) + " Review previous question")
 	} else if m.chatProposal != nil {
 		status = titleStyle.Render("/matches · View matches in Timeline")
+	} else if len(m.chatCitations) > 0 {
+		status = titleStyle.Render(m.chatActionKey(CommandChatSources) + " Sources · keeps your draft")
 	}
 	rows = append(rows, status)
 	input := "Esc · Close Chat"

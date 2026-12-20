@@ -64,8 +64,8 @@ func TestDraftSavedMsgUpdatesUID(t *testing.T) {
 	if um.lastDraftFolder != "Drafts" {
 		t.Errorf("expected lastDraftFolder=Drafts, got %q", um.lastDraftFolder)
 	}
-	if um.statusMessage != "Draft saved" {
-		t.Errorf("expected statusMessage='Draft saved', got %q", um.statusMessage)
+	if um.statusMessage != "Draft saved · resume in Drafts" {
+		t.Errorf("expected Drafts resume location, got %q", um.statusMessage)
 	}
 }
 
