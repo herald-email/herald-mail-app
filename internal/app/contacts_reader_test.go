@@ -136,7 +136,12 @@ func TestContactsReaderSaveAndReturn(t *testing.T) {
 				m.Update(keyCode(tea.KeyEsc))
 				m.Update(tea.WindowSizeMsg{Width: 50, Height: 15})
 				m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-				requireHintSegments(t, contactScreen(t, m), "Save to:", file+"?")
+				// The temporary home can put a line break inside the filename.
+				// Check the rendered prompt and the full edited destination separately.
+				requireHintSegments(t, contactScreen(t, m), "Save to:", file, "?")
+				if got, want := m.contactFiles.attachmentSaveInput.Value(), filepath.Join(os.Getenv("HOME"), "Downloads", file+"?"); got != want {
+					t.Fatalf("save destination after Help and resize = %q, want %q", got, want)
+				}
 				m.Update(keyCode(tea.KeyEsc))
 				if b.savedAttachment != nil || m.timeline.selectedAttachment != 0 || m.timeline.attachmentSavePrompt || m.contactPreviewEmail != email || m.contactPreviewBody != body || m.contactPreviewScroll != 1 {
 					t.Fatalf("cancel changed reader: scroll=%d bodySame=%v emailSame=%v hiddenFileIndex=%d hiddenPrompt=%v saved=%v", m.contactPreviewScroll, m.contactPreviewBody == body, m.contactPreviewEmail == email, m.timeline.selectedAttachment, m.timeline.attachmentSavePrompt, b.savedAttachment)
