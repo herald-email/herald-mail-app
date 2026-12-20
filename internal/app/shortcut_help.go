@@ -108,11 +108,13 @@ func (m *Model) handleShortcutHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 		return m, nil, true
 	}
 
-	if rawKey != key && key == "?" && m.shortcutAliasBelongsToTextInput() {
+	dialogOpen := m.dialogBelowHelp() != dialogNone
+	if !dialogOpen && rawKey != key && key == "?" && m.shortcutAliasBelongsToTextInput() {
 		return m, nil, false
 	}
 	// Function-key Help remains available in editors without stealing printable text.
-	if functionHelp || (key == "?" && !m.questionMarkBelongsToTextInput()) {
+	if functionHelp || (key == "?" && (dialogOpen || !m.questionMarkBelongsToTextInput())) ||
+		(dialogOpen && boundHelp && command == CommandHelpOpen) {
 		m.showHelp = true
 		m.helpScrollOffset = 0
 		m.helpSearchActive = false
@@ -353,6 +355,9 @@ func (m *Model) renderShortcutHelpPanel() string {
 	}
 
 	scroll := m.primaryTabHelpKey() + "  switch tabs"
+	if parent := m.dialogBelowHelp(); parent != dialogNone {
+		scroll = "/ search   ·   Esc back to " + string(parent)
+	}
 	if m.helpSearchActive || m.helpSearch != "" {
 		scroll = fmt.Sprintf("Search shortcuts · %s", m.helpSearch)
 	}
@@ -378,6 +383,13 @@ func (m *Model) renderShortcutHelpPanel() string {
 		Render(strings.Join(content, "\n"))
 }
 
+func (m *Model) dialogHelpHint() string {
+	if key := m.commandHelpKey(keyboardScopeGlobal, CommandHelpOpen); key != "" {
+		return key + ": help"
+	}
+	return "?: help"
+}
+
 func (m *Model) shortcutHelpHintBarText() string {
 	layout := m.shortcutHelpLayout()
 	lines := m.shortcutHelpLines(layout.contentW)
@@ -395,6 +407,9 @@ func (m *Model) shortcutHelpHintSegments(totalRows, visibleRows, offset int) []s
 		return []string{"type: search", "backspace: delete", "enter: done", "esc: clear"}
 	}
 
+	if parent := m.dialogBelowHelp(); parent != dialogNone && totalRows <= visibleRows {
+		return []string{"/ search", "Esc: back to " + string(parent)}
+	}
 	if query := strings.TrimSpace(m.helpSearch); query != "" {
 		segments := []string{fmt.Sprintf("filter: %s", query), "/ edit", "Esc/?/q close", "ctrl+c: quit"}
 		if totalRows > visibleRows {
@@ -499,6 +514,9 @@ func padANSIToWidth(s string, width int) string {
 }
 
 func (m *Model) shortcutHelpContextTitle() string {
+	if parent := m.dialogBelowHelp(); parent != dialogNone {
+		return string(parent)
+	}
 	switch {
 	case m.pendingDeleteConfirm:
 		if m.pendingArchive {
@@ -690,6 +708,9 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 
 func (m *Model) helpReturnRoute(inbox string) string {
 	const closeHelp = "Esc clears a Help search. Esc closes Help. "
+	if parent := m.dialogBelowHelp(); parent != dialogNone {
+		return closeHelp + "Then press Esc to cancel " + string(parent) + "."
+	}
 	switch {
 	case m.pendingDeleteConfirm || m.pendingUnsubscribe || m.pendingComposeExitPrompt || m.calendarDelete.Active || m.timeline.attachmentSavePrompt:
 		return closeHelp + "Then press Esc to cancel the prompt."
@@ -728,6 +749,31 @@ func (m *Model) keyboardProfileLabel() string {
 }
 
 func (m *Model) shortcutHelpSections() []shortcutHelpSection {
+	// The parent dialog captures shortcuts until cancelled. Do not advertise
+	// tab switching or other workspace commands while it is open.
+	switch m.dialogBelowHelp() {
+	case dialogPrint:
+		return []shortcutHelpSection{{string(dialogPrint), []shortcutHelpEntry{
+			{"Esc", "Back to Print. Esc cancels."},
+			{"1", "Original Visual print dialog"},
+			{"2–5", "Markdown print dialog"},
+			{"i", "Remote Images (default off)"},
+		}}}
+	case dialogAccounts:
+		return []shortcutHelpSection{{string(dialogAccounts), []shortcutHelpEntry{
+			{"Esc", "Back to Accounts. Esc again cancels."},
+			{"↑ / ↓", "Select an account."},
+			{"Enter", "Switch to the selected account."},
+			m.commandHelpEntry("accounts", CommandAccountSignIn, "Sign in or update credentials."),
+		}}}
+	case dialogProblem:
+		return []shortcutHelpSection{{string(dialogProblem), []shortcutHelpEntry{
+			{"Esc", "Back to Report Problem. Esc again cancels."},
+			{"e", "Open a support email draft."},
+			{"c / s", "Copy or save the problem report and logs."},
+			{"f", "Copy the feedback link."},
+		}}}
+	}
 	globalEntries := []shortcutHelpEntry{
 		m.commandHelpEntry(keyboardScopeGlobal, CommandHelpOpen, "open or close this shortcut help"),
 		{"/", "search this help overlay while it is open"},
@@ -942,12 +988,30 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 	}
 	readerFocused := m.timeline.selectedEmail != nil && (m.focusedPanel == panelPreview || m.timeline.fullScreen)
 	if m.timeline.searchMode && !readerFocused {
-		return shortcutHelpSection{"Timeline Search", []shortcutHelpEntry{
+		if m.timelineIsReadOnlyDiagnostic() {
+			return shortcutHelpSection{"Timeline Search", []shortcutHelpEntry{
+				{"Type", "Search this read-only view locally."},
+				{"Enter", "run search or move to results"},
+				{"Esc", "back out of search"},
+			}}
+		}
+		entries := []shortcutHelpEntry{
 			{"Type", "Search this folder. Type /*term in the field for all folders or ? query for semantic search."},
 			{"Enter", "run search or move to results"},
 			{"Ctrl+I", "run server search"},
-			{"Esc", "back out of search"},
-		}}
+			{"Esc", "Return to search, then clear it. Only messages in the restored list stay selected."},
+		}
+		if m.timeline.searchFocus == timelineSearchFocusResults {
+			entries = append(entries,
+				shortcutHelpEntry{"Space", "toggle selection for all messages in this row"},
+				m.commandHelpEntry("timeline", CommandMailDeleteConfirm, "delete highlighted or selected mail after confirmation"),
+				m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete highlighted or selected mail immediately"),
+				m.commandHelpEntry("timeline", CommandMailArchiveCurrent, "archive highlighted or selected mail immediately"),
+				m.commandHelpEntry("timeline", CommandMailMove, "move messages from one account to a folder"),
+				m.commandHelpEntry("timeline", CommandMailLabels, "clear checks to edit provider labels on one message"),
+			)
+		}
+		return shortcutHelpSection{"Timeline Search", entries}
 	}
 	if readerFocused {
 		if m.timeline.selectedEmail.IsDraft {

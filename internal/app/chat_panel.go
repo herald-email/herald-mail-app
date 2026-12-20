@@ -300,6 +300,40 @@ func (m *Model) chatWaitingLabel() string {
 
 const chatHiddenWarning = "Chat hidden at this size — widen terminal to open it"
 
+type chatResizeState uint8
+
+const (
+	chatNormal chatResizeState = iota
+	chatHiddenByResize
+	chatPaused
+)
+
+// A resize alone should not move the user's cursor. Only a deliberate action
+// in the exposed workspace should keep focus there when the drawer returns.
+func (m *Model) noteHiddenChatInteraction(msg tea.Msg) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		if _, modifier := modifierKeyMod(msg.Code); modifier {
+			return
+		}
+	case tea.PasteMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
+	default:
+		return
+	}
+	m.chatResize = chatPaused
+}
+
+func (m *Model) chatResumeHint() string {
+	hint := m.commandHint(keyboardScopeGlobal, CommandChatToggle, "Resume Chat")
+	if hint == "" || m.activeTab == tabCompose {
+		return "Click to Resume Chat"
+	}
+	if m.questionMarkBelongsToTextInput() || !m.shouldRouteBrowseProfileCommands() || m.showLogs {
+		return "Esc, then " + hint
+	}
+	return hint
+}
+
 // Reconcile the table with the drawer when status hints wrap to a new height.
 // The chat panel reads the layout on every render, but the table caches it.
 func (m *Model) syncChatTimelineHeight() {
@@ -425,6 +459,9 @@ func (m *Model) renderChatPanel() string {
 			field.Placeholder = "Draft only · no queue"
 		}
 		input = field.View()
+	}
+	if m.chatResize == chatPaused {
+		input = titleStyle.Render("Paused · " + m.chatResumeHint())
 	}
 	rows = append(rows, input)
 	for i, line := range rows {

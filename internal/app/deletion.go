@@ -64,6 +64,7 @@ func (m *Model) toggleTimelineSelection() {
 	if len(targets) == 0 {
 		return
 	}
+	m.clearSelectionNotice()
 	m.ensureTimelineSelection()
 	allSelected := true
 	selectable := 0
@@ -109,8 +110,8 @@ func (m *Model) canActOnTimelineSelection() bool {
 // Snapshot values, not pointers into a list that can change during sync.
 // A reorder alone is harmless, but replacing even one message invalidates
 // the user's confirmation, including when two accounts share a Message-ID.
-func (m *Model) timelineDeleteScope() map[models.MessageRef]bool {
-	emails := m.timelineActionEmails(false)
+func (m *Model) timelineDeleteScope(archive bool) map[models.MessageRef]bool {
+	emails := m.timelineActionEmails(archive)
 	scope := make(map[models.MessageRef]bool, len(emails))
 	for _, email := range emails {
 		if email != nil {
@@ -138,12 +139,14 @@ func (m *Model) confirmDeleteSelected() tea.Cmd {
 	if desc == "" {
 		return nil
 	}
+	m.clearSelectionNotice()
 	m.pendingDeleteConfirm = true
+	m.pendingDeleteAccounts = m.timelineAccountCounts(m.timelineActionEmails(false), false)
 	m.pendingDeleteDesc = desc
 	m.pendingArchive = false
-	scope := m.timelineDeleteScope()
+	scope := m.timelineDeleteScope(false)
 	m.pendingDeleteAction = func() tea.Cmd {
-		if m.activeTab != tabTimeline || !maps.Equal(scope, m.timelineDeleteScope()) {
+		if m.activeTab != tabTimeline || !maps.Equal(scope, m.timelineDeleteScope(false)) {
 			m.statusMessage = "Messages changed. Nothing deleted. Review the selection and try again."
 			return nil
 		}

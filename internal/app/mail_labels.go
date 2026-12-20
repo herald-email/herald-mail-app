@@ -38,7 +38,7 @@ func (m *Model) openMailLabels() tea.Cmd {
 		return nil
 	}
 	if len(m.selectedTimelineEmails(true)) > 0 {
-		m.statusMessage = "Clear selection to edit labels on the highlighted message"
+		m.statusMessage = labelSelectionNotice
 		return nil
 	}
 	email := m.currentTimelineRowEmail()

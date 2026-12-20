@@ -337,7 +337,12 @@ func (m *Model) normalizeFocusForLayout(plan LayoutPlan) {
 		m.setFocusedPanel(m.defaultFocusPanel())
 	}
 	if m.focusedPanel == panelChat && !plan.ChatVisible {
+		if m.showChat {
+			m.chatResize = chatHiddenByResize
+		}
 		m.setFocusedPanel(m.defaultFocusPanel())
+	} else if plan.ChatVisible && m.chatResize == chatHiddenByResize {
+		m.setFocusedPanel(panelChat)
 	}
 	if m.activeTab == tabTimeline && m.timeline.selectedEmail == nil && m.focusedPanel == panelPreview {
 		m.setFocusedPanel(panelTimeline)

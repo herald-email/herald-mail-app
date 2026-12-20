@@ -68,8 +68,8 @@ func (m *Model) openMailMovePicker() tea.Cmd {
 		}
 		if len(targets) == 0 {
 			source = ref.SourceID
-		} else if ref.SourceID != source {
-			m.statusMessage = "Select messages from one account to move them"
+		} else if ref.SourceID != source || ref.AccountID != targets[0].ref.AccountID {
+			m.statusMessage = moveSelectionNotice
 			return nil
 		}
 		if ref.Folder == "" {
@@ -121,6 +121,7 @@ func (m *Model) openMailMovePicker() tea.Cmd {
 	input := textinput.New()
 	input.Placeholder = "Filter folders"
 	input.CharLimit = 200
+	m.clearSelectionNotice()
 	m.mailMove = &mailMovePicker{targets: targets, folders: destinations, input: input}
 	return tea.Batch(m.timelineNativeImageClearCmd(), m.mailMove.input.Focus())
 }
@@ -235,7 +236,12 @@ func (m *Model) renderMailMovePicker() string {
 	width := min(68, m.windowWidth-6)
 	contentW := max(20, width-4)
 	p.input.SetWidth(contentW - 2)
-	lines := []string{m.theme.Text.Primary.Style().Bold(true).Render("Move " + countLabel(len(p.targets), "email", "emails")), ""}
+	title := "Move " + countLabel(len(p.targets), "email", "emails")
+	if m.hasMultipleAccounts() {
+		ref := p.targets[0].ref
+		title += " · " + m.selectionAccountName(ref.SourceID, ref.AccountID)
+	}
+	lines := []string{m.theme.Text.Primary.Style().Bold(true).Render(truncateVisual(title, contentW)), ""}
 	if p.moving {
 		lines = append(lines, safeChromeLine("Moving to "+p.destination+"…", contentW))
 	} else {

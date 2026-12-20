@@ -7,16 +7,47 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// These dialogs share one order for rendering, keyboard, paste and mouse
+// dispatch. Help temporarily covers its parent without resetting its choices.
+type dialogKind string
+
+const (
+	dialogNone     dialogKind = ""
+	dialogHelp     dialogKind = "Shortcut Help"
+	dialogAccounts dialogKind = "Accounts"
+	dialogProblem  dialogKind = "Report Problem"
+	dialogPrint    dialogKind = "Print Preview"
+)
+
+func (m *Model) topDialog() dialogKind {
+	if m.showHelp {
+		return dialogHelp
+	}
+	return m.dialogBelowHelp()
+}
+
+func (m *Model) dialogBelowHelp() dialogKind {
+	switch {
+	case m.showAccountSwitcher:
+		return dialogAccounts
+	case m.showProblemReport:
+		return dialogProblem
+	case m.previewPrintChooser:
+		return dialogPrint
+	default:
+		return dialogNone
+	}
+}
+
 func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	if model, cmd, handled := m.handleCalendarInvitationPromptKey(msg); handled {
-		return model, cmd, true
-	}
-
-	if model, cmd, handled := m.handlePreviewPrintChooserKey(msg); handled {
-		return model, cmd, true
-	}
-
-	if m.showProblemReport {
+	switch m.topDialog() {
+	case dialogHelp:
+		return m.handleShortcutHelpKey(msg)
+	case dialogAccounts:
+		return m.handleAccountSwitcherKey(msg)
+	case dialogPrint:
+		return m.handlePreviewPrintChooserKey(msg)
+	case dialogProblem:
 		switch shortcutKey(msg) {
 		case "esc", "q":
 			m.showProblemReport = false
@@ -40,6 +71,10 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		return m, nil, true
 	}
 
+	if model, cmd, handled := m.handleCalendarInvitationPromptKey(msg); handled {
+		return model, cmd, true
+	}
+
 	if m.pendingComposeExitPrompt {
 		switch shortcutKey(msg) {
 		case "k", "K", "y", "Y":
@@ -59,6 +94,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			action := m.pendingDeleteAction
 			m.pendingDeleteAction = nil
 			m.pendingDeleteDesc = ""
+			m.pendingDeleteAccounts = nil
 			if action != nil {
 				return m, action(), true
 			}
@@ -66,6 +102,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			m.pendingDeleteConfirm = false
 			m.pendingDeleteAction = nil
 			m.pendingDeleteDesc = ""
+			m.pendingDeleteAccounts = nil
 		}
 		return m, nil, true
 	}
@@ -434,17 +471,16 @@ func (m *Model) refreshCurrentFolder() tea.Cmd {
 
 func (m *Model) toggleChat() tea.Cmd {
 	if !m.loading {
-		if !m.showChat && m.windowWidth > 0 && !m.canRenderChat(m.windowWidth) {
+		if m.windowWidth > 0 && !m.canRenderChat(m.windowWidth) {
 			m.statusMessage = chatHiddenWarning
 			return nil
 		}
-		m.showChat = !m.showChat
+		m.showChat = !m.showChat || m.chatResize == chatPaused
 		if m.windowWidth > 0 {
 			m.updateTableDimensions(m.windowWidth, m.windowHeight)
 		}
 		if m.showChat {
-			m.focusedPanel = panelChat
-			m.chatInput.Focus()
+			m.setFocusedPanel(panelChat)
 			m.syncChatTimelineHeight()
 		} else {
 			m.chatInput.Blur()
@@ -583,6 +619,8 @@ func (m *Model) handleEscKey() (tea.Model, tea.Cmd) {
 	}
 	if m.activeTab == tabTimeline && m.timelineSelectedCount() > 0 {
 		m.clearTimelineSelection()
+		m.statusMessage = "Selection cleared"
+		m.updateTimelineTable()
 		return m, nil
 	}
 	if m.activeTab == tabTimeline && m.timeline.rangeMode {

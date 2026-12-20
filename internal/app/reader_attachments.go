@@ -172,6 +172,12 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 }
 
 func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
+	switch m.topDialog() {
+	case dialogPrint:
+		return truncateVisual(m.previewPrintHints(), width)
+	case dialogHelp:
+		return truncateVisual(m.shortcutHelpHintBarText(), width)
+	}
 	if !m.timeline.attachmentSavePrompt && (m.statusMessage == layoutSaveFailed || m.statusMessage == timelineReaderChanged) {
 		return truncateVisual(" esc: exit  "+m.statusMessage, width)
 	}

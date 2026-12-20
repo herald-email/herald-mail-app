@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -797,6 +798,7 @@ type Model struct {
 
 	// Chat panel
 	showChat         bool
+	chatResize       chatResizeState
 	chatMessages     []ai.ChatMessage // conversation history
 	chatMessageTimes []chatMessageTiming
 	chatWrappedLines []chatLine    // rendered rows shared by navigation and the viewport
@@ -924,10 +926,11 @@ type Model struct {
 	mailLabels *mailLabelPicker
 
 	// Deletion confirmation
-	pendingDeleteConfirm bool
-	pendingDeleteDesc    string
-	pendingDeleteAction  func() tea.Cmd
-	pendingArchive       bool // true = archive, false = delete
+	pendingDeleteConfirm  bool
+	pendingDeleteDesc     string
+	pendingDeleteAccounts []timelineAccountCount
+	pendingDeleteAction   func() tea.Cmd
+	pendingArchive        bool // true = archive, false = delete
 
 	// Unsubscribe confirmation
 	unsubscribeCtx           context.Context
@@ -1897,11 +1900,7 @@ func (m *Model) resetMailboxStateForFolder(folder string) {
 	m.timeline.bodyMessageID = ""
 	m.timeline.bodyLoading = false
 	m.resetTimelineThreadMemoryDossier()
-	m.timeline.selectedMessageIDs = make(map[string]bool)
-	m.timeline.searchResults = nil
-	m.timeline.searchMode = false
-	m.timeline.searchError = ""
-	m.timeline.searchToken++
+	m.resetMailboxSelection()
 	m.timeline.fullScreen = false
 	m.timelineTable.SetRows([]table.Row{})
 	m.timelineTable.SetCursor(0)
@@ -2151,6 +2150,21 @@ func (m *Model) applySettingsSaved(msg SettingsSavedMsg) tea.Cmd {
 
 // update handles app events; Update also schedules background image styling.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// A modal hidden by the terminal-size warning cannot safely accept a
+	// choice or a pasted query. Resize and background updates still run.
+	if m.belowMinimumSize() && m.topDialog() != dialogNone {
+		switch v := msg.(type) {
+		case tea.KeyPressMsg:
+			if shortcutKey(v) != "ctrl+c" {
+				return m, nil
+			}
+		case tea.PasteMsg, tea.MouseMsg:
+			return m, nil
+		}
+	}
+	if m.chatResize == chatHiddenByResize {
+		m.noteHiddenChatInteraction(msg)
+	}
 	if _, ok := msg.(transientStatusTickMsg); ok {
 		return m, transientStatusTick()
 	}
@@ -2610,8 +2624,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
-		if m.showHelp {
-			m.pasteShortcutHelp(msg.Content)
+		if dialog := m.topDialog(); dialog != dialogNone {
+			if dialog == dialogHelp {
+				m.pasteShortcutHelp(msg.Content)
+			}
 			return m, nil
 		}
 		if m.activeTab == tabMemories && m.memories.searchMode && !m.showSettings && !(m.showChat && m.focusedPanel == panelChat) {
@@ -2668,7 +2684,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(modifierCmd, cmd)
 
 	case tea.MouseMsg:
-		if m.mailLabels != nil || m.mailMove != nil {
+		if m.mailLabels != nil || m.mailMove != nil || m.topDialog() != dialogNone {
 			return m, nil
 		}
 		if model, cmd, handled := m.handleMouseMsg(msg); handled {
@@ -3908,15 +3924,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 const minTermWidth = 60
 const minTermHeight = 15
 
+func (m *Model) belowMinimumSize() bool {
+	return m.windowWidth > 0 && m.windowWidth < minTermWidth ||
+		m.windowHeight > 0 && m.windowHeight < minTermHeight
+}
+
 func (m *Model) View() tea.View {
 	// OAuth wait overlay takes over the entire screen when active.
 	if m.oauthWait != nil {
 		return m.oauthWait.View()
 	}
-	if m.windowWidth > 0 && m.windowWidth < minTermWidth {
-		return m.buildView(renderMinSizeMessage(m.windowWidth, m.windowHeight))
-	}
-	if m.windowHeight > 0 && m.windowHeight < minTermHeight {
+	if m.belowMinimumSize() {
 		return m.buildView(renderMinSizeMessage(m.windowWidth, m.windowHeight))
 	}
 	if m.accountValidation != nil {
@@ -3954,17 +3972,15 @@ func (m *Model) View() tea.View {
 	if m.mailMove != nil {
 		return m.buildView(m.renderMailMovePicker())
 	}
-	if m.showAccountSwitcher {
-		return m.buildView(m.renderAccountSwitcherOverlayView())
-	}
-	if m.showProblemReport {
-		return m.buildView(m.renderProblemReportOverlayView())
-	}
-	if m.previewPrintChooser {
-		return m.buildView(m.renderPreviewPrintChooserView())
-	}
-	if m.showHelp {
+	switch m.topDialog() {
+	case dialogHelp:
 		return m.buildView(m.renderShortcutHelpView())
+	case dialogAccounts:
+		return m.buildView(m.renderAccountSwitcherOverlayView())
+	case dialogProblem:
+		return m.buildView(m.renderProblemReportOverlayView())
+	case dialogPrint:
+		return m.buildView(m.renderPreviewPrintChooserView())
 	}
 	if m.shouldShowDemoWelcomeOverlay() {
 		return m.buildView(m.renderDemoWelcomeOverlayView())
@@ -4022,6 +4038,12 @@ func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.recordDemoKeyOverlayPress(msg)
 
 	if model, cmd, handled := m.handleShortcutHelpKey(msg); handled {
+		return model, cmd
+	}
+
+	// A visible dialog owns all remaining keys, including workspace shortcuts.
+	if m.topDialog() != dialogNone {
+		model, cmd, _ := m.handleOverlayKey(msg)
 		return model, cmd
 	}
 
@@ -4223,7 +4245,14 @@ func (m *Model) confirmArchiveSelected() tea.Cmd {
 			m.pendingDeleteConfirm = true
 			m.pendingDeleteDesc = desc
 			m.pendingArchive = true
+			m.clearSelectionNotice()
+			m.pendingDeleteAccounts = m.timelineAccountCounts(m.timelineActionEmails(true), true)
+			scope := m.timelineDeleteScope(true)
 			m.pendingDeleteAction = func() tea.Cmd {
+				if m.activeTab != tabTimeline || !maps.Equal(scope, m.timelineDeleteScope(true)) {
+					m.statusMessage = "Messages changed. Nothing archived. Review the selection and try again."
+					return nil
+				}
 				m.deleting = true
 				return m.archiveSelected()
 			}

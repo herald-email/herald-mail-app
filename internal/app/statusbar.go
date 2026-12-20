@@ -6,7 +6,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
-	"github.com/herald-email/herald-mail-app/internal/printing"
 )
 
 const titleTabGap = " "
@@ -259,8 +258,11 @@ func (m *Model) renderStatusBar() string {
 			w = 80
 		}
 		line := m.pendingDeleteDesc
-		if account := m.activeAccountLabel(); account != "" {
-			line = truncateVisual(account, max(12, min(24, w-5-ansi.StringWidth(line)))) + " · " + line
+		space := max(12, w-5-ansi.StringWidth(line))
+		if accounts := accountCountSummary(m.pendingDeleteAccounts, space); accounts != "" {
+			line = accounts + " · " + line
+		} else if account := m.activeAccountLabel(); account != "" {
+			line = truncateVisual(account, min(24, space)) + " · " + line
 		}
 		return m.theme.Severity.Destructive.Style().
 			Width(w).
@@ -320,18 +322,25 @@ func (m *Model) renderStatusBar() string {
 		}
 		parts = append(parts, title)
 	}
+	msg := strings.TrimSpace(m.statusMessageForActiveTab())
 	if m.activeTab == tabTimeline && !m.showLogs {
-		if selected := m.timelineSelectedCount(); selected > 0 {
-			parts = append(parts, countLabel(selected, "message selected", "messages selected"))
+		searchWidth := w - 2
+		if selected := m.timelineSelectionStatus(w / 2); selected != "" {
+			parts = append(parts, selected)
+			searchWidth -= ansi.StringWidth(selected) + 5
+			if msg == moveSelectionNotice || msg == labelSelectionNotice {
+				parts = append(parts, msg)
+				msg = ""
+			}
 		}
 		if m.timeline.searchMode {
-			parts = append(parts, m.timelineSearchStatus(w))
+			parts = append(parts, m.timelineSearchStatus(searchWidth))
 		}
 	}
 	if hover := m.terminalLinkHoverStatus(); hover != "" {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(hover)))
 	}
-	if msg := strings.TrimSpace(m.statusMessageForActiveTab()); msg != "" && !(m.demoMode && msg == "Demo data loaded") {
+	if msg != "" && !(m.demoMode && msg == "Demo data loaded") {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(msg)))
 	}
 	var badges []string
@@ -547,6 +556,9 @@ func (m *Model) statusMessageForActiveTab() string {
 	if warning := m.accountSignInWarning(); warning != "" {
 		return warning
 	}
+	if m.chatResize == chatHiddenByResize {
+		return chatHiddenWarning
+	}
 	if m.activeTab == tabContacts && strings.TrimSpace(m.contactStatusMessage) != "" {
 		return m.contactStatusMessage
 	}
@@ -671,12 +683,7 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 	} else if m.showProblemReport {
 		hints = joinHintSegments("e: email support", "c: copy report/logs", "s: save report", "f: copy feedback link", "esc: close")
 	} else if m.previewPrintChooser {
-		segments := []string{"1: Original Visual"}
-		for _, option := range printing.MarkdownThemes() {
-			segments = append(segments, option.Key+": "+strings.TrimPrefix(option.Name, "Markdown "))
-		}
-		segments = append(segments, "esc: cancel")
-		hints = joinHintSegments(segments...)
+		return m.previewPrintHints()
 	} else if m.pendingComposeExitPrompt {
 		return "[k/y] keep draft  │  [d/n] discard  │  esc: cancel"
 	} else if m.pendingDeleteConfirm || m.pendingUnsubscribe {
@@ -871,7 +878,11 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 	} else {
 		switch chrome.FocusedPanel {
 		case panelSidebar:
-			hints = joinHintSegments(m.timelineAction(CommandTimelineActivate, "open"), m.readerFocusKey()+": next panel", m.primaryTabShortcutHint(), m.movementHint("timeline", "nav"), "space: expand", m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "hide"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			open := "open"
+			if m.activeTab == tabTimeline && m.timelineSelectedCount() > 0 {
+				open = "switching mailbox clears checks"
+			}
+			hints = joinHintSegments(m.timelineAction(CommandTimelineActivate, open), m.readerFocusKey()+": next panel", m.primaryTabShortcutHint(), m.movementHint("timeline", "nav"), "space: expand", m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "hide"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		default:
 			hints = joinHintSegments(m.primaryTabShortcutHint(), m.commandHint(m.activeKeyboardScope(), CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandSidebarToggle, "sidebar"), m.commandHint(keyboardScopeGlobal, CommandChatToggle, "chat"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		}
@@ -980,6 +991,7 @@ func (m *Model) updateTableFocusStyles() {
 		m.timelineTable.SetStyles(m.activeTableStyle)
 		m.chatInput.Blur()
 	case panelChat:
+		m.chatResize = chatNormal
 		m.chatInput.Focus()
 		m.timelineTable.Blur()
 		m.timelineTable.SetStyles(m.inactiveTableStyle)

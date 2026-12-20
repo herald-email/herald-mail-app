@@ -322,10 +322,14 @@ func (m *Model) switchActiveAccount(sourceID models.SourceID) tea.Cmd {
 		m.activeTab = tabTimeline
 	}
 	m.accountSelectedFolders[sourceID] = targetFolder
+	hadChecks := m.timelineSelectedCount() > 0
 	m.resetMailboxStateForFolder(targetFolder)
 	m.hydrateCachedTimelineForCurrentFolder()
 	m.showAccountSwitcher = false
 	m.statusMessage = fmt.Sprintf("Switched to %s", m.activeAccountLabel())
+	if hadChecks {
+		m.statusMessage += " · checks cleared"
+	}
 	return tea.Batch(m.startLoading(), m.tickSpinner(), m.listenForSyncEvents())
 }
 

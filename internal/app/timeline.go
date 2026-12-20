@@ -815,12 +815,14 @@ func (m *Model) pruneTimelineSelection(displayEmails []*models.EmailData) {
 	}
 	for key := range m.timeline.selectedMessageIDs {
 		if !visible[key] {
+			m.clearSelectionNotice()
 			delete(m.timeline.selectedMessageIDs, key)
 		}
 	}
 }
 
 func (m *Model) clearTimelineSelection() {
+	m.clearSelectionNotice()
 	m.timeline.selectedMessageIDs = make(map[string]bool)
 	m.finishTimelineRangeSelection()
 }
@@ -919,6 +921,7 @@ func (m *Model) applyTimelineRangeSelection() {
 			}
 		}
 	}
+	m.clearSelectionNotice()
 	m.timeline.selectedMessageIDs = selected
 	m.updateTimelineTable()
 	m.timelineTable.SetCursor(cursor)
@@ -1509,7 +1512,7 @@ func (m *Model) timelineSortColumnTitle(title string, criterion timelineSortCrit
 	return title + " " + m.timeline.sortMode.directionIndicator()
 }
 
-func (m *Model) clearTimelineSearch() {
+func (m *Model) resetTimelineSearch() {
 	m.finishTimelineRangeSelection()
 	m.timeline.searchToken++
 	m.timeline.searchMode = false
@@ -1522,6 +1525,11 @@ func (m *Model) clearTimelineSearch() {
 	m.timeline.searchResultsSource = ""
 	m.timeline.semanticScores = nil
 	m.timeline.searchError = ""
+}
+
+func (m *Model) clearTimelineSearch() {
+	checked := m.timelineSelectedCount()
+	m.resetTimelineSearch()
 	if m.timeline.emailsCache != nil {
 		m.timeline.emails = m.timeline.emailsCache
 	}
@@ -1529,6 +1537,13 @@ func (m *Model) clearTimelineSearch() {
 	m.timeline.searchOrigin = nil
 	m.timeline.emailsCache = nil
 	m.updateTableDimensions(m.windowWidth, m.windowHeight)
+	if checked > 0 {
+		kept := m.timelineSelectedCount()
+		m.statusMessage = "Search cleared · selection kept"
+		if kept < checked {
+			m.statusMessage = fmt.Sprintf("Search cleared · %d unchecked", checked-kept)
+		}
+	}
 }
 
 func (m *Model) restoreTimelineOrigin(origin *timelineSearchOrigin) {
@@ -2847,10 +2862,15 @@ func (m *Model) timelineSearchStatus(width int) string {
 	if m.timeline.searchError != "" {
 		label = "Search failed · " + truncateVisual(m.timeline.searchError, max(20, width/3))
 	} else if m.timeline.searchResults != nil && query == strings.TrimSpace(m.timeline.searchResultsQuery) {
-		label = countLabel(len(m.timeline.searchResults), "result", "results")
+		messages, rows := len(m.timeline.searchResults), len(m.timeline.threadRowMap)
+		label = countLabel(messages, "result", "results")
+		if rows != messages {
+			label = countLabel(messages, "message", "messages") + " · " + countLabel(rows, "row", "rows")
+		}
 	}
 	if m.timeline.searchFocus == timelineSearchFocusResults {
-		label = truncateVisual(query, max(16, width/3)) + " · " + label
+		queryWidth := width - ansi.StringWidth(label+scope) - 6
+		label = truncateVisual(query, max(5, min(queryWidth, max(16, width/3)))) + " · " + label
 	}
 	return label + " · " + scope
 }
@@ -2896,6 +2916,12 @@ func (m *Model) timelineSearchRows(width int) []string {
 	if m.timelineIsReadOnlyDiagnostic() {
 		input.Placeholder = "Search this view"
 		actions = append(actions, "read-only local search")
+	} else if m.timelineSelectedCount() > 0 {
+		keep := fmt.Sprintf("keep %d selected", m.checksAfterSearch())
+		actions = []string{"Enter list", "Esc clear, " + keep, "Ctrl+I server", "/*term all folders"}
+		if ansi.StringWidth(strings.Join(actions, "  ")) > width {
+			actions = []string{"Enter", "Esc " + keep, "Ctrl+I server", "/*term all"}
+		}
 	} else {
 		cue := "Type /*term for all folders"
 		if m.timelineSearchesAllFolders() {
@@ -2953,7 +2979,6 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		)...), true
 	}
 	if m.timeline.searchMode {
-		q := m.timeline.searchInput.View()
 		if m.timeline.searchFocus == timelineSearchFocusResults {
 			if m.timeline.selectedEmail != nil && chrome.FocusedPanel == panelPreview {
 				if m.timelineIsReadOnlyDiagnostic() {
@@ -2980,14 +3005,13 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 				previewSegments = append(previewSegments, "z: full-screen", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("back to results"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 				return joinHintSegments(previewSegments...), true
 			}
-			if !m.timelineIsReadOnlyDiagnostic() && m.timelineSelectedCount() == 0 {
-				return m.timelineBrowseActions(), true
+			if m.timelineIsReadOnlyDiagnostic() {
+				return joinHintSegments("read-only", m.timelineBackHint("back to search"), m.timelineAction(CommandTimelineActivate, "open"), m.movementHint("timeline", "results"), m.timelineAction(CommandTimelineGroupCycle, "group")), true
 			}
-			return joinHintSegments(append(
-				[]string{fmt.Sprintf("%d results", len(m.timeline.threadRowMap)), m.commandHint("timeline", CommandComposeNew, "compose"), m.commandHint("timeline", CommandTimelineGroupCycle, "group")},
-				append(m.timelineMessageActionHintSegments(),
-					fmt.Sprintf("%s %s", displayShortcutKey(m.commandKey("timeline", CommandHelpSearch), keyDisplayHint), q), m.movementHint("timeline", "results"), "space: select", "enter: open", m.timelineBackHint("back to search"))...,
-			)...), true
+			if m.timelineSelectedCount() > 0 {
+				return m.timelineSelectionHints(), true
+			}
+			return m.timelineBrowseActions(), true
 		}
 		return joinHintSegments(m.timelineSearchRows(max(m.windowWidth, 80) - 2)...), true
 	}
@@ -3069,11 +3093,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		return joinHintSegments(segments...), true
 	}
 	if m.timelineSelectedCount() > 0 {
-		segments := []string{m.timelineAction(CommandBrowseBack, "clear"), "Space: select", m.timelineAction(CommandMailDeleteConfirm, "delete selected")}
-		if len(m.selectedTimelineArchiveEmails()) > 0 {
-			segments = append(segments, m.timelineAction(CommandMailArchiveCurrent, "archive selected"), m.timelineAction(CommandMailMove, "move selected"))
-		}
-		return joinHintSegments(segments...), true
+		return m.timelineSelectionHints(), true
 	}
 	if m.usesDefaultKeyboardProfile() && m.currentTimelineRowEmail() != nil {
 		return m.timelineBrowseActions(), true
@@ -4072,7 +4092,7 @@ func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, t
 					return m, m.startTimelineDraft(draft), true
 				}
 			}
-			if m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusResults {
+			if m.focusedPanel != panelSidebar && m.timeline.searchMode && m.timeline.searchFocus == timelineSearchFocusResults {
 				if m.focusedPanel == panelPreview {
 					m.setFocusedPanel(panelTimeline)
 					return m, nil, true

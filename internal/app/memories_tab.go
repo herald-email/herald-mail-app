@@ -622,7 +622,9 @@ func (m *Model) memoriesLayout(width, height int) memoriesLayoutSpec {
 		listW = rightAvailable - detailW
 	}
 	if listW < 18 {
-		listW = 18
+		// At the minimum Chat width both panes must share the remaining columns.
+		listW = min(18, rightAvailable/2)
+		detailW = rightAvailable - listW
 	}
 	return memoriesLayoutSpec{
 		width:       contentW,

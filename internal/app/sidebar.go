@@ -584,6 +584,15 @@ func (m *Model) selectSidebarFolder() (tea.Cmd, bool) {
 		m.toggleSidebarNode()
 		return nil, false
 	}
+	if node.fullPath != m.currentFolder {
+		hadChecks := m.timelineSelectedCount() > 0
+		m.resetMailboxSelection()
+		m.timeline.emails = nil
+		m.updateTimelineTable()
+		if hadChecks {
+			m.statusMessage = "Changed folder · checks cleared"
+		}
+	}
 	m.currentFolder = node.fullPath
 	m.loading = true
 	m.startTime = time.Now()
@@ -606,9 +615,13 @@ func (m *Model) switchSidebarAccountFolder(sourceID models.SourceID, folder stri
 	}
 	m.accountSelectedFolders[sourceID] = folder
 	if sourceID == m.activeSourceID {
+		hadChecks := m.timelineSelectedCount() > 0
 		m.resetMailboxStateForFolder(folder)
 		m.hydrateCachedTimelineForCurrentFolder()
 		m.statusMessage = fmt.Sprintf("Switched to %s", m.activeAccountLabel())
+		if hadChecks {
+			m.statusMessage += " · checks cleared"
+		}
 		return tea.Batch(m.startLoading(), m.tickSpinner(), m.listenForSyncEvents())
 	}
 	return m.switchActiveAccount(sourceID)

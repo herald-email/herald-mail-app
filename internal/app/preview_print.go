@@ -208,10 +208,7 @@ func boundedPreviewPrintStatus(s string) string {
 }
 
 func (m *Model) renderPreviewPrintChooserView() string {
-	backdrop := m.renderMainView()
-	if m.timeline.fullScreen {
-		backdrop = m.renderFullScreenEmail()
-	}
+	backdrop := m.renderShortcutHelpBackdropView()
 	w, h := m.windowWidth, m.windowHeight
 	if w <= 0 {
 		w = 80
@@ -230,18 +227,19 @@ func (m *Model) renderPreviewPrintChooserView() string {
 func (m *Model) previewPrintChooserLines(layout compactOverlayLayout, titleStyle, dimStyle lipgloss.Style) []string {
 	subject := strings.TrimSpace(m.previewPrintSubject())
 	remoteToggle := m.previewPrintRemoteToggleLabel()
-	if layout.contentHeight <= 8 {
+	// Keep a closed border above the status bar on short screens.
+	cancel := dimStyle.Render("Esc cancel   " + m.dialogHelpHint())
+	if layout.contentHeight < 11 {
 		lines := []string{titleStyle.Render("Print Preview")}
 		if subject != "" && layout.contentHeight >= 7 {
 			lines = append(lines, dimStyle.Render(truncate(subject, layout.contentWidth)))
 		}
 		lines = append(lines,
-			"",
 			m.previewPrintOptionRow("1", "Original Visual"),
 			m.previewPrintCompactThemeRow("2", "3"),
 			m.previewPrintCompactThemeRow("4", "5"),
 			remoteToggle,
-			dimStyle.Render("Esc cancel"),
+			cancel,
 		)
 		return lines
 	}
@@ -261,9 +259,13 @@ func (m *Model) previewPrintChooserLines(layout compactOverlayLayout, titleStyle
 	lines = append(lines,
 		remoteToggle,
 		"",
-		dimStyle.Render("Esc cancel"),
+		cancel,
 	)
 	return lines
+}
+
+func (m *Model) previewPrintHints() string {
+	return "1–5: system print dialog  i: images  " + m.dialogHelpHint() + "  Esc cancel"
 }
 
 func (m *Model) previewPrintRemoteToggleLabel() string {
