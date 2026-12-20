@@ -25,6 +25,9 @@ var (
 )
 
 func checkFixtureText(raw []byte) error {
+	if secretTokenPattern.Match(raw) || bytes.Contains(bytes.ToUpper(raw), []byte("BEGIN PRIVATE KEY")) {
+		return errUnsafeFixture
+	}
 	text := html.UnescapeString(string(foldedField.ReplaceAll(softBreak.ReplaceAll(raw, nil), nil)))
 	if decoded, err := url.PathUnescape(text); err == nil {
 		text = decoded
@@ -32,10 +35,10 @@ func checkFixtureText(raw []byte) error {
 	if privateQuery.MatchString(text) || secretTokenPattern.MatchString(text) || strings.Contains(strings.ToUpper(text), "BEGIN PRIVATE KEY") {
 		return errUnsafeFixture
 	}
-	return nil
+	return validateFixtureIdentifiers(raw)
 }
 
-func validateMailSecrets(data []byte) error {
+func validateMailFixture(data []byte) error {
 	if err := checkFixtureText(data); err != nil {
 		return err
 	}

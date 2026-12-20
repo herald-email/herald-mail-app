@@ -9,6 +9,8 @@ Herald exposes its MCP server through the primary `herald mcp` subcommand. It sp
 
 Choose **Settings → AI** and review the complete set of accounts. Read permission lets attached clients see cached data and history. Stdio does not identify individual client applications. Run separate profiles with separate caches when only one account should be visible.
 
+To keep read access but stop actions, allow reads and choose **No** for actions. To stop all MCP access, choose **No** for both. Review the [sharing choices](/security-privacy/#manage-sharing) and save. Remove copies already forwarded to a client or its providers through their own controls.
+
 For actions, first install a trusted local approval program. Set `mcp_approval_command` in your profile to its absolute executable path, restart Herald, then grant MCP read and action access. Changing the path invalidates the action grant. Leave actions disabled if no trusted reviewer is available.
 
 Herald passes a JSON object with `accounts`, `tool` and `arguments` on standard input. These may contain private content. The reviewer should display the operation and targets safely, obtain a fresh local decision, avoid logging and exit zero only on approval. Denial, missing executables, cancellation, timeouts after 90 seconds and revoked consent block dispatch. Only a minimal PATH is supplied. Keep the helper and its directory private. A client-provided approval flag has no effect.

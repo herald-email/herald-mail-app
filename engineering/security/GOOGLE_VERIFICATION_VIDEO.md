@@ -75,4 +75,6 @@ Use a dedicated test mailbox for the recording. A local demo can rehearse naviga
 | Mail | Create a message titled “Field trip checklist” with body “Pack a notebook for Friday.” Toggle read state, archive it and restore it. | English narration explaining why the mail scope needs write access. |
 | Calendar | Create “Notebook pickup” on a writable test calendar with no attendees. Change the time and delete it. | Calendar selection and both the create and edit results. |
 | Permissions | Show the recipient list and disabled sharing. Rehearse optional opt-in and revocation separately using only invented local data and a controlled recipient. | The selected settings and the refused follow-up after restarting. |
-| Cleanup | Disconnect the last test service and demonstrate the local status without displaying the callback or secrets. | A timestamped clip reference and the matching executable hash in the [worksheet](RELEASE_REVIEW.md). |
+| Cleanup | Keep a separate synthetic mail source in the profile. Unpair Calendar, then remove the last linked service for the test identity and demonstrate the local status without displaying the callback or secrets. | A timestamped clip reference and the matching executable hash in the [worksheet](RELEASE_REVIEW.md). |
+
+Herald requires at least one mail source. Before recording the cleanup step, add the replacement using only test data. Closing Herald or retiring the entire profile cannot demonstrate the in-app disconnect flow. Record any pending cleanup and the outcome after a restart.

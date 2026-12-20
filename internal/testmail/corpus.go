@@ -1,7 +1,6 @@
 package testmail
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -112,42 +111,36 @@ func ValidateCorpus(root string) error {
 
 // ValidateSanitizedBytes checks a single sanitized mail fixture.
 func ValidateSanitizedBytes(label string, data []byte) error {
-	if err := validateMailSecrets(data); err != nil {
+	if err := validateMailFixture(data); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
-	var failures []string
+	return nil
+}
+
+// Enforce the same allowlist on the source bytes, decoded headers and each
+// decoded MIME part. Return categories only, never matching strings.
+func validateFixtureIdentifiers(data []byte) error {
 	for _, match := range emailPattern.FindAll(data, -1) {
-		addr := strings.ToLower(string(match))
-		_, domain, ok := strings.Cut(addr, "@")
+		_, domain, ok := strings.Cut(string(match), "@")
 		if !ok || !allowedTestDomain(domain) {
-			failures = append(failures, fmt.Sprintf("%s: non-test email address", label))
+			return errors.New("non-test email address")
 		}
 	}
 	for _, match := range urlPattern.FindAll(data, -1) {
 		rawURL := strings.TrimRight(string(match), ".,;")
 		parsed, err := url.Parse(rawURL)
 		if err != nil || parsed.Hostname() == "" {
-			failures = append(failures, fmt.Sprintf("%s: unparsable URL", label))
-			continue
+			return errors.New("unparsable URL")
 		}
 		if !allowedTestHost(parsed.Hostname()) {
-			failures = append(failures, fmt.Sprintf("%s: external URL", label))
+			return errors.New("external URL")
 		}
 		if trackingParam.MatchString(parsed.RawQuery) {
-			failures = append(failures, fmt.Sprintf("%s: tracking query parameter", label))
+			return errors.New("tracking query parameter")
 		}
 	}
 	if uuidPattern.Match(data) {
-		failures = append(failures, fmt.Sprintf("%s: UUID-like value present", label))
-	}
-	if secretTokenPattern.Match(data) {
-		failures = append(failures, fmt.Sprintf("%s: secret-token-like value present", label))
-	}
-	if bytes.Contains(bytes.ToUpper(data), []byte("BEGIN PRIVATE KEY")) {
-		failures = append(failures, fmt.Sprintf("%s: private-key-like block present", label))
-	}
-	if len(failures) > 0 {
-		return errors.New(strings.Join(failures, "\n"))
+		return errors.New("UUID-like value present")
 	}
 	return nil
 }

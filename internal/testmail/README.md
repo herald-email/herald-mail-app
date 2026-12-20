@@ -65,4 +65,6 @@ go run ./tools/testmail-sanitize \
   -validate internal/testmail/testdata/corpus
 ```
 
-AI can help describe structure or suggest replacements, but deterministic validation is the commit gate.
+The sanitizer rewrites readable text and checks the result before replacing any output. The validator also checks decoded headers, MIME parts and nested messages for non-test addresses, external URLs, trackers, identifiers and credential-like content. If it rejects an encoded fixture, recreate the affected part with synthetic data in quarantine and encode it again. Keep the raw sample and any private review notes outside version control.
+
+A passing current corpus cannot establish whether an older fixture contained a real credential. Record the original owner's disposition privately using the [release review worksheet](../../engineering/security/RELEASE_REVIEW.md).

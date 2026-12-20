@@ -5,6 +5,8 @@ description: Configure Herald the first time it starts without an existing confi
 
 The first-run wizard appears when Herald cannot find a usable config at the default path or at the path passed with `-config`. It connects a mail account first, applies safe defaults, and lets people customize optional preferences only when they choose to.
 
+On macOS, a separate profile can still import the system address book if Contacts access is granted. To prevent this, launch with `HERALD_DISABLE_APPLE_CONTACTS=1 herald` and keep that setting on future launches. Demo mode skips this import.
+
 ## Overview
 
 Use the wizard to choose an account type first, then move through a compact provider-specific setup. Gmail OAuth can include Gmail and optional Google Calendar from one OAuth grant; Gmail App Password, Proton Mail Bridge, Fastmail, iCloud, Outlook, and Standard IMAP remain available from the same account chooser.
@@ -64,7 +66,7 @@ The Sync and cleanup step asks how much fetched preview data Herald should keep.
 
 When you save an account, Herald stores OAuth tokens, saved passwords and AI keys in the operating system credential store by default. Account names, endpoints, password commands and credential references remain in the private YAML file. See [profile migration and recovery](/reference/config/#upgrade-and-recover-a-profile) for older installations and the encrypted headless option.
 
-Google sign-in grants access to the services you choose. AI and MCP permissions are separate. Check the profile's accounts and recipients before allowing AI, background processing, MCP reads or MCP actions in **Settings → AI**. A local endpoint can forward requests to a cloud service. Leave sharing off if the destination or its terms are unclear.
+Google sign-in grants access to the services you choose. AI sharing, background processing, MCP reads and MCP actions start off. Review all accounts and recipients before opting in. A local endpoint can forward requests to a cloud service. You can [change or withdraw sharing permissions](/security-privacy/#manage-sharing) in **Settings → AI**.
 
 ## Troubleshooting
 

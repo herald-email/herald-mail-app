@@ -1,11 +1,32 @@
 package main
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRefusedEncodedInputPreservesExistingFixture(t *testing.T) {
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "input.eml"), filepath.Join(dir, "existing.eml")
+	const marker = "synthetic@private.invalid"
+	data := "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString([]byte(marker))
+	if err := os.WriteFile(in, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, []byte("already sanitized"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := run([]string{"-in", in, "-out", out})
+	if err == nil || strings.Contains(err.Error(), marker) {
+		t.Error("expected refusal without private content")
+	}
+	if saved, err := os.ReadFile(out); err != nil || string(saved) != "already sanitized" {
+		t.Error("existing fixture changed")
+	}
+}
 
 func TestRunSanitizesAndValidatesFixture(t *testing.T) {
 	dir := t.TempDir()

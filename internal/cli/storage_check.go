@@ -70,8 +70,18 @@ func runStorageCheck(args []string, stdout, stderr io.Writer, verify func(string
 		report("memory directory", err == nil && verify(dir) == nil)
 		if cfg.Memories.Obsidian.Enabled {
 			vault := strings.TrimSpace(cfg.Memories.Obsidian.VaultPath)
-			dir, err := memory.ExpandDirectory(vault)
-			report("Obsidian vault", vault != "" && err == nil && verify(dir) == nil)
+			// ExpandDirectory("") would select the memory store, not the vault.
+			if vault == "" {
+				report("Obsidian vault", false)
+				fmt.Fprintln(stderr, "Obsidian sync is enabled but no vault path is configured. Set memories.obsidian.vault_path or disable sync.")
+			} else {
+				dir, err := memory.ExpandDirectory(vault)
+				ok := err == nil && verify(dir) == nil
+				report("Obsidian vault", ok)
+				if !ok {
+					fmt.Fprintln(stderr, "Herald could not verify the vault volume. Check the configured path, mount and encryption status.")
+				}
+			}
 		}
 	}
 	endpoint, err := daemonapi.Resolve(&cfg, profile)

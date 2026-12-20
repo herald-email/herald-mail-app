@@ -28,6 +28,7 @@ jobs:
         id: oauth
         run: |
           python3 scripts/test_verification_evidence.py
+          python3 -B scripts/test_verify_ci_evidence.py
           scripts/google-verification-evidence.sh
       - name: Record successful verification
         run: |
