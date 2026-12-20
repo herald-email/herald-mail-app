@@ -110,6 +110,17 @@ func (m *Model) canResumeAttachmentSave(contacts bool) bool {
 	return !m.timeline.quickReplyOpen && (m.focusedPanel == panelPreview || m.timeline.fullScreen) && m.timelineHasAttachments()
 }
 
+// Only a real Help close can return control to a reader. Recheck ownership
+// then, because the underlying message or focus may have changed meanwhile.
+func (m *Model) resumeAttachmentSaveAfterHelp() {
+	for _, f := range []*readerAttachments{&m.timeline.readerAttachments, &m.contactFiles} {
+		if result := f.failureAfterHelp; result != nil {
+			f.failureAfterHelp = nil
+			m.applyAttachmentSaveResult(*result)
+		}
+	}
+}
+
 func (m *Model) applyAttachmentSaveResult(msg AttachmentSavedMsg) {
 	f := &m.timeline.readerAttachments
 	email, body := m.timeline.selectedEmail, m.timeline.body
@@ -125,12 +136,17 @@ func (m *Model) applyAttachmentSaveResult(msg AttachmentSavedMsg) {
 		if f.pendingSave != job {
 			return
 		}
-		f.pendingSave = nil
 		idx := f.selectedAttachment
 		if !active || f.attachmentSavePrompt || email == nil || email.MessageRef() != job.ref || body == nil ||
 			idx < 0 || idx >= len(body.Attachments) || &body.Attachments[idx] != job.file {
+			f.pendingSave = nil
 			return
 		}
+		if msg.Err != nil && m.showHelp {
+			f.failureAfterHelp = &msg
+			return
+		}
+		f.pendingSave = nil
 		if msg.Err != nil && !m.canResumeAttachmentSave(msg.Contacts) {
 			return
 		}

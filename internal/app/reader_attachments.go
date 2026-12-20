@@ -18,9 +18,10 @@ type readerAttachments struct {
 	attachmentSavePrompt bool
 	attachmentSaveInput  textinput.Model
 	attachmentSaveIssue
-	pendingSave *attachmentSaveAttempt
-	saveRef     models.MessageRef
-	saveFile    *models.Attachment
+	pendingSave      *attachmentSaveAttempt
+	failureAfterHelp *AttachmentSavedMsg
+	saveRef          models.MessageRef
+	saveFile         *models.Attachment
 }
 
 func newReaderAttachments() readerAttachments {
@@ -48,6 +49,7 @@ func (f *readerAttachments) openSave(email *models.EmailData, body *models.Email
 		name = "attachment"
 	}
 	f.pendingSave = nil
+	f.failureAfterHelp = nil
 	path, issue := checkAttachmentDestination(expandTilde("~/Downloads/"+name), false)
 	f.attachmentSaveInput.SetValue(path)
 	f.attachmentSaveInput.CursorEnd()

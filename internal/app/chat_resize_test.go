@@ -138,3 +138,49 @@ func TestChatResizeResumeFromSearch(t *testing.T) {
 		})
 	}
 }
+
+func TestChatMatchesReturnWhileNarrow(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		tab      int
+		navigate bool
+	}{
+		{"timeline", tabTimeline, false},
+		{"memories", tabMemories, false},
+		{"resume_after_navigation", tabTimeline, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := chatMatchesModel(t)
+			if tc.tab == tabMemories {
+				m.Update(keyRunes("4"))
+			}
+			showChatMatch(t, m, "msg-002")
+			m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			m.Update(keyCode(tea.KeyEsc))
+			if m.activeTab != tc.tab || m.chatMatchReturn != nil || m.timeline.chatFilterMode {
+				t.Fatal("Esc must restore the workspace and leave the match list")
+			}
+			if m.chatInput.Focused() || !strings.Contains(stripANSI(m.View().Content), "Chat hidden") {
+				t.Error("the original workspace should explain why Chat is temporarily hidden")
+			}
+			if tc.navigate {
+				m.Update(keyCode(tea.KeyDown))
+			}
+			m.Update(tea.WindowSizeMsg{Width: 50, Height: 15})
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+			if tc.navigate {
+				if m.chatInput.Focused() || !strings.Contains(stripANSI(m.View().Content), "g: Resume Chat") {
+					t.Fatal("navigation while narrow should leave Chat paused with a resume hint")
+				}
+				m.Update(keyRunes("g"))
+			}
+			if !m.showChat || m.focusedPanel != panelChat || !m.chatInput.Focused() || !strings.Contains(stripANSI(m.renderChatPanel()), "Found one") {
+				t.Fatal("widening or resuming should restore the same focused conversation")
+			}
+			m.Update(keyRunes("d"))
+			if m.chatInput.Value() != "d" || m.pendingDeleteConfirm {
+				t.Fatal("the restored conversation should receive the next key")
+			}
+		})
+	}
+}

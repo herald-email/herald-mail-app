@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -225,9 +226,56 @@ func normalizeChatAgentTimelineMode(mode string) string {
 type chatMatchOrigin struct {
 	tab    int
 	anchor string
-	// Explicit ID matches layer over the active Timeline (possibly a search).
-	// Query-based matches use the search pipeline's existing origin.
+	// Explicit IDs only change the displayed rows. A query can also
+	// temporarily replace an existing search, including its reader.
 	explicit *timelineSearchOrigin
+	search   *chatMatchSearch
+}
+
+// The original mailbox view and its cache remain live throughout both searches.
+// Keep only the visible search state. Tokens must advance on both transitions.
+type chatMatchSearch struct {
+	reader      *timelineSearchOrigin
+	input       string
+	cursor      int
+	focus       timelineSearchFocus
+	results     []*models.EmailData
+	query       string
+	source      string
+	searchError string
+	scores      map[string]float64
+}
+
+func (m *Model) captureChatMatchSearch() *chatMatchSearch {
+	t := &m.timeline
+	return &chatMatchSearch{
+		reader:      m.captureTimelineOrigin(),
+		input:       t.searchInput.Value(),
+		cursor:      t.searchInput.Position(),
+		focus:       t.searchFocus,
+		results:     slices.Clone(t.searchResults),
+		query:       t.searchResultsQuery,
+		source:      t.searchResultsSource,
+		searchError: t.searchError,
+		scores:      t.semanticScores,
+	}
+}
+
+func (m *Model) restoreChatMatchSearch(saved *chatMatchSearch) {
+	t := &m.timeline
+	t.searchMode = true
+	t.searchInput.SetValue(saved.input)
+	t.searchInput.SetCursor(saved.cursor)
+	t.searchFocus = saved.focus
+	if t.searchFocus == timelineSearchFocusInput {
+		t.searchInput.Focus()
+	}
+	t.searchResults = saved.results
+	t.searchResultsQuery = saved.query
+	t.searchResultsSource = saved.source
+	t.searchError = saved.searchError
+	t.semanticScores = saved.scores
+	m.restoreTimelineOrigin(saved.reader)
 }
 
 // Only an explicit /matches action leaves Chat, never an asynchronous answer.
@@ -265,6 +313,9 @@ func (m *Model) viewChatMatches() tea.Cmd {
 		if query == "" {
 			m.statusMessage = "Agent Timeline search needs a query."
 			return nil
+		}
+		if m.timeline.searchMode {
+			origin.search = m.captureChatMatchSearch()
 		}
 		m.activeTab = tabTimeline
 		m.openTimelineSearch()
@@ -315,12 +366,10 @@ func (m *Model) finishChatMatches() tea.Cmd {
 		}
 	}
 	m.activeTab = origin.tab
-	m.showChat = m.canRenderChat(m.windowWidth)
-	if m.showChat {
-		m.setFocusedPanel(panelChat)
-	} else {
-		m.setFocusedPanel(panelTimeline)
-	}
+	// Restore the requested focus even when narrow. Layout already suspends
+	// Chat until it fits and respects navigation in the exposed workspace.
+	m.showChat = true
+	m.setFocusedPanel(panelChat)
 	m.updateTableDimensions(m.windowWidth, m.windowHeight)
 	return cmd
 }

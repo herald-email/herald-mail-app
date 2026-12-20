@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -241,5 +242,135 @@ func TestChatMatchesGuardConfirmationAfterCursorMoves(t *testing.T) {
 	m.Update(keyRunes("y"))
 	if m.deleting || m.pendingDeleteConfirm {
 		t.Fatal("the cursor moved while confirming, the newly highlighted mail should remain untouched")
+	}
+}
+
+// A query proposal uses the same async Timeline pipeline as an ordinary search.
+// Feed the model synthetic provider and search replies with production tokens.
+func showChatQueryMatch(t *testing.T, m *Model, mode string) int {
+	t.Helper()
+	m.chatAgent = &fakeChatAgentRunner{}
+	m.Update(keyRunes("g"))
+	intent := &agent.TimelineIntent{Mode: mode, Query: "invoice"}
+	m.Update(ChatAgentResponseMsg{Result: agent.ChatResult{Reply: "One invoice", Timeline: intent}})
+	m.chatInput.SetValue("/matches")
+	_, cmd := m.Update(keyCode(tea.KeyEnter))
+	if cmd == nil || m.showChat || !m.timeline.searchMode || m.timeline.searchInput.Value() != chatAgentSearchQueryForIntent(intent) {
+		t.Fatalf("did not open the proposed query, got %q", m.timeline.searchInput.Value())
+	}
+	return m.timeline.searchToken
+}
+
+func TestChatMatchesQueryRestoresSearch(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode      string
+		preview, cancel bool
+	}{
+		{"keyword", agent.TimelineModeKeyword, false, false},
+		{"semantic with reader", agent.TimelineModeSemantic, true, false},
+		{"hybrid", agent.TimelineModeHybrid, false, false},
+		{"cancel while loading", agent.TimelineModeKeyword, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := chatMatchesModel(t)
+			invoice := m.timeline.emails[1]
+			m.timelineTable.SetCursor(1)
+			m.openTimelineSearch()
+			outerToken := m.timeline.searchToken
+			const outer = "/* report"
+			first := *m.timeline.emails[0]
+			first.Subject = "Weekly report"
+			first.Folder = "Archive"
+			original := m.timeline.emails[2]
+			m.timeline.searchInput.SetValue(outer)
+			m.timeline.searchInput.SetCursor(4)
+			m.timeline.searchAutoFocusResults = true
+			m.Update(SearchResultMsg{Token: outerToken, Query: outer, Source: "cross", Emails: []*models.EmailData{&first, original}, Scores: map[string]float64{original.MessageID: .8}})
+			m.timelineTable.SetCursor(1)
+			if m.currentTimelineRowEmail() != original {
+				t.Fatal("unexpected original row")
+			}
+			if tc.preview {
+				m.Update(keyCode(tea.KeyEnter))
+				m.Update(EmailBodyMsg{MessageID: original.MessageID, Body: &models.EmailBody{TextPlain: "saved report"}})
+			}
+			token := showChatQueryMatch(t, m, tc.mode)
+			reply := SearchResultMsg{Token: token, Query: m.timeline.searchInput.Value(), Source: "local", Emails: []*models.EmailData{invoice}}
+			m.Update(SearchResultMsg{Token: outerToken, Query: outer, Err: errors.New("late original search")})
+			if m.timeline.searchError != "" {
+				t.Fatal("stale search replaced the new one")
+			}
+			if !tc.cancel {
+				m.Update(reply)
+				if m.currentTimelineRowEmail() != invoice {
+					t.Fatal("wrong query result")
+				}
+				// A different sort reverses the old search's row numbers.
+				m.timeline.sortMode = m.timeline.sortMode.flipped()
+				m.Update(keyCode(tea.KeyEsc))
+			}
+			m.Update(keyCode(tea.KeyEsc))
+			if !m.showChat || m.focusedPanel != panelChat || !m.timeline.searchMode || m.timeline.searchInput.Value() != outer {
+				t.Fatalf("back from matches: chat=%v search=%v input=%q", m.showChat, m.timeline.searchMode, m.timeline.searchInput.Value())
+			}
+			if _, cmd := m.Update(TimelineSearchDebounceMsg{Token: token, Query: reply.Query}); cmd != nil {
+				t.Error("late debounce restarted the match search")
+			}
+			m.Update(reply)
+			m.Update(SearchResultMsg{Token: outerToken, Query: outer, Err: errors.New("stale outer search")})
+			m.Update(keyCode(tea.KeyEsc))
+			if m.showChat || m.timeline.searchFocus != timelineSearchFocusResults || m.timeline.searchInput.Position() != 4 ||
+				m.timeline.searchResultsQuery != outer || m.timeline.searchResultsSource != "cross" || m.timeline.searchError != "" ||
+				len(m.timeline.searchResults) != 2 || m.timeline.searchResults[0] != &first || m.timeline.semanticScores[original.MessageID] != .8 || m.currentTimelineRowEmail() != original {
+				t.Fatal("prior results, cursor or selected identity lost on delayed responses")
+			}
+			if tc.preview {
+				if m.timeline.selectedEmail != original || m.timeline.body == nil || m.timeline.body.TextPlain != "saved report" {
+					t.Fatal("original reader lost")
+				}
+				m.Update(keyCode(tea.KeyEsc))
+			}
+			m.Update(keyCode(tea.KeyEsc))
+			m.Update(keyCode(tea.KeyEsc))
+			if m.timeline.searchMode || m.timeline.searchOrigin != nil || m.currentTimelineRowEmail() != invoice {
+				t.Fatal("leaving original search did not return to its original inbox row")
+			}
+		})
+	}
+}
+
+func TestChatMatchesQueryDoesNotReviveRemovedHit(t *testing.T) {
+	m := chatMatchesModel(t)
+	keep, removed := m.timeline.emails[0], m.timeline.emails[1]
+	m.openTimelineSearch()
+	m.timeline.searchInput.SetValue("report")
+	m.timeline.searchAutoFocusResults = true
+	m.Update(SearchResultMsg{Token: m.timeline.searchToken, Query: "report", Source: "local", Emails: []*models.EmailData{keep, removed}})
+	m.timelineTable.SetCursor(1)
+	m.Update(keyCode(tea.KeyEnter))
+	m.Update(EmailBodyMsg{MessageID: removed.MessageID, Body: &models.EmailBody{TextPlain: "removed"}})
+	token := showChatQueryMatch(t, m, agent.TimelineModeKeyword)
+	m.Update(SearchResultMsg{Token: token, Query: "/k invoice", Source: "local", Emails: []*models.EmailData{removed}})
+	m.pruneTimelineStateAfterDeletion(models.DeletionResult{MessageID: removed.MessageID})
+	m.Update(keyCode(tea.KeyEsc))
+	m.Update(keyCode(tea.KeyEsc))
+	if !m.timeline.searchMode || len(m.timeline.searchResults) != 1 || m.currentTimelineRowEmail() != keep || m.timeline.selectedEmail != nil || m.timeline.body != nil {
+		t.Fatal("restored search should contain only the surviving row and no stale reader")
+	}
+}
+
+func TestChatMatchesQueryDiscardOnMailboxReset(t *testing.T) {
+	m := chatMatchesModel(t)
+	m.openTimelineSearch()
+	m.timeline.searchInput.SetValue("report")
+	m.timeline.searchAutoFocusResults = true
+	m.Update(SearchResultMsg{Token: m.timeline.searchToken, Query: "report", Source: "local", Emails: []*models.EmailData{m.timeline.emails[2]}})
+	token := showChatQueryMatch(t, m, agent.TimelineModeKeyword)
+	m.resetMailboxStateForFolder("Archive")
+	m.openTimelineSearch()
+	m.Update(SearchResultMsg{Token: token, Query: "/k invoice", Source: "local", Emails: mockEmails()})
+	m.Update(keyCode(tea.KeyEsc))
+	if m.showChat || m.timeline.searchMode || m.chatMatchReturn != nil || m.currentTimelineRowEmail() != nil {
+		t.Fatal("later search in another mailbox revived a previous Chat or query")
 	}
 }

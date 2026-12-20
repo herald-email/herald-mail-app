@@ -695,6 +695,10 @@ func (m *Model) clearTimelinePreviewIfDeleted(ids map[string]bool) {
 	if len(ids) == 0 {
 		return
 	}
+	// A result removed while viewing /matches must stay gone on return.
+	if back := m.chatMatchReturn; back != nil && back.search != nil {
+		back.search.results, _ = pruneEmailSliceByMessageID(back.search.results, ids)
+	}
 	if origin := m.timeline.searchOrigin; origin != nil && origin.selectedEmail != nil && (ids[origin.selectedEmail.MessageID] || ids[timelineSelectionKey(origin.selectedEmail)]) {
 		origin.selectedEmail = nil
 		origin.body = nil

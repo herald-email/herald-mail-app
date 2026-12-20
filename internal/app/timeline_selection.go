@@ -184,6 +184,7 @@ func (m *Model) checksAfterSearch() int {
 // Leaving a mailbox invalidates the search origin, in-flight responses and
 // range anchor as well as the checks. A refresh of the same view keeps them.
 func (m *Model) resetMailboxSelection() {
+	m.chatMatchReturn = nil
 	m.clearTimelineSelection()
 	m.resetTimelineSearch()
 	m.timeline.searchOrigin = nil

@@ -1569,6 +1569,10 @@ func (m *Model) resetTimelineSearch() {
 func (m *Model) clearTimelineSearch() {
 	checked := m.timelineSelectedCount()
 	m.resetTimelineSearch()
+	if back := m.chatMatchReturn; back != nil && back.search != nil {
+		m.restoreChatMatchSearch(back.search)
+		return
+	}
 	if m.timeline.emailsCache != nil {
 		m.timeline.emails = m.timeline.emailsCache
 	}

@@ -75,6 +75,7 @@ func (m *Model) handleShortcutHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, 
 			m.helpScrollOffset = 0
 			m.helpSearchActive = false
 			m.helpSearch = ""
+			m.resumeAttachmentSaveAfterHelp()
 			return m, nil, true
 		case "/":
 			m.helpSearchActive = true

@@ -3249,3 +3249,11 @@ Use synthetic mail and a disposable Downloads folder. Compare tmux with two term
 - [x] At 80×18 in both keyboard profiles, select the second Step 3 file and save under a regular file. Show the cause before the path, identify the component and make details available. Try a missing folder, a target already on disk, cancel and a valid retry. Keep the path, caret, file selection and numbered alternative without overwriting data.
 - [x] Grow the same inbox from 18 to 26 rows at 80, 120 and 220 columns. Never lose a visible message on growth. Preserve short hints, active reading position, selected file and pinned layout after resizing or restart. Check long paragraphs, code and tables at wide sizes.
 - [x] Mix CJK, emoji, plain text, stars, unread, selection and attachment markers in light, dark and unstyled views. Compare borders on redraw, resize and focus change in two width modes and a native terminal where available. Check the accessible focus label and optional symbols.
+
+## TC-UI-Interruptions — Resume a file save or Chat after an interruption
+
+Use synthetic mail and a controlled Chat runner. Pause a local attachment write so the error arrives during Help, and check that returning from a temporary match list preserves the original workspace.
+
+- [x] From Timeline and Contacts, submit a valid file destination, open Help with F12 and make the parent directory unavailable. Leave Help focused until it closes. Restore the failure, editable path and caret for the original file, then correct the destination and retry. Ignore a stale result after a change of target.
+- [x] Open Chat from a selected Timeline search result. Follow a different keyword query with `/matches`, then back out through the search field and Chat. Restore the previous query, results and selected message. Reject late match results. Leave the original search and return to the inbox.
+- [x] Open Chat matches at 120×40, shrink to 80×24 and press Esc. Explain how to reveal Chat. Resize through 50×15 and widen again. Restore the conversation and input focus unless the user navigated in the exposed workspace, in which case show the active profile’s Resume Chat shortcut.

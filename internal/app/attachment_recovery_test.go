@@ -233,3 +233,115 @@ func TestAttachmentSaveSmallWindowProtectsPrompt(t *testing.T) {
 		})
 	}
 }
+
+// Hold the disk command until Help owns input so the ordering is deterministic.
+func saveFailureDuringHelp(t *testing.T, contacts, custom bool) (*Model, string) {
+	t.Helper()
+	m, downloads := openSecondSave(t, contacts, custom)
+	dir := filepath.Join(downloads, "temporary")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f := m.activeReaderAttachments()
+	f.attachmentSaveInput.SetValue("~/Downloads/temporary/report.csv")
+	f.attachmentSaveInput.SetCursor(13)
+	_, save := m.Update(keyCode(tea.KeyEnter))
+	if save == nil || f.attachmentSavePrompt {
+		t.Fatal("save did not start")
+	}
+	helpKey := tea.KeyF12
+	if custom {
+		helpKey = tea.KeyF7
+	}
+	m.Update(keyCode(helpKey))
+	m.Update(keyRunes("/"))
+	m.Update(keyRunes("file"))
+	if !m.showHelp || !m.helpSearchActive || m.helpSearch != "file" {
+		t.Fatal("Help search did not open")
+	}
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	failed := save().(AttachmentSavedMsg)
+	if failed.Err == nil {
+		t.Fatal("expected delayed disk error")
+	}
+	m.Update(failed)
+	if !m.showHelp || !m.helpSearchActive || m.helpSearch != "file" || f.attachmentSavePrompt {
+		t.Fatal("late failure displaced Help search")
+	}
+	m.Update(keyCode(tea.KeyEsc))
+	if !m.showHelp || m.helpSearchActive || f.attachmentSavePrompt {
+		t.Fatal("clearing the Help query must not reopen the save prompt")
+	}
+	return m, downloads
+}
+
+func TestAttachmentSaveFailureDuringHelp(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		contacts, custom bool
+		closeKey         rune
+	}{
+		{"timeline", false, false, tea.KeyEsc},
+		{"contacts", true, false, '?'},
+		{"custom Help", true, true, tea.KeyF7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, downloads := saveFailureDuringHelp(t, tc.contacts, tc.custom)
+			f := m.activeReaderAttachments()
+			m.Update(keyCode(tc.closeKey))
+			if m.showHelp || !f.attachmentSavePrompt || !f.attachmentSaveInput.Focused() || f.selectedAttachment != 1 ||
+				f.attachmentSaveInput.Value() != "~/Downloads/temporary/report.csv" || f.attachmentSaveInput.Position() != 13 {
+				t.Fatal("closing Help did not return to the failed save with the original file, path and caret")
+			}
+			screen := stripANSI(m.View().Content)
+			if !strings.Contains(screen, "Missing folder") || !strings.Contains(screen, "temporary") {
+				t.Fatalf("missing failure diagnosis:\n%s", screen)
+			}
+			f.attachmentSaveInput.SetValue("~/Downloads/retry.csv")
+			_, retry := m.Update(keyCode(tea.KeyEnter))
+			if retry == nil {
+				t.Fatal("retry not dispatched")
+			}
+			m.Update(retry())
+			if data, err := os.ReadFile(filepath.Join(downloads, "retry.csv")); err != nil || string(data) != "only second" {
+				t.Fatalf("invalid retry: %q %v", data, err)
+			}
+			m.Update(keyRunes("?"))
+			m.Update(keyCode(tea.KeyEsc))
+			if f.attachmentSavePrompt {
+				t.Fatal("failure replayed after successful retry")
+			}
+		})
+	}
+}
+
+func TestAttachmentSaveFailureAfterHelpChecksTarget(t *testing.T) {
+	for _, scenario := range []string{"file", "message", "surface", "new prompt", "confirmation"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, _ := saveFailureDuringHelp(t, false, false)
+			f := m.activeReaderAttachments()
+			switch scenario {
+			case "file":
+				f.selectedAttachment = 0
+			case "message":
+				m.timeline.selectedEmail = &models.EmailData{MessageID: "other"}
+			case "surface":
+				m.activeTab = tabContacts
+			case "new prompt":
+				f.openSave(m.timeline.selectedEmail, m.timeline.body)
+				f.attachmentSaveInput.SetValue("new.csv")
+			case "confirmation":
+				m.pendingDeleteConfirm = true
+			}
+			m.Update(keyRunes("q"))
+			if m.showHelp || f.pendingSave != nil || f.attachmentSavePrompt != (scenario == "new prompt") || f.attachmentSaveWarning != "" {
+				t.Fatal("delayed failure took over another target")
+			}
+			if scenario == "new prompt" && f.attachmentSaveInput.Value() != "new.csv" {
+				t.Fatal("lost newer path")
+			}
+		})
+	}
+}
