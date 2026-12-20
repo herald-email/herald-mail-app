@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"os"
 	"strings"
 	"time"
 
@@ -298,7 +299,8 @@ var importAppleContactsFromSystem = contacts.ImportFromAppleContacts
 
 func (m *Model) importAppleContacts() tea.Cmd {
 	return func() tea.Msg {
-		if m.demoMode {
+		// Contacts.framework is scoped to the OS user, even when HOME is isolated.
+		if m.demoMode || os.Getenv("HERALD_DISABLE_APPLE_CONTACTS") == "1" {
 			return AppleContactsImportedMsg{Count: 0}
 		}
 		addrs, err := importAppleContactsFromSystem()

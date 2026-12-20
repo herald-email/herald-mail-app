@@ -18,6 +18,8 @@ import (
 	"math/big"
 	"net"
 	"net/mail"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,14 +90,15 @@ func WithWaitTimeout(timeout time.Duration) Option {
 // Lab owns a set of virtual IMAP accounts and one SMTP router that can deliver
 // messages between them.
 type Lab struct {
-	t          testing.TB
-	accounts   map[string]*Account
-	smtpAddr   string
-	smtpLn     net.Listener
-	tlsCert    tls.Certificate
-	timeout    time.Duration
-	capturedMu sync.Mutex
-	captured   []CapturedMessage
+	t              testing.TB
+	accounts       map[string]*Account
+	smtpAddr       string
+	smtpLn         net.Listener
+	tlsCert        tls.Certificate
+	bridgeCertPath string
+	timeout        time.Duration
+	capturedMu     sync.Mutex
+	captured       []CapturedMessage
 }
 
 // Account is one virtual mailbox account.
@@ -148,11 +151,16 @@ func Start(t testing.TB, opts ...Option) *Lab {
 	if err != nil {
 		t.Fatalf("testmail: generate TLS cert: %v", err)
 	}
+	certPath := filepath.Join(t.TempDir(), "bridge.pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0600); err != nil {
+		t.Fatal(err)
+	}
 	lab := &Lab{
-		t:        t,
-		accounts: make(map[string]*Account),
-		tlsCert:  cert,
-		timeout:  cfg.timeout,
+		bridgeCertPath: certPath,
+		t:              t,
+		accounts:       make(map[string]*Account),
+		tlsCert:        cert,
+		timeout:        cfg.timeout,
 	}
 
 	for _, spec := range cfg.accounts {
@@ -241,6 +249,7 @@ func (a *Account) Config(cachePath string) *config.Config {
 	smtpHost, smtpPort := splitHostPort(a.t, a.lab.smtpAddr)
 	cfg := &config.Config{}
 	cfg.Vendor = "protonmail"
+	cfg.BridgeCertificate = a.lab.bridgeCertPath
 	cfg.Credentials.Username = a.Address
 	cfg.Credentials.Password = a.Password
 	cfg.Server.Host = host

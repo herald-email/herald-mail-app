@@ -2,7 +2,6 @@ package imap
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap-idle"
 	"github.com/emersion/go-imap/client"
+	"github.com/herald-email/herald-mail-app/internal/bridgetls"
 	"github.com/herald-email/herald-mail-app/internal/cache"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/logger"
@@ -238,9 +238,7 @@ func (c *Client) newEmailsNotification(folder string, emails []*models.EmailData
 	}
 }
 
-// isLocalServer reports whether the IMAP server is a local bridge (ProtonMail Bridge,
-// local proxy, etc.) that requires InsecureSkipVerify. External providers such as
-// Gmail, Fastmail, and Outlook use implicit TLS with valid certificates.
+// Local servers negotiate STARTTLS. Remote providers use implicit TLS.
 func (c *Client) isLocalServer() bool {
 	h := c.cfg.Server.Host
 	return strings.EqualFold(h, "localhost") || net.ParseIP(h).IsLoopback()
@@ -294,25 +292,22 @@ func (c *Client) connectLocked() error {
 	addr := net.JoinHostPort(c.cfg.Server.Host, fmt.Sprint(c.cfg.Server.Port))
 	logger.Debug("Connect: dialing IMAP addr=%s localServer=%v vendor=%s", addr, c.isLocalServer(), c.cfg.Vendor)
 
-	var err error
+	tlsCfg, err := bridgetls.Config(c.cfg.Vendor, c.cfg.Server.Host, c.cfg.BridgeCertificate)
+	if err != nil {
+		return err
+	}
 	if c.isLocalServer() {
-		// Local bridge: plain TCP + StartTLS with self-signed cert tolerance.
 		c.client, err = client.Dial(addr)
 		if err != nil {
 			return fmt.Errorf("failed to connect to IMAP server: %w", err)
 		}
 		c.client.ErrorLog = discardLogger
-		tlsCfg := &tls.Config{
-			InsecureSkipVerify: strings.EqualFold(c.cfg.Vendor, "protonmail"), // explicit loopback bridge only
-			ServerName:         c.cfg.Server.Host,
-		}
 		if err := c.client.StartTLS(tlsCfg); err != nil {
-			return fmt.Errorf("failed to start TLS: %w", err)
+			return fmt.Errorf("failed to start TLS: %w", bridgetls.WrapError(c.cfg.Vendor, c.cfg.Server.Host, c.cfg.BridgeCertificate, err))
 		}
 	} else {
 		// External provider (Gmail, Fastmail, Outlook…): implicit TLS on port 993
 		// with proper certificate verification.
-		tlsCfg := &tls.Config{ServerName: c.cfg.Server.Host}
 		c.client, err = client.DialTLS(addr, tlsCfg)
 		if err != nil {
 			return fmt.Errorf("failed to connect to IMAP server: %w", err)

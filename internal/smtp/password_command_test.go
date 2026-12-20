@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,9 +24,11 @@ func TestPasswordCommandSMTPAuthentication(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			var server *authCaptureSMTPServer
 			if mode == "implicit TLS" {
-				server = startImplicitTLSAuthCaptureSMTPServer(t)
+				server = startAuthCaptureSMTPServer(t, implicitTLS)
+			} else if mode == "send" {
+				server = startAuthCaptureSMTPServer(t, plainAfterProbe)
 			} else {
-				server = startAuthCaptureSMTPServer(t)
+				server = startAuthCaptureSMTPServer(t, plainSMTP)
 			}
 			cfg := smtpCheckConfig(server.addr)
 			cfg.Credentials.Username = "user@example.test"
@@ -33,16 +36,18 @@ func TestPasswordCommandSMTPAuthentication(t *testing.T) {
 			c := New(cfg)
 			var err error
 			if mode == "send" {
-				err = c.sendPlain(server.addr, "user@example.test", []string{"friend@example.test"}, "Subject: hello\r\n\r\nBody")
+				err = c.Send("user@example.test", "friend@example.test", "hello", "Body", "")
 			} else {
 				if mode == "implicit TLS" {
 					cfg.Vendor = "protonmail"
+					cfg.BridgeCertificate = server.certPath
 				}
 				err = c.Check(context.Background())
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
+			server.wait(t)
 			payload, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(server.authLine, "AUTH PLAIN "))
 			if err != nil || string(payload) != "\x00user@example.test\x00command password" {
 				t.Fatal("SMTP did not authenticate with command output")
@@ -87,10 +92,15 @@ func TestPasswordCommandSMTPIsLazyAndOAuthSkipsIt(t *testing.T) {
 		t.Skip("POSIX helper")
 	}
 	marker := filepath.Join(t.TempDir(), "called")
-	cfg := smtpCheckConfig("127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := smtpCheckConfig(ln.Addr().String())
+	_ = ln.Close()
 	cfg.Credentials.PasswordCommand = &config.PasswordCommand{Args: []string{"sh", "-c", `printf called > "$1"; printf password`, "helper", marker}}
 	c := New(cfg)
-	if err := c.sendPlain("127.0.0.1:0", "a@example.test", []string{"b@example.test"}, "Body"); err == nil {
+	if err := c.Send("a@example.test", "b@example.test", "Subject", "Body", ""); err == nil {
 		t.Fatal("expected connection failure")
 	}
 	cfg.Gmail.Email = "oauth@example.test"
@@ -111,13 +121,17 @@ func TestPasswordCommandSMTPFailureDoesNotAttemptAuth(t *testing.T) {
 	}
 	for _, send := range []bool{false, true} {
 		t.Run(fmt.Sprint(send), func(t *testing.T) {
-			server := startAuthCaptureSMTPServer(t)
+			mode := plainSMTP
+			if send {
+				mode = plainAfterProbe
+			}
+			server := startAuthCaptureSMTPServer(t, mode)
 			cfg := smtpCheckConfig(server.addr)
 			cfg.Credentials.PasswordCommand = &config.PasswordCommand{Shell: `printf stdout-secret; printf stderr-secret >&2; exit 7`}
 			c := New(cfg)
 			var err error
 			if send {
-				err = c.sendPlain(server.addr, "a@example.test", []string{"b@example.test"}, "Body")
+				err = c.Send("a@example.test", "b@example.test", "Subject", "Body", "")
 			} else {
 				err = c.Check(context.Background())
 			}
@@ -127,6 +141,7 @@ func TestPasswordCommandSMTPFailureDoesNotAttemptAuth(t *testing.T) {
 			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "printf") {
 				t.Fatal("helper failure exposed command output")
 			}
+			server.wait(t)
 			if server.authLine != "" {
 				t.Fatal("SMTP attempted AUTH after helper failed")
 			}

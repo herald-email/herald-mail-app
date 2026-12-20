@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -20,6 +21,7 @@ func (b *appleContactsRecordingBackend) UpsertContacts(addrs []models.ContactAdd
 }
 
 func TestImportAppleContactsSkipsSystemImporterInDemoMode(t *testing.T) {
+	t.Setenv("HERALD_DISABLE_APPLE_CONTACTS", "")
 	oldImporter := importAppleContactsFromSystem
 	defer func() { importAppleContactsFromSystem = oldImporter }()
 
@@ -50,6 +52,7 @@ func TestImportAppleContactsSkipsSystemImporterInDemoMode(t *testing.T) {
 }
 
 func TestImportAppleContactsUpsertsSystemContactsInNormalMode(t *testing.T) {
+	t.Setenv("HERALD_DISABLE_APPLE_CONTACTS", "")
 	oldImporter := importAppleContactsFromSystem
 	defer func() { importAppleContactsFromSystem = oldImporter }()
 
@@ -83,6 +86,7 @@ func TestImportAppleContactsUpsertsSystemContactsInNormalMode(t *testing.T) {
 }
 
 func TestImportAppleContactsImporterErrorIsNonFatal(t *testing.T) {
+	t.Setenv("HERALD_DISABLE_APPLE_CONTACTS", "")
 	oldImporter := importAppleContactsFromSystem
 	defer func() { importAppleContactsFromSystem = oldImporter }()
 
@@ -103,5 +107,26 @@ func TestImportAppleContactsImporterErrorIsNonFatal(t *testing.T) {
 	}
 	if len(backend.upserted) != 0 {
 		t.Fatalf("upserted contacts despite importer error: %+v", backend.upserted)
+	}
+}
+
+func TestImportAppleContactsSkipsIsolatedMailLab(t *testing.T) {
+	t.Setenv("HERALD_DISABLE_APPLE_CONTACTS", "1")
+	old := importAppleContactsFromSystem
+	defer func() { importAppleContactsFromSystem = old }()
+	importAppleContactsFromSystem = func() ([]models.ContactAddr, error) {
+		t.Fatal("isolated mail lab called the system Contacts importer")
+		return nil, nil
+	}
+	backend := &appleContactsRecordingBackend{}
+	m := New(backend, nil, "lab@example.test", nil, false)
+	if msg := m.importAppleContacts()(); msg != (AppleContactsImportedMsg{}) || len(backend.upserted) != 0 {
+		t.Fatal("isolated lab imported contacts")
+	}
+}
+
+func TestSyntheticMailEnvironmentDisablesSystemContacts(t *testing.T) {
+	if os.Getenv("HERALD_DISABLE_APPLE_CONTACTS") != "1" {
+		t.Fatal("mail tests must isolate the system address book")
 	}
 }

@@ -111,6 +111,8 @@ make test     # Run tests
 
 **Always verify visual/layout changes using tmux.** The TUI renders differently at different terminal sizes; a change that looks correct in code can break layout at 80×24 or produce garbage at 50×15. tmux lets you spin up headless sessions at exact dimensions, send keystrokes, and capture rendered output — all without interrupting your working terminal.
 
+For standalone mail lab runs, set `HERALD_DISABLE_APPLE_CONTACTS=1` before launching any Herald process, including the daemon and SSH server. A temporary home or cache alone cannot isolate macOS Contacts. Synthetic Go tests set this variable automatically.
+
 **Test reports** must be saved in the `reports/` folder (gitignored). Name them descriptively, e.g. `reports/TEST_REPORT_2026-03-24.md`.
 
 #### Quick workflow
@@ -358,7 +360,7 @@ Cache file: `email_cache.db` (created in working directory).
 - **iTerm2 images**: `iterm2.Render()` emits `\033]1337;File=...\a`; only called when `iterm2.IsSupported()` (`$TERM_PROGRAM` contains "iTerm"); non-iTerm2 terminals get empty string
 - **Domain extraction**: `cache.extractDomain()` handles compound TLDs (`co.uk`, `com.au`, etc.)
 - **Text sanitization**: `sanitizeText()` strips emoji/symbols while preserving Unicode letters (table display)
-- **TLS**: `InsecureSkipVerify: true` is intentional for local IMAP bridge (e.g. ProtonMail Bridge)
+- **TLS** Verify IMAP and SMTP certificates before authentication. For loopback Proton Mail Bridge, use system trust or a verified public certificate imported with `herald bridge-trust -cert <file>`. Keep the virtual mail lab on its own generated certificate.
 - **Message-ID fallback**: If envelope `Message-Id` is empty, uses `uid-{UID}` as cache key
 - **Attachment detection**: Recursively checks `BodyStructure.Disposition == "attachment"`
 - **SSH server**: Each `wish` SSH session gets its own `LocalBackend` (own IMAP connection + shared Ollama classifier)

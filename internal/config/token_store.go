@@ -26,7 +26,7 @@ var keyringSet = keyring.Set
 var keyringGet = keyring.Get
 var keyringDelete = keyring.Delete
 
-const tokenService = "Herald OAuth"
+const tokenService = "Herald OAuth" // #nosec G101 -- Public service name used to look up credentials in the OS keyring.
 
 type tokenPair struct {
 	Access  string

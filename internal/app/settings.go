@@ -3114,6 +3114,11 @@ type calendarProviderHelpLink struct {
 }
 
 func calendarCalDAVPresets() []calendarCalDAVPreset {
+	const (
+		fastmailPasswordHint = "Fastmail app password"       // #nosec G101 -- Placeholder shown when the Fastmail calendar password field is empty.
+		icloudPasswordHint   = "Apple app-specific password" // #nosec G101 -- Placeholder shown when the iCloud calendar password field is empty.
+		yahooPasswordHint    = "Yahoo app password"          // #nosec G101 -- Placeholder shown when the Yahoo calendar password field is empty.
+	)
 	return []calendarCalDAVPreset{
 		{
 			Provider:            "fastmail",
@@ -3121,7 +3126,7 @@ func calendarCalDAVPresets() []calendarCalDAVPreset {
 			OptionLabel:         "Fastmail Calendar (app password)",
 			URL:                 "https://caldav.fastmail.com/",
 			UsernamePlaceholder: "you@fastmail.com",
-			PasswordPlaceholder: "Fastmail app password",
+			PasswordPlaceholder: fastmailPasswordHint,
 			HelpSummary:         "Use your full Fastmail email address and a Fastmail app password with Mail, Contacts & Calendar access.",
 			HelpLinks: []calendarProviderHelpLink{
 				{Label: "App password", URL: "https://app.fastmail.com/settings/security"},
@@ -3134,7 +3139,7 @@ func calendarCalDAVPresets() []calendarCalDAVPreset {
 			OptionLabel:         "iCloud Calendar (Apple app-specific password)",
 			URL:                 "https://caldav.icloud.com/",
 			UsernamePlaceholder: "you@icloud.com",
-			PasswordPlaceholder: "Apple app-specific password",
+			PasswordPlaceholder: icloudPasswordHint,
 			HelpSummary:         "Use your Apple Account email address and an Apple app-specific password for third-party calendar access.",
 			HelpLinks: []calendarProviderHelpLink{
 				{Label: "App password", URL: "https://support.apple.com/en-us/102654"},
@@ -3146,7 +3151,7 @@ func calendarCalDAVPresets() []calendarCalDAVPreset {
 			OptionLabel:         "Yahoo Calendar (app password)",
 			URL:                 "https://caldav.calendar.yahoo.com",
 			UsernamePlaceholder: "Yahoo ID or email",
-			PasswordPlaceholder: "Yahoo app password",
+			PasswordPlaceholder: yahooPasswordHint,
 			HelpSummary:         "Use your Yahoo ID and a Yahoo app password with the Yahoo CalDAV server.",
 			HelpLinks: []calendarProviderHelpLink{
 				{Label: "App password", URL: "https://help.yahoo.com/kb/account/confirm-delete-password-sln15241.html"},

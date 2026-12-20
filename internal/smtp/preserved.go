@@ -2,13 +2,9 @@ package smtp
 
 import (
 	"bytes"
-	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	htmlstd "html"
-	"net"
-	"net/smtp"
 	"strings"
 	"time"
 
@@ -35,14 +31,6 @@ type PreservedMessageRequest struct {
 
 // SendPreserved sends a preserved reply or forward via SMTP.
 func (c *Client) SendPreserved(req PreservedMessageRequest) error {
-	host := c.cfg.SMTP.Host
-	port := c.cfg.SMTP.Port
-	if host == "" {
-		return fmt.Errorf("smtp.host not configured in proton.yaml")
-	}
-	if port == 0 {
-		port = 1025
-	}
 	fromHeader, fromEnvelope, err := normalizeMailbox("From", req.From)
 	if err != nil {
 		return err
@@ -58,42 +46,7 @@ func (c *Client) SendPreserved(req PreservedMessageRequest) error {
 	if err != nil {
 		return err
 	}
-	addr := net.JoinHostPort(host, fmt.Sprint(port))
-	return c.sendRawMessage(addr, host, fromEnvelope, rcpts.AllEnvelope, rawMsg)
-}
-
-func (c *Client) sendRawMessage(addr, host, from string, rcpts []string, rawMsg string) error {
-	tlsCfg := c.tlsConfig(host)
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		return c.sendPlain(addr, from, rcpts, rawMsg)
-	}
-	defer conn.Close()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
-	}
-	defer client.Quit()
-
-	if err := c.authenticate(context.Background(), client, host); err != nil {
-		return err
-	}
-	if err := client.Mail(from); err != nil {
-		return fmt.Errorf("smtp MAIL FROM: %w", err)
-	}
-	for _, rcpt := range rcpts {
-		if err := client.Rcpt(rcpt); err != nil {
-			return fmt.Errorf("smtp RCPT TO %s: %w", rcpt, err)
-		}
-	}
-	w, err := client.Data()
-	if err != nil {
-		return fmt.Errorf("smtp DATA: %w", err)
-	}
-	defer w.Close()
-	_, err = w.Write([]byte(rawMsg))
-	return err
+	return c.sendRawMessage(fromEnvelope, rcpts.AllEnvelope, rawMsg)
 }
 
 // BuildPreservedMIMEMessage assembles a raw RFC 2822 message that preserves the

@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+export HERALD_DISABLE_APPLE_CONTACTS=1
 export HERALD_ALLOW_UNVERIFIED_STORAGE=1
 export HERALD_LOG_DIR="$tmp/logs"
 export HERALD_TOKEN_STORE_KEY="$(openssl rand -base64 32)"

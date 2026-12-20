@@ -31,6 +31,12 @@ The default SQLite cache under `~/.herald/cached/` includes mail, indexes, embed
 
 Herald Memories are local immutable records under `~/.herald/memories` by default. They store compact claims, evidence pointers, bounded snippets, prompt version, confidence, freshness, and optional Obsidian target metadata.
 
+## Local mail and contacts
+
+Both IMAP and SMTP verify the server certificate before authenticating a Proton Mail Bridge connection. See [Bridge trust and upgrades](/custom-imap/#proton-mail-bridge-trust) for importing, checking and replacing a self-signed certificate.
+
+On macOS, Herald can import system Contacts into the active mail cache when the OS grants access. A separate profile or cache does not isolate that address book. Set `HERALD_DISABLE_APPLE_CONTACTS=1` before launching Herald or an SSH session host to prevent future system imports. Existing cached contacts are unchanged. Demo mode always skips this import.
+
 ## Logs
 
 Herald writes logs to files only, never to the terminal. Default locations:

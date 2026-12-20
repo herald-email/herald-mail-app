@@ -943,6 +943,10 @@ func (s *CalDAVSource) doXML(req *http.Request, out any) error {
 }
 
 func (s *CalDAVSource) doDAVXMLRequest(req *http.Request) (*http.Response, *http.Request, error) {
+	origin, err := url.Parse(s.baseURL)
+	if err != nil || !allowedCalDAVOrigin(origin, req.URL) || (req.Host != "" && req.Host != req.URL.Host) {
+		return nil, req, fmt.Errorf("CalDAV destination outside the configured origin")
+	}
 	current := req
 	for redirects := 0; ; redirects++ {
 		logger.Debug(
@@ -980,7 +984,7 @@ func (s *CalDAVSource) doDAVXMLRequest(req *http.Request) (*http.Response, *http
 			_ = resp.Body.Close()
 			return nil, current, fmt.Errorf("caldav %s failed: stopped after 10 redirects", strings.ToLower(current.Method))
 		}
-		next, err := redirectedCalDAVRequest(current, resp.Header.Get("Location"))
+		next, err := redirectedCalDAVRequest(origin, current, resp.Header.Get("Location"))
 		_ = resp.Body.Close()
 		if err != nil {
 			return nil, current, err
@@ -1009,38 +1013,36 @@ func (s *CalDAVSource) noRedirectClient() *http.Client {
 	return &next
 }
 
-func redirectedCalDAVRequest(previous *http.Request, location string) (*http.Request, error) {
-	ref, err := url.Parse(location)
-	if err != nil {
-		return nil, err
-	}
-	nextURL := previous.URL.ResolveReference(ref)
-	if !allowedCalDAVOrigin(previous.URL, nextURL) {
+func redirectedCalDAVRequest(origin *url.URL, previous *http.Request, location string) (*http.Request, error) {
+	// Resolve relative paths against the last hop, but never let a redirect
+	// redefine the origin authorized to receive credentials and calendar data.
+	target, err := previous.URL.Parse(location)
+	if err != nil || !allowedCalDAVOrigin(origin, target) {
 		return nil, fmt.Errorf("untrusted CalDAV redirect")
 	}
-	var bodyBytes []byte
-	if previous.GetBody != nil {
-		body, err := previous.GetBody()
+	// Use the validated URL directly. Only the fields needed for a DAV XML
+	// request may follow a redirect, including an approved iCloud shard.
+	next := (&http.Request{
+		Method:        previous.Method,
+		URL:           target,
+		Host:          target.Host,
+		Header:        make(http.Header),
+		GetBody:       previous.GetBody,
+		ContentLength: previous.ContentLength,
+	}).WithContext(previous.Context())
+	for _, key := range []string{"Authorization", "Content-Type", "Depth"} {
+		if value := previous.Header.Get(key); value != "" {
+			next.Header.Set(key, value)
+		}
+	}
+	if next.GetBody != nil {
+		next.Body, err = next.GetBody()
 		if err != nil {
 			return nil, err
 		}
-		bodyBytes, err = io.ReadAll(body)
-		_ = body.Close()
-		if err != nil {
-			return nil, err
-		}
+	} else if previous.Body != nil && previous.Body != http.NoBody {
+		return nil, fmt.Errorf("cannot replay CalDAV request body on redirect")
 	}
-	next, err := http.NewRequestWithContext(previous.Context(), previous.Method, nextURL.String(), bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, err
-	}
-	if previous.GetBody != nil {
-		next.GetBody = func() (io.ReadCloser, error) {
-			return io.NopCloser(bytes.NewReader(bodyBytes)), nil
-		}
-		next.ContentLength = int64(len(bodyBytes))
-	}
-	next.Header = previous.Header.Clone()
 	return next, nil
 }
 
@@ -1056,7 +1058,12 @@ func isCalDAVRedirect(status int) bool {
 // Only HTTPS origins may receive calendar data. Plain HTTP is reserved for
 // a configured loopback service and must stay on that exact origin.
 func allowedCalDAVOrigin(from, to *url.URL) bool {
-	if from == nil || to == nil || from.User != nil || to.User != nil || from.Scheme != to.Scheme {
+	for _, u := range []*url.URL{from, to} {
+		if u == nil || u.Opaque != "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
+			return false
+		}
+	}
+	if from.Scheme != to.Scheme {
 		return false
 	}
 	a, b := strings.ToLower(from.Hostname()), strings.ToLower(to.Hostname())

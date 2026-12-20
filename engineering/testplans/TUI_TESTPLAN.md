@@ -3175,3 +3175,12 @@ Check both height and width with demo mail. Start with an isolated configuration
 - [x] Fold files into a single labeled row with a count and an expand key in split and full screen. Select the second file, check the save prompt and cancel without writing. Check read-only and text-entry contexts, keyboard remaps, and a message without files.
 - [x] Pin compact or comfortable mode and a folded or expanded file list. Confirm explicit choices survive crossing the height threshold and restarting. Restore Auto in Settings. A failed save must be visible.
 - [x] In Settings compare short and tall terminals, verify filtering, cancel and category selection, save and reopen the layout controls. In the account filter, typing an edit or delete key must only edit the query.
+
+## Bridge trust and authenticated calendar discovery
+
+Use the virtual mail lab and synthetic CalDAV responses to check upgrades without real account credentials. A failed trust decision must leave the account recoverable.
+
+- [x] Open an existing Proton Mail Bridge profile without a trusted certificate. Check IMAP and SMTP stop before login with instructions for importing a certificate. Import the public certificate and retry both protocols.
+- [x] Reject invalid imports and unapproved replacements, retain the previous certificate after failure, then explicitly rotate and reconnect. Confirm other providers and remote hosts never inherit Bridge trust.
+- [x] Check same-origin and supported Apple discovery redirects and reject disallowed changes before forwarding authenticated requests. Review scanner exceptions for the service label and calendar password hints.
+- [x] Verify a non-demo lab session with system Contacts disabled never invokes the native importer or writes contacts. Exercise the enabled behavior with a fake importer.

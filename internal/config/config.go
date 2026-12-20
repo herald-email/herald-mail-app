@@ -174,7 +174,8 @@ type Config struct {
 	sharingPath           string
 	sharingBase           SharingConfig // consent observed by this settings session
 	sharingScope          string        // account and destination fingerprint at load time
-	Vendor                string        `yaml:"vendor"` // gmail | protonmail | fastmail | outlook | icloud
+	BridgeCertificate     string        `yaml:"bridge_certificate,omitempty"` // optional absolute path for local Proton Mail Bridge
+	Vendor                string        `yaml:"vendor"`                       // gmail | protonmail | fastmail | outlook | icloud
 	Cache                 struct {
 		DatabasePath  string `yaml:"database_path,omitempty"`
 		StoragePolicy string `yaml:"storage_policy,omitempty"` // lightweight | no_attachments | preserve_all
@@ -642,6 +643,9 @@ func legacyDefaultMailSource(c Config) SourceConfig {
 	provider := "imap"
 	if c.IsGmailOAuth() {
 		provider = "gmail"
+	} else if strings.EqualFold(strings.TrimSpace(c.Vendor), "protonmail") {
+		// Retain the Bridge trust policy when a legacy profile gains a second account.
+		provider = "protonmail"
 	}
 	return SourceConfig{
 		ID:          string(models.DefaultMailSourceID),

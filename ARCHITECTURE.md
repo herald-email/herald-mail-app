@@ -662,6 +662,7 @@ An optional MailLabelBackend capability retrieves current user-label memberships
 
 The migration coordinator runs before the first writable configuration load in each application entry point. It separates read-only inspection from protected backup, upgrade, verification and explicit recovery so normal startup can resume interrupted work.
 
+- [x] Handle `herald bridge-trust` before profile access. IMAP and SMTP use the same certificate policy for loopback Proton Mail Bridge connections. An explicitly imported leaf certificate takes precedence over system roots only in that scope.
 - [x] Route `herald storage-check` through a separate read-only CLI path before logging, migration and provider setup. Resolve configured and default destinations from YAML without loading credentials. Use strict OS volume checks and print category outcomes only.
 - [x] Serialize profile transitions across processes, keep credential protection in the configuration package and use SQLite-aware cache recovery. Validate the existing account and sharing boundaries before admitting clients.
 

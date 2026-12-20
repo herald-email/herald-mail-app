@@ -13,6 +13,10 @@ func init() {
 	if !testing.Testing() {
 		panic("testenv must only be imported by test binaries")
 	}
+	// Also covers external Herald binaries launched from synthetic mail tests.
+	if err := os.Setenv("HERALD_DISABLE_APPLE_CONTACTS", "1"); err != nil {
+		panic(err)
+	}
 	if err := os.Setenv("HERALD_ALLOW_UNVERIFIED_STORAGE", "1"); err != nil {
 		panic(err)
 	}

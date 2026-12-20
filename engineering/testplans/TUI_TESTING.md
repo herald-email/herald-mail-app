@@ -13,6 +13,13 @@ A TUI app renders via ANSI escape sequences to a terminal. To let an AI agent dr
 
 The Charm ecosystem (`github.com/charmbracelet/x`) provides all of these as Go packages.
 
+## Isolating the mail lab
+
+macOS Contacts permissions follow the OS user across profiles. Run `export HERALD_DISABLE_APPLE_CONTACTS=1` before launching any standalone lab client, SSH server or daemon, and use a disposable home, log directory and cache.
+
+- [x] Synthetic Go tests set the switch and exercise enabled imports with a fake address book.
+- [x] Demo sessions skip the native importer. For a non-demo session the switch prevents both reading the address book and importing those records into the lab cache.
+
 ## Architecture Decision
 
 There are three approaches. Choose based on your constraints.

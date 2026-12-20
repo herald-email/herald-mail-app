@@ -7,10 +7,11 @@ required = {
     "docs/src/content/docs/features/settings.md": ["credential store", "MCP permissions"],
     "docs/src/content/docs/features/ai.md": ["cloud model", "background processing"],
     "docs/src/content/docs/first-run-wizard.md": ["credential store", "background", "MCP", "migration"],
+    "docs/src/content/docs/custom-imap.md": ["bridge-trust -cert", "bridge-trust -check", "-replace", "bridge_certificate", "private key"],
     "docs/src/content/docs/provider-setup.md": ["credential store", "password.command"],
     "docs/src/content/docs/getting-started.md": ["credential store", "storage-check"],
     "docs/src/content/docs/security-privacy.md": [
-        "storage-check",
+        "storage-check", "HERALD_DISABLE_APPLE_CONTACTS",
         "HERALD_TOKEN_STORE_KEY", "password.command", "mcp_approval_command",
         "HERALD_ALLOW_UNVERIFIED_STORAGE", "Settings", "background", "revok", "disconnect"
     ],

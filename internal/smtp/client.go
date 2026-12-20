@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/smtp"
 	"strings"
 	"time"
 
+	"github.com/herald-email/herald-mail-app/internal/bridgetls"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/oauth"
@@ -64,12 +66,6 @@ func isLoopbackHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
-func (c *Client) tlsConfig(host string) *tls.Config {
-	// Only a configured local bridge may use a self-signed certificate.
-	bridge := strings.EqualFold(c.cfg.Vendor, "protonmail") && isLoopbackHost(host)
-	return &tls.Config{ServerName: host, InsecureSkipVerify: bridge}
-}
-
 // Check verifies that the configured SMTP server is reachable and accepts
 // authentication. It does not send a message.
 func (c *Client) Check(ctx context.Context) error {
@@ -79,77 +75,84 @@ func (c *Client) Check(ctx context.Context) error {
 	if c == nil || c.cfg == nil {
 		return fmt.Errorf("smtp config not configured")
 	}
-	host := c.cfg.SMTP.Host
-	port := c.cfg.SMTP.Port
+	implicitFirst := c.cfg.SMTP.Port == 465 || strings.EqualFold(strings.TrimSpace(c.cfg.Vendor), "protonmail")
+	client, err := c.connect(ctx, implicitFirst)
+	if err != nil {
+		return err
+	}
+	if err := client.Quit(); err != nil {
+		_ = client.Close()
+	}
+	return nil
+}
+
+// connect applies one trust policy to implicit TLS and STARTTLS, before any
+// password command, token refresh, AUTH or message submission.
+func (c *Client) connect(ctx context.Context, implicitFirst bool) (*smtp.Client, error) {
+	host, port := c.cfg.SMTP.Host, c.cfg.SMTP.Port
 	if host == "" {
-		return fmt.Errorf("smtp.host not configured")
+		return nil, fmt.Errorf("smtp.host not configured")
 	}
 	if port == 0 {
 		port = 1025
 	}
-	addr := net.JoinHostPort(host, fmt.Sprint(port))
-	if c.shouldTryImplicitTLSFirst(port) {
-		tlsCfg := c.tlsConfig(host)
-		tlsDialer := tls.Dialer{NetDialer: &net.Dialer{}, Config: tlsCfg}
-		if conn, err := tlsDialer.DialContext(ctx, "tcp", addr); err == nil {
-			return c.checkSMTPConn(ctx, conn, host)
-		}
-	}
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	tlsCfg, err := bridgetls.Config(c.cfg.Vendor, host, c.cfg.BridgeCertificate)
 	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
+		return nil, err
 	}
-	return c.checkSMTPConn(ctx, conn, host)
-}
-
-func (c *Client) shouldTryImplicitTLSFirst(port int) bool {
-	if port == 465 {
-		return true
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
+	conn, err := dialSMTP(ctx, addr, tlsCfg, implicitFirst)
+	if err != nil {
+		return nil, fmt.Errorf("smtp connect: %w", bridgetls.WrapError(c.cfg.Vendor, host, c.cfg.BridgeCertificate, err))
 	}
-	if c == nil || c.cfg == nil {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(c.cfg.Vendor), "protonmail")
-}
-
-func (c *Client) checkSMTPConn(ctx context.Context, conn net.Conn, host string) error {
-	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
 	client, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
+		return nil, fmt.Errorf("smtp connect: %w", err)
 	}
-	defer client.Close()
-
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		tlsCfg := c.tlsConfig(host)
-		if err := client.StartTLS(tlsCfg); err != nil {
-			return fmt.Errorf("smtp STARTTLS: %w", err)
+	if _, secure := client.TLSConnectionState(); !secure {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
+				_ = client.Close()
+				return nil, fmt.Errorf("smtp STARTTLS: %w", bridgetls.WrapError(c.cfg.Vendor, host, c.cfg.BridgeCertificate, err))
+			}
 		}
 	}
 	if err := c.authenticate(ctx, client, host); err != nil {
-		return err
+		_ = client.Close()
+		return nil, err
 	}
-	_ = client.Quit()
-	return nil
+	return client, nil
+}
+
+// Bridge can use either TLS mode on the same port. Retry with SMTP only
+// when the server actually sent a plaintext 220 greeting. A failed TLS
+// handshake (including a certificate rejection) must never cause a retry.
+func dialSMTP(ctx context.Context, addr string, cfg *tls.Config, implicitFirst bool) (net.Conn, error) {
+	var dialer net.Dialer
+	if implicitFirst {
+		td := tls.Dialer{NetDialer: &dialer, Config: cfg}
+		conn, err := td.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			return conn, nil
+		}
+		var header tls.RecordHeaderError
+		if !errors.As(err, &header) || header.Conn == nil {
+			return nil, err
+		}
+		if greeting := string(header.RecordHeader[:4]); greeting != "220 " && greeting != "220-" {
+			return nil, err
+		}
+	}
+	return dialer.DialContext(ctx, "tcp", addr)
 }
 
 // Send sends an email. plainText is the fallback plain-text body; htmlBody is
 // the HTML part for clients that support it. When htmlBody is non-empty the
 // message is sent as multipart/alternative; otherwise plain text only.
 func (c *Client) Send(from, to, subject, plainText, htmlBody string) error {
-	host := c.cfg.SMTP.Host
-	port := c.cfg.SMTP.Port
-	if host == "" {
-		return fmt.Errorf("smtp.host not configured in proton.yaml")
-	}
-	if port == 0 {
-		port = 1025 // ProtonMail Bridge default SMTP port
-	}
-
 	fromHeader, fromEnvelope, err := normalizeMailbox("From", from)
 	if err != nil {
 		return err
@@ -159,45 +162,8 @@ func (c *Client) Send(from, to, subject, plainText, htmlBody string) error {
 		return err
 	}
 
-	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	rawMsg := buildMIMEMessage(fromHeader, rcpts.ToHeader, subject, plainText, htmlBody, "")
-
-	// Connect with TLS (required for ProtonMail Bridge)
-	tlsCfg := c.tlsConfig(host)
-
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		// Fall back to plain SMTP with STARTTLS
-		return c.sendPlain(addr, fromEnvelope, rcpts.AllEnvelope, rawMsg)
-	}
-	defer conn.Close()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
-	}
-	defer client.Quit()
-
-	if err := c.authenticate(context.Background(), client, host); err != nil {
-		return err
-	}
-
-	if err := client.Mail(fromEnvelope); err != nil {
-		return fmt.Errorf("smtp MAIL FROM: %w", err)
-	}
-	for _, rcpt := range rcpts.AllEnvelope {
-		if err := client.Rcpt(rcpt); err != nil {
-			return fmt.Errorf("smtp RCPT TO %s: %w", rcpt, err)
-		}
-	}
-
-	w, err := client.Data()
-	if err != nil {
-		return fmt.Errorf("smtp DATA: %w", err)
-	}
-	defer w.Close()
-	_, err = w.Write([]byte(rawMsg))
-	return err
+	return c.sendRawMessage(fromEnvelope, rcpts.AllEnvelope, rawMsg)
 }
 
 // buildMIMEMessage assembles the raw RFC 2822 message. cc is written as a
@@ -311,45 +277,7 @@ func (c *Client) SendWithAttachments(from, to, subject, plainText, htmlBody stri
 	}
 	msg.WriteString(fmt.Sprintf("--%s--\r\n", outerBoundary))
 
-	rawMsg := msg.String()
-	host := c.cfg.SMTP.Host
-	port := c.cfg.SMTP.Port
-	if port == 0 {
-		port = 1025
-	}
-	addr := net.JoinHostPort(host, fmt.Sprint(port))
-
-	tlsCfg := c.tlsConfig(host)
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		return c.sendPlain(addr, fromEnvelope, rcpts.AllEnvelope, rawMsg)
-	}
-	defer conn.Close()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
-	}
-	defer client.Quit()
-
-	if err := c.authenticate(context.Background(), client, host); err != nil {
-		return err
-	}
-	if err := client.Mail(fromEnvelope); err != nil {
-		return fmt.Errorf("smtp MAIL FROM: %w", err)
-	}
-	for _, rcpt := range rcpts.AllEnvelope {
-		if err := client.Rcpt(rcpt); err != nil {
-			return fmt.Errorf("smtp RCPT TO %s: %w", rcpt, err)
-		}
-	}
-	w, err := client.Data()
-	if err != nil {
-		return fmt.Errorf("smtp DATA: %w", err)
-	}
-	defer w.Close()
-	_, err = w.Write([]byte(rawMsg))
-	return err
+	return c.sendRawMessage(fromEnvelope, rcpts.AllEnvelope, msg.String())
 }
 
 // SendWithInlineImages is like SendWithAttachments but also embeds inline
@@ -459,45 +387,7 @@ func (c *Client) SendWithInlineImages(from, to, subject, plainText, htmlBody, cc
 	}
 	msg.WriteString(fmt.Sprintf("--%s--\r\n", outerBoundary))
 
-	rawMsg := msg.String()
-	host := c.cfg.SMTP.Host
-	port := c.cfg.SMTP.Port
-	if port == 0 {
-		port = 1025
-	}
-	addr := net.JoinHostPort(host, fmt.Sprint(port))
-
-	tlsCfg := c.tlsConfig(host)
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		return c.sendPlain(addr, fromEnvelope, rcpts.AllEnvelope, rawMsg)
-	}
-	defer conn.Close()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
-	}
-	defer client.Quit()
-
-	if err := c.authenticate(context.Background(), client, host); err != nil {
-		return err
-	}
-	if err := client.Mail(fromEnvelope); err != nil {
-		return fmt.Errorf("smtp MAIL FROM: %w", err)
-	}
-	for _, rcpt := range rcpts.AllEnvelope {
-		if err := client.Rcpt(rcpt); err != nil {
-			return fmt.Errorf("smtp RCPT TO %s: %w", rcpt, err)
-		}
-	}
-	w, err := client.Data()
-	if err != nil {
-		return fmt.Errorf("smtp DATA: %w", err)
-	}
-	defer w.Close()
-	_, err = w.Write([]byte(rawMsg))
-	return err
+	return c.sendRawMessage(fromEnvelope, rcpts.AllEnvelope, msg.String())
 }
 
 // buildReplyMIMEMessage assembles a raw RFC 2822 reply message with In-Reply-To
@@ -547,16 +437,6 @@ func buildReplyMIMEMessage(from, to, subject, plainText, htmlBody, inReplyTo, re
 // inReplyTo is the Message-ID of the original (e.g. "<abc@domain>").
 // references is the full References chain from the original (may be empty string).
 func (c *Client) SendReply(from, to, subject, plainText, htmlBody, inReplyTo, references string) error {
-	host := c.cfg.SMTP.Host
-	port := c.cfg.SMTP.Port
-	if host == "" {
-		return fmt.Errorf("smtp.host not configured in proton.yaml")
-	}
-	if port == 0 {
-		port = 1025
-	}
-
-	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	fromHeader, fromEnvelope, err := normalizeMailbox("From", from)
 	if err != nil {
 		return err
@@ -566,39 +446,7 @@ func (c *Client) SendReply(from, to, subject, plainText, htmlBody, inReplyTo, re
 		return err
 	}
 	rawMsg := buildReplyMIMEMessage(fromHeader, rcpts.ToHeader, subject, plainText, htmlBody, inReplyTo, references)
-
-	tlsCfg := c.tlsConfig(host)
-
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		return c.sendPlain(addr, fromEnvelope, rcpts.AllEnvelope, rawMsg)
-	}
-	defer conn.Close()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return fmt.Errorf("smtp connect: %w", err)
-	}
-	defer client.Quit()
-
-	if err := c.authenticate(context.Background(), client, host); err != nil {
-		return err
-	}
-	if err := client.Mail(fromEnvelope); err != nil {
-		return fmt.Errorf("smtp MAIL FROM: %w", err)
-	}
-	for _, rcpt := range rcpts.AllEnvelope {
-		if err := client.Rcpt(rcpt); err != nil {
-			return fmt.Errorf("smtp RCPT TO %s: %w", rcpt, err)
-		}
-	}
-	w, err := client.Data()
-	if err != nil {
-		return fmt.Errorf("smtp DATA: %w", err)
-	}
-	defer w.Close()
-	_, err = w.Write([]byte(rawMsg))
-	return err
+	return c.sendRawMessage(fromEnvelope, rcpts.AllEnvelope, rawMsg)
 }
 
 // extFromMIME returns a file extension for common image MIME types.
@@ -620,8 +468,16 @@ func extFromMIME(mimeType string) string {
 // authenticate is shared by checks and sends so command failures and server
 // authentication errors cannot disclose a command-provided secret.
 func (c *Client) authenticate(ctx context.Context, client *smtp.Client, host string) error {
-	if _, secure := client.TLSConnectionState(); !secure && !isLoopbackHost(host) {
-		return fmt.Errorf("remote SMTP authentication requires TLS")
+	if _, secure := client.TLSConnectionState(); !secure {
+		if !isLoopbackHost(host) {
+			return fmt.Errorf("remote SMTP authentication requires TLS")
+		}
+		if bridgetls.IsBridge(c.cfg.Vendor, host) {
+			return fmt.Errorf("Proton Mail Bridge SMTP requires TLS or STARTTLS")
+		}
+	}
+	if ok, _ := client.Extension("AUTH"); !ok {
+		return fmt.Errorf("smtp: server doesn't support AUTH")
 	}
 	auth, err := c.auth(ctx, host)
 	if err != nil {
@@ -636,46 +492,32 @@ func (c *Client) authenticate(ctx context.Context, client *smtp.Client, host str
 	return nil
 }
 
-// deferredAuth keeps net/smtp.SendMail's transport and capability behavior while
-// resolving credentials only once the connection is ready to authenticate.
-type deferredAuth struct {
-	resolve       func() (smtp.Auth, error)
-	auth          smtp.Auth
-	resolveErr    error
-	started       bool
-	authenticated bool
-}
-
-func (a *deferredAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
-	if !server.TLS && !isLoopbackHost(server.Name) {
-		return "", nil, fmt.Errorf("remote SMTP authentication requires TLS")
+func (c *Client) sendRawMessage(from string, rcpts []string, rawMsg string) error {
+	client, err := c.connect(context.Background(), true)
+	if err != nil {
+		return err
 	}
-	a.started = true
-	a.auth, a.resolveErr = a.resolve()
-	if a.resolveErr != nil {
-		return "", nil, a.resolveErr
+	defer client.Close()
+	if err := client.Mail(from); err != nil {
+		return fmt.Errorf("smtp MAIL FROM: %w", err)
 	}
-	return a.auth.Start(server)
-}
-
-func (a *deferredAuth) Next(challenge []byte, more bool) ([]byte, error) {
-	response, err := a.auth.Next(challenge, more)
-	if err == nil && !more {
-		a.authenticated = true
+	for _, rcpt := range rcpts {
+		if err := client.Rcpt(rcpt); err != nil {
+			return fmt.Errorf("smtp RCPT TO %s: %w", rcpt, err)
+		}
 	}
-	return response, err
-}
-
-func (c *Client) sendPlain(addr, from string, rcpts []string, rawMsg string) error {
-	auth := &deferredAuth{resolve: func() (smtp.Auth, error) {
-		return c.auth(context.Background(), c.cfg.SMTP.Host)
-	}}
-	err := smtp.SendMail(addr, auth, from, rcpts, []byte(rawMsg))
-	if err != nil && auth.started && auth.resolveErr == nil && !auth.authenticated &&
-		!c.cfg.IsGmailOAuth() && c.cfg.Credentials.PasswordCommand != nil {
-		return fmt.Errorf("smtp authentication failed with command-provided password")
+	w, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("smtp DATA: %w", err)
 	}
-	return err
+	if _, err := w.Write([]byte(rawMsg)); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("smtp DATA: %w", err)
+	}
+	_ = client.Quit()
+	return nil
 }
 
 // parseAddrs returns bare envelope addresses from a comma-separated header

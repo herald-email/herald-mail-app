@@ -1110,6 +1110,7 @@ Mail provider labels represent multiple mailbox memberships independently of AI 
 
 Existing users should be able to upgrade before the first mailbox connection and recover safely if setup stops halfway.
 
+- [x] Import the public certificate for a local Proton Mail Bridge before connecting, and require explicit approval to replace it.
 - [x] Review the volume protection status of profile destinations with `herald storage-check` without writing data or relying on a runtime exception.
 - [x] Check or preview the upgrade without writes, migrate automatically or via the CLI, and roll back an unchanged upgraded profile from a protected backup.
 

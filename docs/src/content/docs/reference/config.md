@@ -119,6 +119,7 @@ credentials:
 | YAML path | Purpose |
 | --- | --- |
 | `vendor` | Optional provider shortcut: `gmail`, `protonmail`, `fastmail`, `outlook`, or `icloud`. |
+| `bridge_certificate` | Optional absolute path to a trusted public PEM certificate. Overrides the imported default only for local `protonmail` accounts. See [Bridge trust and upgrades](/custom-imap/#proton-mail-bridge-trust). |
 | `sources[]` | Optional source-based account list for multi-account mail and calendar. First-run Google OAuth writes explicit mail/calendar sources; the legacy single-account IMAP shape remains supported. |
 | `sources[].kind` | Source capability: `mail` or `calendar`. |
 | `sources[].provider` | Provider adapter such as `imap`, `gmail`, `google_calendar`, or `caldav`. `provider: gmail` uses the Gmail API mail source; `provider: gmail_api` remains a compatibility alias. |

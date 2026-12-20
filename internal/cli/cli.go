@@ -464,6 +464,7 @@ const (
 	rootCommandSSH
 	rootCommandMigrate
 	rootCommandStorageCheck
+	rootCommandBridgeTrust
 )
 
 type tuiFlagOptions struct {
@@ -514,6 +515,8 @@ func rootCommandFromArgs(args []string) (rootCommand, []string) {
 		return rootCommandTUI, nil
 	}
 	switch args[1] {
+	case "bridge-trust":
+		return rootCommandBridgeTrust, args[2:]
 	case "storage-check":
 		return rootCommandStorageCheck, args[2:]
 	case "migrate":
@@ -621,6 +624,11 @@ func Main() {
 	}
 	cmd, args := rootCommandFromArgs(os.Args)
 	switch cmd {
+	case rootCommandBridgeTrust:
+		if code := runBridgeTrust(args, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
 	case rootCommandStorageCheck:
 		if code := runStorageCheck(args, os.Stdout, os.Stderr, storageguard.Verify); code != 0 {
 			os.Exit(code)
@@ -795,6 +803,7 @@ func printRootHelp(w io.Writer, executable string, fs *flag.FlagSet) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintf(w, "  %s mcp     # Start the stdio MCP server (legacy wrapper: herald-mcp-server)\n", executable)
 	fmt.Fprintf(w, "  %s ssh     # Serve the Herald TUI over SSH (legacy wrapper: herald-ssh-server)\n", executable)
+	fmt.Fprintf(w, "  %s bridge-trust -cert <file> # Trust a local Proton Mail Bridge public certificate\n", executable)
 	fmt.Fprintf(w, "  %s storage-check # Verify profile storage volumes without writing files\n", executable)
 	fmt.Fprintf(w, "  %s migrate # Upgrade or recover a profile (--check, --dry-run, --rollback)\n", executable)
 	fmt.Fprintf(w, "  %s serve   # Start the Herald daemon\n", executable)

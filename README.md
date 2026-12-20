@@ -336,6 +336,8 @@ herald migrate
 
 If an upgrade stops, restart Herald or repeat `herald migrate`. To return to an unchanged earlier profile, stop every client and run `herald migrate --rollback`. **The previous YAML can contain inline passwords and tokens.** After rollback, the new version waits for explicit `herald migrate` before reopening the profile. See [recovery and rollback limits](docs/src/content/docs/reference/config.md#upgrade-and-recover-a-profile).
 
+**Proton Mail Bridge upgrades** require a verified certificate for IMAP and SMTP. If system trust does not cover Bridge, export its public certificate directly from Bridge and run `herald bridge-trust -cert /path/to/bridge.pem` before connecting. Keep the private key separate. See [certificate setup and rotation](docs/src/content/docs/custom-imap.md#proton-mail-bridge-trust).
+
 On first load, Herald moves inline Google tokens, service passwords and AI keys into the OS credential store. Headless installations need a stable secret-manager key in `HERALD_TOKEN_STORE_KEY`. Existing password commands still run only at authentication. [Credential and sharing controls](engineering/security/GOOGLE_DATA_CONTROLS.md) covers recovery and permission changes.
 
 Open **Settings → AI** and review the accounts and destinations again. Interactive AI, background processing, MCP reads and MCP actions have separate choices. MCP actions also require an absolute path to a trusted local reviewer in `mcp_approval_command`. See the [MCP setup guide](docs/src/content/docs/advanced/mcp.md).

@@ -133,8 +133,8 @@ Source-built Google Calendar OAuth uses the same local build options as Gmail OA
 ### Proton Mail Bridge
 
 1. Start Proton Mail Bridge locally.
-2. Copy the Bridge-generated IMAP and SMTP credentials.
-3. Choose the Proton Mail Bridge preset or enter the host and ports manually.
+2. If your OS does not already trust Bridge, [import its exported public certificate](/custom-imap/#proton-mail-bridge-trust) with `herald bridge-trust -cert /path/to/bridge.pem`.
+3. Choose the Proton Mail Bridge preset and copy the Bridge-generated IMAP and SMTP credentials. Check the local host and ports.
 4. Save and keep Bridge running while Herald is connected.
 
 ### Custom IMAP

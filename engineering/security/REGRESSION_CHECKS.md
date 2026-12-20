@@ -27,7 +27,7 @@ python3 tools/security/check-gosec.py "$scan_dir/gosec.json" --propose > "$scan_
 
 | Area | Review requirement |
 | --- | --- |
-| Mail TLS | The self-signed exception is limited to a configured local Proton bridge. Verify both loopback and non-loopback regression cases. |
+| Mail TLS | Verify IMAP and SMTP before password resolution. Test system trust, imported loopback Bridge certificates, rejected rotations, missing STARTTLS, remote providers and non-Bridge loopback setups. |
 | Network and calendar | Inspect destination guards, port handling and the redirect limit. Allow same HTTPS origin including effective port, plus the standard-port Apple discovery host and numeric sharded CalDAV hosts. Loopback HTTP is for same-origin tests. |
 | Paths and commands | Confirm that the operator controls the path, that private file checks still apply and that a requester cannot choose the local MCP reviewer. Use synthetic fixtures for subprocess tests. |
 | SQL construction | Verify account identifiers and other data remain bound parameters. Review generated fragments and allowlisted table names independently. |
@@ -37,16 +37,18 @@ A maintainer must record the owner, affected build, evidence, compensating contr
 
 ## December 2026 baseline review
 
-The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The changes remove 19 recorded fingerprints and the additional layout alert. No suppression or new fingerprint was added. Run the checks again on the exact release commit.
+The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The first pass through `e191216` removed 19 recorded fingerprints and the additional layout alert. The follow-up retired the seven remaining high fingerprints. The baseline now contains 84 locations with no new fingerprints. Run the checks again on the exact release commit.
 
 | Rating or area | Disposition and owner |
 | --- | --- |
 | 12 high integer conversions | Cache and IMAP preserve protocol widths and reject out-of-range stored values. Image transformations clamp channels and preserve seeded visual output. Keep the boundary and pixel tests. |
 | 2 high file handling alerts | Memory enumeration uses a scoped filesystem. Theme replacement publishes validated bytes atomically with owner-only permissions. Layout reads also enforce their original size limit on the opened file. |
-| 4 remaining high credential heuristics | Configuration and Settings maintainers reviewed one service label and three password field hints. These contain display text, never credential values. Recheck when presets or store naming change. See #127. |
-| 2 remaining high TLS warnings | Mail transport maintainers retain the configured local bridge exception. Test remote certificate checks and explicit loopback configuration at every release. See #33. |
-| 1 remaining high calendar warning | Calendar maintainers retain provider discovery subject to HTTPS, full-origin checks and redirect bounds. Recheck the supported provider exception on any routing change. See #138. |
+| 4 high G101 false positives | Configuration and Settings maintainers annotated only the keyring service name and the Fastmail, iCloud and Yahoo password placeholders. These four constants contain display text. Recheck the literals when presets or store naming change. See #127. |
+| 2 high G402 warnings | Mail transport maintainers removed both verification bypasses. Check [Bridge certificate migration](../../docs/src/content/docs/custom-imap.md#proton-mail-bridge-trust), credential ordering, and all SMTP submission paths at each release. See #33. |
+| 1 high G704 warning | Calendar maintainers validate the initial request and every redirect against the configured origin, using the validated URL directly. Recheck the Apple exception, header allowlist and request replay on any routing change. See #138. |
 | 54 medium and 30 low warnings | Continue reviewing file and process permissions, parameter binding, error propagation and bounds by changed component under #33. Keep the fingerprints active pending review. |
+
+To audit the four local annotations, run `gosec -include=G101 -nosec -quiet -no-fail ./internal/app ./internal/config` privately. With gosec v2.30.0, disabling annotations reports exactly those four literals. The regular scan reports zero high findings. No TLS or CalDAV warning is suppressed.
 
 The MCP dependency update targets [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911). The previous module-only match cleared on `mcp-go` v1.10.0. Repeat dependency checks whenever versions or imports change. Attach the [release worksheet](RELEASE_REVIEW.md), including the separate credential-owner decision for #137, to the private release record.
 
@@ -54,6 +56,8 @@ The MCP dependency update targets [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026
 
 Use local controlled services to test these boundaries without a real mailbox. Both successful and failed outcomes must leave the UI and cache consistent.
 
+- [x] Use `HERALD_DISABLE_APPLE_CONTACTS=1` for standalone mail labs, including any SSH server. Go tests enforce it through the synthetic environment. On macOS a disposable profile alone still shares system Contacts. Use test doubles to check the enabled path.
+- [x] Run `go test -race ./internal/bridgetls ./internal/config ./internal/cli ./internal/imap ./internal/smtp` against synthetic certificates. Check that a previous profile can import and rotate its certificate before connecting. Keep system trust for remote hosts.
 - [x] CalDAV discovery permits `caldav.icloud.com` and hosts matching `p<digits>-caldav.icloud.com` on HTTPS port 443. Authenticated discovery stops after ten redirects. CRUD requests never follow redirects.
 - [x] RFC 8058 uses one user-initiated HTTPS POST with public destination checks, a ten-second timeout and no redirect following. Only 2xx responses indicate success. Ordinary links without a one-click request retain their browser action.
 - [x] Loopback OAuth and image preview servers bound header reads to five seconds. Expiration of a partial request leaves the normal interactive sign-in window intact.
