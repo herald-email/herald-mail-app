@@ -40,7 +40,7 @@ func TestVirtualLabSSHPreviewHandlesStandardResizeAndLongLinks(t *testing.T) {
 	h.waitForVisible(t, "Open safe fixture link")
 	h.forceRedraw(t, 80, 24)
 
-	frame := h.currentVisibleFrame()
+	frame := h.waitForVisible(t, "Open safe fixture link")
 	requireVisibleContains(t, frame, "Open safe fixture link", "Herald", "Timeline", "INBOX", "?: help")
 	for _, forbidden := range []string{
 		"redacted-fixture-token",
@@ -66,7 +66,7 @@ func TestVirtualLabSSHResizeShowsMinimumGuardAndRecovers(t *testing.T) {
 	h.waitForVisible(t, "Product review")
 
 	h.forceRedraw(t, 50, 15)
-	guard := h.currentVisibleFrame()
+	guard := h.waitForVisible(t, "Terminal too narrow")
 	requireVisibleContains(t, guard, "Terminal too narrow")
 	if strings.Contains(normalizeSSHText(guard), normalizeSSHText("Product review")) {
 		t.Fatalf("minimum-size guard should replace preview body, got:\n%s", guard)
@@ -74,7 +74,7 @@ func TestVirtualLabSSHResizeShowsMinimumGuardAndRecovers(t *testing.T) {
 	requireVisibleFitsWidth(t, guard, 50)
 
 	h.forceRedraw(t, 80, 24)
-	recovered := h.currentVisibleFrame()
+	recovered := h.waitForVisible(t, "Product review")
 	requireVisibleContains(t, recovered, "Product review", "Herald", "Timeline", "INBOX", "?: help")
 	if strings.Contains(recovered, "Terminal too narrow") {
 		t.Fatalf("minimum-size guard should clear after resize, got:\n%s", recovered)
@@ -253,17 +253,28 @@ func (h *sshHarness) forceRedraw(t testing.TB, width, height int) {
 	if err := h.session.WindowChange(height, intermediateWidth); err != nil {
 		t.Fatalf("resize SSH pty to %dx%d: %v", intermediateWidth, height, err)
 	}
-	time.Sleep(75 * time.Millisecond)
+	// SSH window changes have no completion acknowledgement. Drain the
+	// intermediate frame instead of clearing the buffer on a fixed timer.
+	h.waitForRedraw(t, intermediateWidth, height)
 	h.output.Reset()
 	h.width = width
 	h.height = height
 	if err := h.session.WindowChange(height, width); err != nil {
 		t.Fatalf("resize SSH pty to %dx%d: %v", width, height, err)
 	}
-	deadline := time.Now().Add(time.Second)
+	h.waitForRedraw(t, width, height)
+}
+
+func (h *sshHarness) waitForRedraw(t testing.TB, width, height int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	last, changed := 0, time.Now()
 	for time.Now().Before(deadline) {
-		if h.output.Len() > 0 {
-			time.Sleep(100 * time.Millisecond)
+		n := h.output.Len()
+		if n != last {
+			last, changed = n, time.Now()
+		}
+		if n > 0 && time.Since(changed) >= 100*time.Millisecond {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

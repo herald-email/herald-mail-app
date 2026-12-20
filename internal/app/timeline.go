@@ -3189,8 +3189,11 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			if msg.Body != nil && msg.Body.TextPlain != "" && m.timeline.selectedEmail != nil {
 				msgID := m.timeline.selectedEmail.MessageID
 				bodyText := msg.Body.TextPlain
+				// The print chooser may replace the model and the user may
+				// switch accounts before this asynchronous write runs.
+				target := m.backend
 				go func() {
-					if err := m.backend.CacheBodyText(msgID, bodyText); err != nil {
+					if err := target.CacheBodyText(msgID, bodyText); err != nil {
 						logger.Warn("Failed to cache body text: %v", err)
 					}
 				}()

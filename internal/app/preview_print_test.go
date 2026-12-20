@@ -401,3 +401,38 @@ func TestPreviewPrintKeyStaysLiteralInTextEntrySurfaces(t *testing.T) {
 		}
 	})
 }
+
+type previewCacheSink struct {
+	stubBackend
+	writes chan string
+}
+
+func (b *previewCacheSink) CacheBodyText(id, _ string) error { b.writes <- id; return nil }
+
+func TestPreviewCacheUsesOriginalAccountAfterPrint(t *testing.T) {
+	m, _ := printTestModel()
+	original := &previewCacheSink{writes: make(chan string, 1)}
+	replacement := &previewCacheSink{writes: make(chan string, 1)}
+	m.backend = original
+	email := m.timeline.emails[0]
+	m.previewPrintPending = true
+	m.timeline.bodyLoading = true
+	m.timeline.selectedEmail = email
+	m.timeline.body = nil
+	m.timeline.bodyMessageID = ""
+	_, _, handled := m.handleTimelineMsg(EmailBodyMsg{Body: &models.EmailBody{TextPlain: "synthetic"}, MessageID: email.MessageID, Folder: email.Folder, UID: email.UID})
+	if !handled {
+		t.Fatal("message was ignored")
+	}
+	m.backend = replacement
+	select {
+	case id := <-original.writes:
+		if id != email.MessageID {
+			t.Fatal("wrong message cached")
+		}
+	case <-replacement.writes:
+		t.Fatal("cache write reached different account")
+	case <-time.After(time.Second):
+		t.Fatal("body was not cached")
+	}
+}
