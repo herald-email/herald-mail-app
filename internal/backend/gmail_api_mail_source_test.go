@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1159,5 +1160,39 @@ func TestGmailPollingRetainsArrivalAcrossFailedDelta(t *testing.T) {
 	emails, err := source.PollForNewEmails(context.Background(), "INBOX", time.Now())
 	if err != nil || len(emails) != 1 || emails[0].LocalID != email.LocalID {
 		t.Fatalf("arrival lost after retry: %v, %v", emails, err)
+	}
+}
+
+func TestGmailAPIRequestsAndPreservesListID(t *testing.T) {
+	const want = "Digest <digest.herald.test>"
+	fake := newFakeGmailAPIServer(t)
+	defer fake.Close()
+	fake.messagePayloads["digest"] = map[string]any{
+		"payload": gmailAPIMessagePayload{Headers: []gmailAPIMessageHeader{{Name: "List-Id", Value: want}}},
+		"raw":     base64.RawURLEncoding.EncodeToString([]byte("List-ID: " + want + "\r\n\r\nmessage")),
+	}
+	c, err := cache.New(path.Join(t.TempDir(), "gmail-list-id.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	source := newTestGmailAPIMailSource(t, fake.URL(), c)
+	defer source.Close()
+	metadata, err := source.fetchMessageMetadata(context.Background(), "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers := fake.calls[0].Query["metadataHeaders"]; !slices.Contains(headers, "List-ID") {
+		t.Errorf("List-ID absent from metadataHeaders %v", headers)
+	}
+	raw, err := source.fetchMessageRaw(context.Background(), "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, msg := range map[string]gmailAPIMessage{"metadata": metadata, "raw": raw} {
+		body, err := gmailAPIMessageMetadataBody(msg)
+		if err != nil || body == nil || body.ListID != want {
+			t.Errorf("%s body = %+v, err = %v, want List-ID %q", name, body, err, want)
+		}
 	}
 }

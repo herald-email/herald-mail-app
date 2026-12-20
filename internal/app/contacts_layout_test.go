@@ -135,7 +135,7 @@ func TestContactsDetail_EmailRowsNoWrap(t *testing.T) {
 			MessageID: "msg-1",
 			Subject:   "Your Daily Digest for Tue, 3/31 is ready to view",
 			Sender:    "delivery@usps.example.com",
-			Date:      time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC),
+			Date:      time.Date(2026, 3, 31, 0, 0, 0, 0, time.Local),
 		},
 	}
 
@@ -188,13 +188,13 @@ func TestContactsDetail_EmojiSubjectNoWrap(t *testing.T) {
 			MessageID: "msg-1",
 			Subject:   "🔔 See your bills & income this month",
 			Sender:    "alerts@quicken.com",
-			Date:      time.Date(2025, 10, 3, 0, 0, 0, 0, time.UTC),
+			Date:      time.Date(2025, 10, 3, 0, 0, 0, 0, time.Local),
 		},
 		{
 			MessageID: "msg-2",
 			Subject:   "🔔 2 transactions need your attention",
 			Sender:    "alerts@quicken.com",
-			Date:      time.Date(2025, 9, 25, 0, 0, 0, 0, time.UTC),
+			Date:      time.Date(2025, 9, 25, 0, 0, 0, 0, time.Local),
 		},
 	}
 

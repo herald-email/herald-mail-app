@@ -345,6 +345,17 @@ func TestLocalBackendFetchesVirtualMailScenarios(t *testing.T) {
 						t.Fatalf("inline CID images = %#v, want chart-001@herald.test", body.InlineImages)
 					}
 				case testmail.ScenarioUnsubscribeHeaders:
+					wantListID := ""
+					if msg.Key == "one-click" {
+						wantListID = "Herald Digest <digest.herald.test>"
+					}
+					if body.ListID != wantListID {
+						t.Errorf("%s body List-ID = %q, want %q", msg.Key, body.ListID, wantListID)
+					}
+					preview, err := getBackend(msg.Account).FetchPreviewBody(msg.MessageID, ref.Folder, ref.UID)
+					if err != nil || preview == nil || preview.ListID != wantListID {
+						t.Fatalf("%s preview = %+v, err = %v, want List-ID %q", msg.Key, preview, err, wantListID)
+					}
 					switch msg.Key {
 					case "one-click":
 						if body.ListUnsubscribe != "<https://unsubscribe.herald.test/one-click>" {

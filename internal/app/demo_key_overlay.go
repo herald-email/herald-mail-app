@@ -56,7 +56,7 @@ func (m *Model) demoKeyOverlayTextEntryActive() bool {
 	if m.activeTab == tabCompose {
 		return true
 	}
-	if m.timeline.attachmentSavePrompt {
+	if m.activeReaderAttachments().attachmentSavePrompt {
 		return true
 	}
 	if m.timeline.searchMode && m.activeTab == tabTimeline && m.timeline.searchFocus == timelineSearchFocusInput {

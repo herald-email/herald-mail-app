@@ -139,6 +139,7 @@ func (c *Cache) initDB() error {
 			text_plain TEXT,
 			text_html TEXT,
 			is_from_html INTEGER NOT NULL DEFAULT 0,
+			list_id TEXT NOT NULL DEFAULT '',
 			list_unsubscribe TEXT,
 			list_unsubscribe_post TEXT,
 			inline_images_json TEXT NOT NULL DEFAULT '[]',
@@ -158,6 +159,7 @@ func (c *Cache) initDB() error {
 		`ALTER TABLE email_preview_bodies ADD COLUMN uid_validity INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE email_preview_bodies ADD COLUMN cache_policy TEXT NOT NULL DEFAULT 'no_attachments'`,
 		`ALTER TABLE email_preview_bodies ADD COLUMN invalidated_at DATETIME`,
+		`ALTER TABLE email_preview_bodies ADD COLUMN list_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE email_preview_bodies ADD COLUMN calendar_invitations_json TEXT NOT NULL DEFAULT '[]'`,
 		`CREATE INDEX IF NOT EXISTS idx_preview_bodies_scope ON email_preview_bodies(source_id, account_id, local_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_preview_bodies_invalidated ON email_preview_bodies(invalidated_at)`,
@@ -1254,9 +1256,9 @@ func (c *Cache) CachePreviewBodyByRef(ref models.MessageRef, body *models.EmailB
 		INSERT OR REPLACE INTO email_preview_bodies
 		(message_id, source_id, account_id, local_id, uid_validity,
 		 from_addr, to_addr, cc, bcc, subject, text_plain, text_html, is_from_html,
-		 list_unsubscribe, list_unsubscribe_post, inline_images_json, attachments_json, calendar_invitations_json, cached_at,
+		 list_id, list_unsubscribe, list_unsubscribe_post, inline_images_json, attachments_json, calendar_invitations_json, cached_at,
 		 cache_policy, invalidated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
 	`,
 		ref.MessageID,
 		string(ref.SourceID),
@@ -1271,6 +1273,7 @@ func (c *Cache) CachePreviewBodyByRef(ref models.MessageRef, body *models.EmailB
 		cached.TextPlain,
 		cached.TextHTML,
 		boolToInt(cached.IsFromHTML),
+		cached.ListID,
 		cached.ListUnsubscribe,
 		cached.ListUnsubscribePost,
 		string(inlineJSON),
@@ -1333,7 +1336,7 @@ func (c *Cache) getPreviewBodyByRef(ref models.MessageRef) (*models.EmailBody, s
 	var messageID, inlineJSON, attachmentsJSON, invitationsJSON, policy string
 	err := c.db.QueryRow(`
 		SELECT message_id, from_addr, to_addr, cc, bcc, subject, text_plain, text_html, is_from_html,
-		       list_unsubscribe, list_unsubscribe_post, inline_images_json, attachments_json, calendar_invitations_json, cache_policy
+		       list_id, list_unsubscribe, list_unsubscribe_post, inline_images_json, attachments_json, calendar_invitations_json, cache_policy
 		FROM email_preview_bodies
 		WHERE invalidated_at IS NULL
 		  AND (
@@ -1352,6 +1355,7 @@ func (c *Cache) getPreviewBodyByRef(ref models.MessageRef) (*models.EmailBody, s
 		&body.TextPlain,
 		&body.TextHTML,
 		&isFromHTML,
+		&body.ListID,
 		&body.ListUnsubscribe,
 		&body.ListUnsubscribePost,
 		&inlineJSON,

@@ -974,7 +974,7 @@ func (s *GmailAPIMailSource) fetchMessageRaw(ctx context.Context, gmailID string
 func (s *GmailAPIMailSource) fetchMessageMetadata(ctx context.Context, gmailID string) (gmailAPIMessage, error) {
 	values := url.Values{}
 	values.Set("format", "metadata")
-	for _, header := range []string{"From", "To", "Cc", "Bcc", "Subject", "Message-ID", "Date", "List-Unsubscribe", "List-Unsubscribe-Post", "In-Reply-To", "References"} {
+	for _, header := range []string{"From", "To", "Cc", "Bcc", "Subject", "Message-ID", "Date", "List-ID", "List-Unsubscribe", "List-Unsubscribe-Post", "In-Reply-To", "References"} {
 		values.Add("metadataHeaders", header)
 	}
 	req, err := s.newRequest(ctx, http.MethodGet, s.baseURL+"/users/me/messages/"+url.PathEscape(gmailID)+"?"+values.Encode(), nil)
@@ -1421,6 +1421,8 @@ func gmailAPIMessageMetadataBody(payload gmailAPIMessage) (*models.EmailBody, er
 			body.Subject = value
 		case "message-id":
 			body.MessageID = value
+		case "list-id":
+			body.ListID = value
 		case "list-unsubscribe":
 			body.ListUnsubscribe = value
 		case "list-unsubscribe-post":

@@ -510,6 +510,8 @@ app.listenForValidIDs() receives ValidIDsMsg
 
 ## SQLite Schema
 
+Herald caches mail metadata separately from message bodies. The body cache stores the raw List-ID header for unsubscribe review. An empty value means the list is unknown, including on rows cached before this column was added.
+
 ```sql
 CREATE TABLE emails (
     message_id      TEXT PRIMARY KEY,
@@ -544,6 +546,7 @@ CREATE TABLE email_preview_bodies (
     text_plain            TEXT,
     text_html             TEXT,
     is_from_html          INTEGER NOT NULL DEFAULT 0,
+    list_id               TEXT NOT NULL DEFAULT '',
     list_unsubscribe      TEXT,
     list_unsubscribe_post TEXT,
     inline_images_json    TEXT NOT NULL DEFAULT '[]',

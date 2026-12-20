@@ -128,6 +128,7 @@ type EmailBody struct {
 	Attachments         []Attachment
 	CalendarInvitations []CalendarInvitationPart
 	IsFromHTML          bool   // TextPlain was converted from HTML; render via markdown
+	ListID              string // raw List-ID header value, empty when unknown
 	ListUnsubscribe     string // raw List-Unsubscribe header value
 	ListUnsubscribePost string // raw List-Unsubscribe-Post header value (RFC 8058)
 	MessageID           string // raw Message-ID header from the fetched MIME message

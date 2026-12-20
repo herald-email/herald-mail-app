@@ -67,6 +67,9 @@ const (
 	CommandHelpOpen          = "help.open"
 	CommandLayoutToggle      = "layout.toggle"
 	CommandAttachmentsToggle = "mail.attachments_toggle"
+	CommandAttachmentPrev    = "mail.attachment_prev"
+	CommandAttachmentNext    = "mail.attachment_next"
+	CommandAttachmentSave    = "mail.attachment_save"
 	CommandHelpSearch        = "help.search"
 	CommandLogsToggle        = "logs.toggle"
 	CommandChatToggle        = "chat.toggle"
@@ -86,6 +89,7 @@ const (
 
 	CommandPreviewRevealRemoteImages = "preview.reveal_remote_images"
 	CommandPreviewPrint              = "preview.print"
+	CommandPreviewFullScreen         = "preview.full_screen"
 	CommandTimelineActivate          = "timeline.activate"
 	CommandContactsActivate          = "contacts.activate"
 	CommandDraftResume               = "draft.resume"
@@ -167,6 +171,9 @@ var commandCatalog = map[string]struct{}{
 	CommandHelpOpen:          {},
 	CommandLayoutToggle:      {},
 	CommandAttachmentsToggle: {},
+	CommandAttachmentPrev:    {},
+	CommandAttachmentNext:    {},
+	CommandAttachmentSave:    {},
 	CommandHelpSearch:        {},
 	CommandLogsToggle:        {},
 	CommandChatToggle:        {},
@@ -179,6 +186,7 @@ var commandCatalog = map[string]struct{}{
 	CommandTimelineSortCycle:         {},
 	CommandPreviewRevealRemoteImages: {},
 	CommandPreviewPrint:              {},
+	CommandPreviewFullScreen:         {},
 	CommandPreviewMemoryToggle:       {},
 	CommandCalendarToday:             {},
 	CommandCalendarPageUp:            {},
@@ -439,6 +447,7 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add("timeline", keyboardModeNormal, "O", CommandTimelineSortCycle)
 	add("timeline", keyboardModeNormal, "o", CommandPreviewRevealRemoteImages)
 	add("timeline", keyboardModeNormal, "p", CommandPreviewPrint)
+	add("timeline", keyboardModeNormal, "z", CommandPreviewFullScreen)
 	add("timeline", keyboardModeNormal, "alt+m", CommandPreviewMemoryToggle)
 	add("calendar", keyboardModeNormal, "alt+t", CommandCalendarToday)
 	add("calendar", keyboardModeNormal, "pgup", CommandCalendarPageUp)
@@ -472,6 +481,10 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 		add(scope, keyboardModeNormal, "/", CommandHelpSearch)
 	}
 	add("contacts", keyboardModeNormal, "p", CommandPreviewPrint)
+	add("contacts", keyboardModeNormal, "f9", CommandAttachmentsToggle)
+	add("contacts", keyboardModeNormal, "[", CommandAttachmentPrev)
+	add("contacts", keyboardModeNormal, "]", CommandAttachmentNext)
+	add("contacts", keyboardModeNormal, "s", CommandAttachmentSave)
 	add("contacts", keyboardModeNormal, "enter", CommandContactsActivate)
 	add("contacts", keyboardModeNormal, "esc", CommandBrowseBack)
 	add("memories", keyboardModeNormal, "u", CommandMemoryRestore)
@@ -685,6 +698,8 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "alt+m"
 	case CommandPreviewPrint:
 		return "p"
+	case CommandPreviewFullScreen:
+		return "z"
 	case CommandLogsToggle:
 		return "L"
 	case CommandChatToggle:
@@ -739,6 +754,12 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "f8"
 	case CommandAttachmentsToggle:
 		return "f9"
+	case CommandAttachmentPrev:
+		return "["
+	case CommandAttachmentNext:
+		return "]"
+	case CommandAttachmentSave:
+		return "s"
 	case CommandAccountSwitcher:
 		return "alt+A"
 	}

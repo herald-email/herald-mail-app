@@ -92,7 +92,7 @@ func (m *Model) modifierBackHint() string {
 // Browse actions name commands, not keys. Effective resolver bindings supply the
 // actual keys, including custom overrides and modifier-matching legacy aliases.
 func (m *Model) modifierUsesFixedOverlayControls() bool {
-	return m.showProblemReport || m.previewPrintChooser || m.mailMove != nil || m.timeline.attachmentSavePrompt || m.attachmentInputActive || (m.focusedPanel == panelChat && m.showChat)
+	return m.showProblemReport || m.previewPrintChooser || m.mailMove != nil || m.activeReaderAttachments().attachmentSavePrompt || m.attachmentInputActive || (m.focusedPanel == panelChat && m.showChat)
 }
 
 func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) []shortcutHelpEntry {
@@ -156,7 +156,13 @@ func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) [
 		command, label string
 		enabled        bool
 	}
+	contactFiles := m.activeTab == tabContacts && m.contactsHasAttachments()
+	manyFiles := contactFiles && len(m.contactPreviewBody.Attachments) > 1
 	actions := []action{
+		{CommandAttachmentsToggle, "files", contactFiles},
+		{CommandAttachmentSave, "save attachment", contactFiles},
+		{CommandAttachmentPrev, "previous file", manyFiles},
+		{CommandAttachmentNext, "next file", manyFiles},
 		{CommandBrowseNew, "new", (mail || calendar) && writable},
 		{CommandBrowseEdit, "edit", (draft || (calendar && m.calendarSelectedEventEditable())) && writable},
 		{CommandMailReplySender, "reply", normalMail}, {CommandMailReplyAll, "reply all", normalMail},

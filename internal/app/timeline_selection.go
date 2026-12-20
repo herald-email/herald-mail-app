@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
@@ -25,8 +26,7 @@ type timelineAccountCount struct {
 	count int
 }
 
-// Matching display names need a second identifier even if only one is checked.
-func (m *Model) selectionAccountName(source models.SourceID, id models.AccountID) string {
+func (m *Model) selectionAccount(source models.SourceID, id models.AccountID) (backend.AccountInfo, bool) {
 	for _, account := range m.accounts {
 		matches := account.SourceID == source
 		if source == "" {
@@ -35,9 +35,16 @@ func (m *Model) selectionAccountName(source models.SourceID, id models.AccountID
 				matches = len(m.accounts) == 1 || account.SourceID == m.activeSourceID
 			}
 		}
-		if !matches {
-			continue
+		if matches {
+			return account, true
 		}
+	}
+	return backend.AccountInfo{}, false
+}
+
+// Matching display names need a second identifier even if only one is checked.
+func (m *Model) selectionAccountName(source models.SourceID, id models.AccountID) string {
+	if account, ok := m.selectionAccount(source, id); ok {
 		name := switcherAccountName(account)
 		for _, other := range m.accounts {
 			if other.SourceID != account.SourceID && strings.EqualFold(switcherAccountName(other), name) {

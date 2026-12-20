@@ -126,6 +126,18 @@ func (m *Model) openMailMovePicker() tea.Cmd {
 	return tea.Batch(m.timelineNativeImageClearCmd(), m.mailMove.input.Focus())
 }
 
+// Move handles literal filter input and fixed picker keys even while a
+// modifier layer is active in the workspace behind it.
+func (p *mailMovePicker) hints() string {
+	if p.moving {
+		return "Moving…"
+	}
+	if len(p.matches()) == 0 {
+		return joinHintSegments("Backspace: edit filter", "Esc: cancel")
+	}
+	return joinHintSegments("Type: filter", "↑/↓: choose", "Enter: move", "Esc: cancel")
+}
+
 func (p *mailMovePicker) matches() []string {
 	var out []string
 	query := strings.ToLower(p.input.Value())
@@ -261,9 +273,10 @@ func (m *Model) renderMailMovePicker() string {
 			lines = append(lines, line)
 		}
 		if len(matches) == 0 {
-			lines = append(lines, "No matching folders")
+			lines = append(lines, "No matching folders", "", "Backspace edit filter • Esc cancel")
+		} else {
+			lines = append(lines, "", "↑/↓ choose • Enter move • Esc cancel")
 		}
-		lines = append(lines, "", "↑/↓ choose • Enter move • Esc cancel")
 	}
 	panel := m.baseStyle.Width(width).BorderForeground(m.theme.PanelBorderColor(true)).Render(strings.Join(lines, "\n"))
 	return m.renderCompactOverlayView(panel)

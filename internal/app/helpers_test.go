@@ -672,6 +672,10 @@ func TestUnsubscribeBrowserFallback_HTTP(t *testing.T) {
 // open fails, the function falls through to the clipboard fallback
 // ("url-copied") rather than returning an error.
 func TestUnsubscribeBrowserFallback_ExecError(t *testing.T) {
+	originalCopy := copyUnsubscribeLink
+	t.Cleanup(func() { copyUnsubscribeLink = originalCopy })
+	var copied string
+	copyUnsubscribeLink = func(value string) error { copied = value; return nil }
 	orig := openBrowserFn
 	defer func() { openBrowserFn = orig }()
 	openBrowserFn = func(url string) error {
@@ -690,10 +694,7 @@ func TestUnsubscribeBrowserFallback_ExecError(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected UnsubscribeResultMsg, got %T", msg)
 	}
-	// Should fall through to clipboard — either url-copied or an error from
-	// pbcopy/xclip not being present in the test environment is acceptable,
-	// but "browser-opened" must NOT be returned.
-	if result.Method == "browser-opened" {
-		t.Error("expected fall-through to clipboard, but got browser-opened")
+	if result.Err != nil || result.Method != "url-copied" || copied != "https://example.com/unsub" {
+		t.Fatalf("browser fallback failed: method=%s, error=%v", result.Method, result.Err)
 	}
 }

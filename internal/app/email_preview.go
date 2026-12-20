@@ -60,17 +60,32 @@ func previewHasUnsubscribe(body *models.EmailBody) bool {
 	return body != nil && strings.TrimSpace(body.ListUnsubscribe) != ""
 }
 
-func previewActionText(hasUnsubscribe, hasInvitation bool) string {
+func (m *Model) previewActionLines(hasUnsubscribe, hasInvitation bool, width int, styles previewHeaderStyles) []string {
 	actions := []string{}
 	if hasUnsubscribe {
-		actions = append(actions, "u unsubscribe")
-		actions = append(actions, "U now")
+		actions = append(actions, m.commandHelpKey("timeline", CommandMailUnsubscribeConfirm)+" unsubscribe")
+		actions = append(actions, m.commandHelpKey("timeline", CommandMailUnsubscribeImmediate)+" now (no prompt)")
 	}
 	if hasInvitation {
 		actions = append(actions, "i create calendar event")
 	}
-	actions = append(actions, "H hide future mail")
-	return strings.Join(actions, "  ")
+	actions = append(actions, m.commandHelpKey("timeline", CommandMailHideFuture)+" hide future mail")
+	// Keep each shortcut with its entire description at a line break.
+	line := "Actions: " + actions[0]
+	var lines []string
+	for _, action := range actions[1:] {
+		if ansi.StringWidth(line+"  "+action) > width {
+			lines = append(lines, wrapLines(line, width)...)
+			line = action
+		} else {
+			line += "  " + action
+		}
+	}
+	lines = append(lines, wrapLines(line, width)...)
+	for i, row := range lines {
+		lines[i] = stylePreviewHeaderLine(row, "Actions:", styles, styles.action)
+	}
+	return lines
 }
 
 func previewTagText(category string) string {
@@ -149,6 +164,11 @@ func renderPreviewHeaderLinesWithLoad(email *models.EmailData, body *models.Emai
 }
 
 func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, body *models.EmailBody, category string, hasUnsubscribe bool, loadTag string, innerW int, active bool) []string {
+	return (&Model{theme: theme}).previewHeaderLines(email, body, category, hasUnsubscribe, loadTag, innerW, active)
+}
+
+func (m *Model) previewHeaderLines(email *models.EmailData, body *models.EmailBody, category string, hasUnsubscribe bool, loadTag string, innerW int, active bool) []string {
+	theme := m.theme
 	if email == nil {
 		return nil
 	}
@@ -173,10 +193,7 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 			}
 		}
 	}
-	date := formatPreviewHeaderDate(email.Date)
-	if compact && !email.Date.IsZero() {
-		date = email.Date.Local().Format("Jan 2 3:04 PM")
-	}
+	date := formatPreviewHeaderDate(email.Date, compact)
 	lines = append(lines, renderPreviewHeaderLine("Date:", date, innerW, styles, styles.date))
 	// Share a row where labels fit, without dropping content on a tight split.
 	appendField := func(line string) {
@@ -207,7 +224,7 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 		lines = append(lines, renderPreviewHeaderWrapped("AI tags:", previewTagText(category), innerW, styles, styles.tag)...)
 	}
 	if hasUnsubscribe || calendarBodyHasInvitation(body) || !compact {
-		actions := renderPreviewHeaderWrapped("Actions:", previewActionText(hasUnsubscribe, calendarBodyHasInvitation(body)), innerW, styles, styles.action)
+		actions := m.previewActionLines(hasUnsubscribe, calendarBodyHasInvitation(body), innerW, styles)
 		if len(actions) == 1 && len(lines) > metadataStart {
 			appendField(actions[0])
 		} else {
@@ -246,7 +263,7 @@ func (m *Model) compactPreviewHeaderLines(email *models.EmailData, body *models.
 	from := renderPreviewHeaderLine("From:", mailHeaderText(email.Sender), width, styles, styles.from)
 	date := ""
 	if !email.Date.IsZero() {
-		date = renderPreviewHeaderLine("Date:", email.Date.Local().Format("Jan 2 3:04 PM"), width, styles, styles.date)
+		date = renderPreviewHeaderLine("Date:", formatPreviewHeaderDate(email.Date, true), width, styles, styles.date)
 		if ansi.StringWidth(from)+2+ansi.StringWidth(date) <= width {
 			from += "  " + date
 			date = ""
@@ -285,7 +302,7 @@ func (m *Model) compactPreviewHeaderLines(email *models.EmailData, body *models.
 			appendField(styles.action.Render("i calendar event"))
 		}
 		if previewHasUnsubscribe(body) {
-			appendField(styles.action.Render("u unsubscribe"))
+			appendField(styles.action.Render(m.commandHelpKey("timeline", CommandMailUnsubscribeConfirm) + " unsubscribe"))
 		}
 	}
 	rule := strings.Repeat("─", width)
@@ -923,26 +940,42 @@ func (m *Model) loadEmailFullBodyForRefCmd(ref models.MessageRef) tea.Cmd {
 }
 
 func (m *Model) loadEmailBodyForRefCmd(ref models.MessageRef) tea.Cmd {
+	return m.loadReaderBody(ref, previewSelectionTimeline)
+}
+
+func (m *Model) loadReaderBody(ref models.MessageRef, reader previewSelectionSurface) tea.Cmd {
 	ref = ref.WithDefaults()
 	messageID := ref.MessageID
 	folder := ref.Folder
 	uid := ref.UID
 
-	// Cancel any in-flight body fetch so rapid j/k doesn't pile up
-	// concurrent IMAP requests that overwhelm the connection.
-	if m.timeline.bodyFetchCancel != nil {
-		m.timeline.bodyFetchCancel()
-	}
+	// Supersede requests only in the same reader. Contacts can still be
+	// loading while Timeline opens another copy of the same message.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	m.timeline.bodyFetchCancel = cancel
+	viewID := "timeline-preview"
+	if reader == previewSelectionContacts {
+		m.cancelContactPreview()
+		m.contactPreviewCancel = cancel
+		viewID = "contacts-preview"
+	} else {
+		if m.timeline.bodyFetchCancel != nil {
+			m.timeline.bodyFetchCancel()
+		}
+		m.timeline.bodyFetchCancel = cancel
+	}
 
 	b := m.backend // capture for goroutine
 	return func() tea.Msg {
 		defer cancel()
 		started := time.Now()
-		finish := func(body *models.EmailBody, err error, source string) EmailBodyMsg {
+		finish := func(body *models.EmailBody, err error, source string) tea.Msg {
+			// Esc may already have closed and reopened this same message.
+			if reader == previewSelectionContacts && ctx.Err() == context.Canceled {
+				return nil
+			}
 			finished := time.Now()
 			return EmailBodyMsg{
+				reader:         reader,
 				Body:           body,
 				Err:            err,
 				MessageRef:     ref,
@@ -959,7 +992,7 @@ func (m *Model) loadEmailBodyForRefCmd(ref models.MessageRef) tea.Cmd {
 			return finish(nil, ctx.Err(), previewLoadSourceIMAP)
 		}
 		if serviceBackend, ok := b.(messagePreviewServiceBackend); ok {
-			result, err := serviceBackend.GetMessagePreview(ctx, ref, backend.MessageReadIntent{ViewID: "timeline-preview"})
+			result, err := serviceBackend.GetMessagePreview(ctx, ref, backend.MessageReadIntent{ViewID: viewID})
 			if ctx.Err() != nil {
 				return finish(nil, ctx.Err(), previewLoadSourceIMAP)
 			}

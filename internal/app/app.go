@@ -257,6 +257,7 @@ type ValidIDsMsg struct {
 
 // EmailBodyMsg carries the result of fetching an email body from IMAP
 type EmailBodyMsg struct {
+	reader         previewSelectionSurface
 	Body           *models.EmailBody
 	Err            error
 	MessageRef     models.MessageRef
@@ -431,6 +432,7 @@ type EmbeddingDoneMsg struct {
 
 // AttachmentSavedMsg signals an attachment save completed
 type AttachmentSavedMsg struct {
+	Contacts bool
 	Filename string
 	Path     string
 	Err      error
@@ -944,6 +946,7 @@ type Model struct {
 	pendingUnsubscribe       bool
 	pendingUnsubscribeDesc   string
 	pendingUnsubscribeAction func() tea.Cmd
+	unsubscribeReview        unsubscribeReview
 
 	// IMAP IDLE / background sync
 	syncFolder            string
@@ -1001,7 +1004,9 @@ type Model struct {
 	contactPreviewEmail   *models.EmailData
 	contactPreviewBody    *models.EmailBody
 	contactPreviewLoading bool
+	contactPreviewCancel  context.CancelFunc
 	contactPreviewScroll  int
+	contactFiles          readerAttachments
 
 	// Memories tab
 	memories memoryExploreState
@@ -1229,10 +1234,6 @@ func New(b backend.Backend, mailer *appsmtp.Client, fromAddress string, classifi
 	searchInput.Placeholder = "Search emails... (/b body  /* all folders  ? semantic)"
 	searchInput.CharLimit = 200
 
-	attachmentSaveInput := textinput.New()
-	attachmentSaveInput.Placeholder = "~/Downloads/"
-	attachmentSaveInput.CharLimit = 512
-
 	attachmentPathInput := textinput.New()
 	attachmentPathInput.Placeholder = "Path to file (e.g. ~/Documents/report.pdf)"
 	attachmentPathInput.CharLimit = 512
@@ -1263,11 +1264,12 @@ func New(b backend.Backend, mailer *appsmtp.Client, fromAddress string, classifi
 		classifications: make(map[string]string),
 		previewPrinter:  printing.NewSystemPrinter(),
 		timeline: TimelineState{
-			expandedThreads:     make(map[string]bool),
-			selectedMessageIDs:  make(map[string]bool),
-			searchInput:         searchInput,
-			attachmentSaveInput: attachmentSaveInput,
+			expandedThreads:    make(map[string]bool),
+			selectedMessageIDs: make(map[string]bool),
+			searchInput:        searchInput,
+			readerAttachments:  newReaderAttachments(),
 		},
+		contactFiles:                newReaderAttachments(),
 		calendarFocus:               calendarFocusMain,
 		calendarHiddenCollections:   make(map[string]bool),
 		classifyCh:                  make(chan ClassifyProgressMsg, 50),
@@ -2646,6 +2648,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if files := m.activeReaderAttachments(); files.attachmentSavePrompt {
+			var cmd tea.Cmd
+			files.attachmentSaveInput, cmd = files.attachmentSaveInput.Update(msg)
+			return m, cmd
+		}
 		if m.activeTab == tabMemories && m.memories.searchMode && !m.showSettings && !(m.showChat && m.focusedPanel == panelChat) {
 			return m, m.appendMemoriesSearch(msg.Content)
 		}
@@ -2700,7 +2707,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(modifierCmd, cmd)
 
 	case tea.MouseMsg:
-		if m.mailLabels != nil || m.mailMove != nil || m.topDialog() != dialogNone {
+		if m.mailLabels != nil || m.mailMove != nil || m.topDialog() != dialogNone || m.activeReaderAttachments().attachmentSavePrompt {
 			return m, nil
 		}
 		if model, cmd, handled := m.handleMouseMsg(msg); handled {
@@ -3254,10 +3261,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case AttachmentSavedMsg:
+		status := fmt.Sprintf("Saved: %s", msg.Path)
 		if msg.Err != nil {
-			m.composeStatus = fmt.Sprintf("Save failed: %v", msg.Err)
+			status = fmt.Sprintf("Save failed: %v", msg.Err)
+		}
+		if msg.Contacts {
+			m.contactStatusMessage = status
 		} else {
-			m.composeStatus = fmt.Sprintf("Saved: %s", msg.Path)
+			m.composeStatus = status
 		}
 		return m, nil
 
@@ -3278,17 +3289,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Err != nil {
-			m.composeStatus = fmt.Sprintf("Unsubscribe failed: %v", msg.Err)
+			m.statusMessage = "Unsubscribe failed: " + msg.Err.Error()
 		} else {
 			switch msg.Method {
 			case "one-click":
-				m.composeStatus = "Unsubscribed (one-click POST sent)"
+				m.statusMessage = "Unsubscribe request sent"
 			case "browser-opened":
-				m.composeStatus = "Opened unsubscribe link in browser"
+				m.statusMessage = "Unsubscribe link opened in browser"
 			case "url-copied":
-				m.composeStatus = fmt.Sprintf("Unsubscribe URL copied to clipboard: %s", msg.URL)
+				m.statusMessage = "Unsubscribe link copied · open it in a browser"
 			case "mailto-copied":
-				m.composeStatus = fmt.Sprintf("Unsubscribe address copied to clipboard: %s", msg.URL)
+				m.statusMessage = "Unsubscribe mailto link copied · no email sent"
 			}
 			// Persist the unsubscribe record so future arrivals from this sender can be flagged.
 			if msg.sender != "" {
@@ -3617,6 +3628,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.contactPreviewLoading = false
+			m.contactPreviewCancel = nil
 			if msg.Err != nil {
 				m.contactPreviewBody = &models.EmailBody{TextPlain: previewFailureBodyText(msg, m.contactPreviewEmail)}
 			} else {
@@ -3819,6 +3831,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ContactsLoadedMsg:
 		m.contactsList = msg.Contacts
+		// A refresh may complete after a filter or detail has been opened.
+		// Preserve that snapshot until the user returns to the unfiltered list.
+		if m.contactSearchMode != "" {
+			m.applyContactSearch()
+			return m, nil
+		}
+		if m.contactSearch != "" || m.contactDetail != nil {
+			return m, nil
+		}
 		m.contactsFiltered = msg.Contacts
 		m.contactsIdx = 0
 		return m, nil
@@ -4004,6 +4025,8 @@ func (m *Model) View() tea.View {
 		return m.buildView(m.renderProblemReportOverlayView())
 	case dialogCitation:
 		return m.buildView(m.renderCitation())
+	case dialogUnsubscribe:
+		return m.buildView(m.renderUnsubscribeReview())
 	case dialogPrint:
 		return m.buildView(m.renderPreviewPrintChooserView())
 	}
@@ -4070,6 +4093,11 @@ func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.topDialog() != dialogNone {
 		model, cmd, _ := m.handleOverlayKey(msg)
 		return model, cmd
+	}
+
+	// Only Help and quit may interrupt a save destination, including function keys.
+	if m.activeReaderAttachments().attachmentSavePrompt {
+		return m, m.handleReaderAttachmentSave(msg)
 	}
 
 	if model, cmd, handled := m.handleGlobalCommandKey(msg); handled {

@@ -73,7 +73,7 @@ func (c *Client) fetchEmailPreviewBodyLocked(uid uint32, folder string) (*models
 			Specifier: imap.HeaderSpecifier,
 			Fields: []string{
 				"From", "To", "Cc", "Bcc", "Subject", "Message-Id",
-				"In-Reply-To", "References", "List-Unsubscribe", "List-Unsubscribe-Post",
+				"In-Reply-To", "References", "List-ID", "List-Unsubscribe", "List-Unsubscribe-Post",
 			},
 		},
 		Peek: true,
@@ -276,16 +276,7 @@ func ParseMIMEBody(raw []byte) (*models.EmailBody, error) {
 		return &models.EmailBody{TextPlain: string(raw)}, nil
 	}
 	result := &models.EmailBody{}
-	result.From = decodeHeaderValue(mailMsg.Header.Get("From"))
-	result.To = decodeHeaderValue(mailMsg.Header.Get("To"))
-	result.CC = decodeHeaderValue(mailMsg.Header.Get("Cc"))
-	result.BCC = decodeHeaderValue(mailMsg.Header.Get("Bcc"))
-	result.Subject = decodeHeaderValue(mailMsg.Header.Get("Subject"))
-	result.MessageID = mailMsg.Header.Get("Message-Id")
-	result.InReplyTo = mailMsg.Header.Get("In-Reply-To")
-	result.References = mailMsg.Header.Get("References")
-	result.ListUnsubscribe = mailMsg.Header.Get("List-Unsubscribe")
-	result.ListUnsubscribePost = mailMsg.Header.Get("List-Unsubscribe-Post")
+	applyMessageHeaders(mailMsg.Header, result)
 	parseMIMEPart(textproto.MIMEHeader(mailMsg.Header), mailMsg.Body, result, "")
 	// If there is no plain-text part, convert HTML to markdown
 	if result.TextPlain == "" && result.TextHTML != "" {
@@ -318,16 +309,21 @@ func applyPreviewHeaders(raw []byte, result *models.EmailBody) {
 	if err != nil {
 		return
 	}
-	result.From = decodeHeaderValue(msg.Header.Get("From"))
-	result.To = decodeHeaderValue(msg.Header.Get("To"))
-	result.CC = decodeHeaderValue(msg.Header.Get("Cc"))
-	result.BCC = decodeHeaderValue(msg.Header.Get("Bcc"))
-	result.Subject = decodeHeaderValue(msg.Header.Get("Subject"))
-	result.MessageID = msg.Header.Get("Message-Id")
-	result.InReplyTo = msg.Header.Get("In-Reply-To")
-	result.References = msg.Header.Get("References")
-	result.ListUnsubscribe = msg.Header.Get("List-Unsubscribe")
-	result.ListUnsubscribePost = msg.Header.Get("List-Unsubscribe-Post")
+	applyMessageHeaders(msg.Header, result)
+}
+
+func applyMessageHeaders(header mail.Header, result *models.EmailBody) {
+	result.From = decodeHeaderValue(header.Get("From"))
+	result.To = decodeHeaderValue(header.Get("To"))
+	result.CC = decodeHeaderValue(header.Get("Cc"))
+	result.BCC = decodeHeaderValue(header.Get("Bcc"))
+	result.Subject = decodeHeaderValue(header.Get("Subject"))
+	result.MessageID = header.Get("Message-Id")
+	result.InReplyTo = header.Get("In-Reply-To")
+	result.References = header.Get("References")
+	result.ListID = header.Get("List-ID")
+	result.ListUnsubscribe = header.Get("List-Unsubscribe")
+	result.ListUnsubscribePost = header.Get("List-Unsubscribe-Post")
 }
 
 func previewTextParts(bs *imap.BodyStructure) (plainPath []int, plain *imap.BodyStructure, htmlPath []int, html *imap.BodyStructure) {

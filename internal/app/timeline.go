@@ -450,11 +450,14 @@ func formatTimelineListDateAt(date, now time.Time) string {
 	}
 }
 
-func formatPreviewHeaderDate(date time.Time) string {
+func formatPreviewHeaderDate(date time.Time, compact bool) string {
 	if date.IsZero() {
 		return "N/A"
 	}
-	return date.Local().Format("Mon, Jan 2, 2006 at 3:04 PM")
+	if compact {
+		return date.Local().Format("Jan 2 3:04 PM MST")
+	}
+	return date.Local().Format("Mon, Jan 2, 2006 at 3:04 PM MST")
 }
 
 func timelineSubjectText(theme Theme, subject string, hasAttachments bool) string {
@@ -1977,14 +1980,11 @@ func (m *Model) confirmCurrentTimelineUnsubscribe() tea.Cmd {
 	if m.timelineIsReadOnlyDiagnostic() {
 		return nil
 	}
-	email, body, ok := m.currentTimelineUnsubscribeTarget()
-	if !ok {
+	email, body := m.timeline.selectedEmail, m.timeline.body
+	if email == nil || body == nil || m.timeline.bodyMessageID != "" && email.MessageID != m.timeline.bodyMessageID {
 		return nil
 	}
-	m.pendingUnsubscribe = true
-	m.pendingUnsubscribeDesc = fmt.Sprintf("Unsubscribe from %s?", email.Sender)
-	sender := email.Sender
-	m.pendingUnsubscribeAction = func() tea.Cmd { return m.unsubscribeAction(sender, body) }
+	m.reviewUnsubscribe(email, body)
 	return nil
 }
 
@@ -1996,7 +1996,7 @@ func (m *Model) unsubscribeCurrentTimelineImmediately() (tea.Cmd, bool) {
 	if !ok {
 		return nil, false
 	}
-	return m.unsubscribeAction(email.Sender, body), true
+	return m.unsubscribeAction(email.Sender, planUnsubscribe(body)), true
 }
 
 func (m *Model) markCurrentTimelineUnread() tea.Cmd {
@@ -2982,7 +2982,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		if m.timeline.searchFocus == timelineSearchFocusResults {
 			if m.timeline.selectedEmail != nil && chrome.FocusedPanel == panelPreview {
 				if m.timelineIsReadOnlyDiagnostic() {
-					return timelineReadOnlyPreviewHintText("tab: back to results", m.timelineBackHint("back to results")), true
+					return m.timelineReadOnlyPreviewHintText("back to results"), true
 				}
 				if selectionHints := previewSelectionHintSegments(m.previewSelection, previewSelectionTimeline); len(selectionHints) > 0 {
 					segments := append([]string{"tab: back to results", m.commandHint("timeline", CommandComposeNew, "compose")}, selectionHints...)
@@ -2994,7 +2994,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 					revealHint = m.commandHint("timeline", CommandPreviewRevealRemoteImages, "reveal images")
 				}
 				previewSegments := append(
-					[]string{"tab: back to results", m.commandHint("timeline", CommandComposeNew, "compose")},
+					[]string{m.timelineAction(CommandBrowseBack, "back to results"), m.timelineAction(CommandPreviewFullScreen, "full-screen")},
 					append(m.timelineMessageActionHintSegments(), m.movementHint("timeline", "scroll"), revealHint)...,
 				)
 				if m.timelinePrintablePreviewLoaded() {
@@ -3002,7 +3002,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 						previewSegments = append(previewSegments, printHint)
 					}
 				}
-				previewSegments = append(previewSegments, "z: full-screen", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("back to results"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+				previewSegments = append(previewSegments, m.commandHint("timeline", CommandComposeNew, "compose"), "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 				return joinHintSegments(previewSegments...), true
 			}
 			if m.timelineIsReadOnlyDiagnostic() {
@@ -3016,7 +3016,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		return joinHintSegments(m.timelineSearchRows(max(m.windowWidth, 80) - 2)...), true
 	}
 	if m.timelineIsReadOnlyDiagnostic() && chrome.FocusedPanel == panelPreview {
-		return timelineReadOnlyPreviewHintText("tab/shift+tab: panels", m.timelineBackHint("close")), true
+		return m.timelineReadOnlyPreviewHintText("close"), true
 	}
 	if m.timelineIsReadOnlyDiagnostic() && m.timeline.selectedEmail != nil {
 		return joinHintSegments(m.timelinePanelSwitchHint(), m.movementHint("timeline", "navigate"), "enter: open", m.timelineBackHint("close"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"), "read-only"), true
@@ -3039,7 +3039,9 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		if selectionHints := previewSelectionHintSegments(m.previewSelection, previewSelectionTimeline); len(selectionHints) > 0 {
 			return joinHintSegments(selectionHints...), true
 		}
-		if m.usesDefaultKeyboardProfile() && (m.timeline.selectedEmail == nil || !m.timeline.selectedEmail.IsDraft) {
+		// Rank by focus before resolving the profile. Compact readers
+		// already show the attachment controls directly above the files.
+		if m.timeline.selectedEmail == nil || !m.timeline.selectedEmail.IsDraft {
 			files := ""
 			if hasAttachments && !m.compactLayout(m.windowHeight) {
 				files = "s: save attachment"
@@ -3047,7 +3049,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 					files = joinHintSegments("[ / ]: files", files)
 				}
 			}
-			return joinHintSegments(m.timelineAction(CommandBrowseBack, "close"), files, "z: full-screen", m.timelineAction(CommandMailReplySender, "reply"), m.timelineAction(CommandMailArchiveCurrent, "archive"), m.timelineAction(CommandMailDeleteConfirm, "delete"), "Y: copy"), true
+			return joinHintSegments(m.timelineAction(CommandBrowseBack, "close"), m.timelineAction(CommandPreviewFullScreen, "full-screen"), files, m.timelineAction(CommandMailReplySender, "reply"), m.timelineAction(CommandMailArchiveCurrent, "archive"), m.timelineAction(CommandMailDeleteConfirm, "delete"), "Y: copy"), true
 		}
 		segments := []string{m.timelinePanelSwitchHint(), m.commandHint("timeline", CommandComposeNew, "compose")}
 		segments = append(segments, m.timelineMessageActionHintSegments()...)
@@ -3075,11 +3077,11 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 				segments = append(segments, printHint)
 			}
 		}
-		segments = append(segments, "z: full-screen", "drag: select", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("close"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+		segments = append(segments, m.timelineAction(CommandPreviewFullScreen, "full-screen"), "drag: select", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.timelineBackHint("close"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		return joinHintSegments(segments...), true
 	}
 	if m.timeline.selectedEmail != nil {
-		if m.usesDefaultKeyboardProfile() {
+		if m.usesDefaultKeyboardProfile() || m.compactLayout(m.windowHeight) {
 			return m.timelineBrowseActions(), true
 		}
 		segments := append([]string{m.readerFocusKey() + ": read", m.timelineAction(CommandBrowseBack, "close"), m.commandHint("timeline", CommandComposeNew, "compose")}, m.timelineMessageActionHintSegments()...)
@@ -3196,8 +3198,8 @@ func (m *Model) timelinePrimaryMessageActionHintSegments() []string {
 	return []string{"*: star", m.commandHint("timeline", CommandMailReplyAll, "all"), m.commandHint("timeline", CommandMailReplySender, "sender"), m.commandHint("timeline", CommandMailForward, "forward"), m.commandHint("timeline", CommandMailDeleteConfirm, "delete"), m.commandHint("timeline", CommandMailDeleteImmediate, "delete now"), m.commandHint("timeline", CommandMailArchiveCurrent, "archive"), m.commandHint("timeline", CommandMailMove, "move"), m.commandHint("timeline", CommandMailLabels, "labels")}
 }
 
-func timelineReadOnlyPreviewHintText(backHint, closeHint string) string {
-	return joinHintSegments(backHint, "↑/k ↓/j: scroll", "read-only", "z: full-screen", "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", closeHint, "q: quit")
+func (m *Model) timelineReadOnlyPreviewHintText(back string) string {
+	return joinHintSegments(m.timelineAction(CommandBrowseBack, back), "read-only", m.timelineAction(CommandPreviewFullScreen, "full-screen"), m.timelinePanelSwitchHint(), m.movementHint("timeline", "scroll"), "v: cursor", "yy: copy line", "Y: copy all", problemReportShortcutHint, "m: mouse mode", m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 }
 
 func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
@@ -3265,7 +3267,7 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 
 	case EmailBodyMsg:
-		if m.contactPreviewLoading {
+		if msg.reader == previewSelectionContacts || (msg.reader == previewSelectionNone && m.contactPreviewLoading && m.contactPreviewEmail != nil && msg.MessageRef == m.contactPreviewEmail.MessageRef()) {
 			return m, nil, false
 		}
 		telemetry := previewTelemetryFromEmailBodyMsg(msg)
@@ -3592,7 +3594,7 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 				}
 			}
 			if ok, _ := m.backend.IsUnsubscribedSender(email.Sender); ok {
-				m.statusMessage = fmt.Sprintf("⚠ Email from unsubscribed sender: %s", email.Sender)
+				m.statusMessage = fmt.Sprintf("Previous unsubscribe action for %s", mailHeaderText(email.Sender))
 			}
 		}
 		return m, tea.Batch(cmds...), true
@@ -3882,13 +3884,6 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 			return m, m.timelineHalfPageScroll(down), true
 		}
 		return m, nil, true
-	case "z":
-		if !m.loading && m.timeline.selectedEmail != nil {
-			m.timeline.fullScreen = !m.timeline.fullScreen
-			m.timeline.bodyWrappedLines = nil
-			m.clearTimelinePreviewDocumentCache()
-		}
-		return m, m.timelineIterm2NativeImageRepaintCmd(), true
 	case remoteImageRevealCommandKey:
 		if m.timelineRemoteRevealAvailable() {
 			return m, m.revealTimelineRemoteImages(), true
@@ -3904,15 +3899,8 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 			return m, nil, true
 		}
 		if !m.loading && !m.timeline.bodyLoading && (m.focusedPanel == panelPreview || m.timeline.fullScreen) &&
-			m.timeline.body != nil && (m.timeline.bodyMessageID == "" || m.timelineBodyLoadedFor(m.timeline.selectedEmail)) &&
-			m.timeline.selectedAttachment >= 0 && m.timeline.selectedAttachment < len(m.timeline.body.Attachments) && !m.timeline.attachmentSavePrompt {
-			att := m.timeline.body.Attachments[m.timeline.selectedAttachment]
-			defaultPath := expandTilde("~/Downloads/" + att.Filename)
-			savePath, warning, _ := attachmentSaveCollision(defaultPath)
-			m.timeline.attachmentSaveInput.SetValue(savePath)
-			m.timeline.attachmentSaveWarning = warning
-			m.timeline.attachmentSaveInput.Focus()
-			m.timeline.attachmentSavePrompt = true
+			m.timeline.body != nil && (m.timeline.bodyMessageID == "" || m.timelineBodyLoadedFor(m.timeline.selectedEmail)) {
+			m.timeline.openSave(m.timeline.selectedEmail, m.timeline.body)
 		}
 		return m, nil, true
 	case "i":
@@ -4072,6 +4060,13 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 
 func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, tea.Cmd, bool) {
 	switch command {
+	case CommandPreviewFullScreen:
+		if !m.loading && m.timeline.selectedEmail != nil {
+			m.timeline.fullScreen = !m.timeline.fullScreen
+			m.timeline.bodyWrappedLines = nil
+			m.clearTimelinePreviewDocumentCache()
+		}
+		return m, m.timelineIterm2NativeImageRepaintCmd(), true
 	case CommandAttachmentsToggle:
 		return m, m.toggleAttachments(), true
 	case CommandAppRefresh:

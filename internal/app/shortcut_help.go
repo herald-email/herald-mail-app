@@ -144,7 +144,7 @@ func (m *Model) shortcutAliasBelongsToTextInput() bool {
 }
 
 func (m *Model) questionMarkBelongsToTextInput() bool {
-	if m.timeline.attachmentSavePrompt || m.showChat && m.focusedPanel == panelChat && m.chatSourceView == nil {
+	if m.activeReaderAttachments().attachmentSavePrompt || m.showChat && m.focusedPanel == panelChat && m.chatSourceView == nil {
 		return true
 	}
 	if (m.activeTab == tabTimeline &&
@@ -532,8 +532,6 @@ func (m *Model) shortcutHelpContextTitle() string {
 			return "Archive Confirmation"
 		}
 		return "Delete Confirmation"
-	case m.pendingUnsubscribe:
-		return "Unsubscribe Confirmation"
 	case m.showLogs:
 		return "Logs"
 	case m.focusedPanel == panelChat && m.showChat:
@@ -693,8 +691,12 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 	routes := shortcutHelpSection{Title: "How to get there"}
 	add := func(task, steps string) { routes.Entries = append(routes.Entries, shortcutHelpEntry{task, steps}) }
 	inbox := "Timeline (" + global(CommandTabTimeline) + ")"
-	add("Save attachment", inbox+": open a message with files using "+mail(CommandTimelineActivate)+", then "+m.readerFocusKey()+" to focus the reader. Choose with [ or ], then press s to save.")
-	add("Show attachments", inbox+": open mail with files. "+mail(CommandAttachmentsToggle)+" shows or hides the list. Settings → Layout restores Auto.")
+	if m.activeTab != tabContacts || m.contactPreviewEmail == nil {
+		add("Save attachment", inbox+": open a message with files using "+mail(CommandTimelineActivate)+", then "+m.readerFocusKey()+" to focus the reader. Choose with [ or ], then press s to save.")
+		add("Show attachments", inbox+": open mail with files. "+mail(CommandAttachmentsToggle)+" shows or hides the list. Settings → Layout restores Auto.")
+	} else if !m.contactsHasAttachments() {
+		add("Save attachment", "No files available here. Return to recent emails with "+m.commandHelpKey("contacts", CommandBrowseBack)+" and open a message with attachments.")
+	}
 	add("All folders", "Open "+inbox+" and press "+mail(CommandHelpSearch)+". In the search field type /*Orchid and press Enter to find Orchid in all cached folders.")
 	add("Send later", "Scheduled sending is unavailable. Leave a nonempty message with Esc. Choose k to keep the draft if asked. Send it manually from Drafts.")
 	add("Undo", "Mail has no general undo. Ctrl+Z in Compose reverses the last accepted AI edit or Radar insertion. In Memories ("+global(CommandTabMemories)+"), "+m.commandHelpKey("memories", CommandMemoryRestore)+" restores the last hidden item.")
@@ -728,7 +730,7 @@ func (m *Model) helpReturnRoute(inbox string) string {
 		return closeHelp + "Then press Esc to cancel " + string(parent) + "."
 	}
 	switch {
-	case m.pendingDeleteConfirm || m.pendingUnsubscribe || m.pendingComposeExitPrompt || m.calendarDelete.Active || m.timeline.attachmentSavePrompt:
+	case m.pendingDeleteConfirm || m.pendingUnsubscribe || m.pendingComposeExitPrompt || m.calendarDelete.Active || m.activeReaderAttachments().attachmentSavePrompt:
 		return closeHelp + "Then press Esc to cancel the prompt."
 	case m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil:
 		return closeHelp + "Then press " + m.commandHelpKey("sources", CommandBrowseBack) + " to return to Chat."
@@ -738,8 +740,14 @@ func (m *Model) helpReturnRoute(inbox string) string {
 		return closeHelp + "Esc discards the suggestion and returns to your draft."
 	case m.activeTab == tabCompose:
 		return closeHelp + "Use Esc to leave Compose. If asked, choose k to keep the draft or Esc to continue editing."
+	case m.activeTab == tabContacts && m.contactPreviewEmail != nil:
+		return closeHelp + "Then press " + m.commandHelpKey("contacts", CommandBrowseBack) + " to return to the same recent email."
 	case m.activeTab == tabTimeline && m.timeline.fullScreen:
-		return closeHelp + "Then press z to leave full screen."
+		key := m.commandHelpKey("timeline", CommandPreviewFullScreen)
+		if key == "" {
+			key = m.commandHelpKey("timeline", CommandBrowseBack)
+		}
+		return closeHelp + "Then press " + key + " to leave full screen."
 	case m.activeTab == tabTimeline && m.timeline.selectedEmail != nil:
 		return closeHelp + "Then press " + m.commandHelpKey("timeline", CommandBrowseBack) + " to close the reader."
 	case m.activeTab == tabTimeline && m.timeline.searchMode:
@@ -769,12 +777,20 @@ func (m *Model) keyboardProfileLabel() string {
 }
 
 func (m *Model) shortcutHelpSections() []shortcutHelpSection {
+	if m.activeReaderAttachments().attachmentSavePrompt {
+		return []shortcutHelpSection{{"Save attachment", []shortcutHelpEntry{
+			{"Enter", "Save attachment to the displayed path"},
+			{"Esc", "Cancel and return to the same file"},
+		}}}
+	}
 	if m.dialogBelowHelp() == dialogNone && m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil {
 		return m.sourceShortcutHelp(false)
 	}
 	// The parent dialog captures shortcuts until cancelled. Do not advertise
 	// tab switching or other workspace commands while it is open.
 	switch m.dialogBelowHelp() {
+	case dialogUnsubscribe:
+		return m.unsubscribeHelp()
 	case dialogCitation:
 		return m.sourceShortcutHelp(true)
 	case dialogPrint:
@@ -825,11 +841,6 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		sections = append(sections, shortcutHelpSection{"Confirmation", []shortcutHelpEntry{
 			{"y", "confirm the pending delete or archive action"},
 			{"n / Esc", "cancel without changing mail"},
-		}})
-	case m.pendingUnsubscribe:
-		sections = append(sections, shortcutHelpSection{"Confirmation", []shortcutHelpEntry{
-			{"y", "confirm unsubscribe"},
-			{"n / Esc", "cancel without changing subscription state"},
 		}})
 	case m.showLogs:
 		sections = append(sections, shortcutHelpSection{"Logs", []shortcutHelpEntry{
@@ -1004,6 +1015,16 @@ func (m *Model) contactsShortcutHelpSection() shortcutHelpSection {
 			{"m", "release or restore terminal mouse capture"},
 			m.commandHelpEntry("contacts", CommandBrowseBack, "back to the selected contact"),
 		}
+		if m.contactsHasAttachments() {
+			files := []shortcutHelpEntry{
+				m.commandHelpEntry("contacts", CommandAttachmentSave, "save attachment to a chosen path"),
+				m.commandHelpEntry("contacts", CommandAttachmentsToggle, "show attachments or fold the file list"),
+			}
+			if len(m.contactPreviewBody.Attachments) > 1 {
+				files = append(files, shortcutHelpEntry{m.commandHelpKey("contacts", CommandAttachmentPrev) + "/" + m.commandHelpKey("contacts", CommandAttachmentNext), "select previous or next attachment"})
+			}
+			entries = append(files, entries...)
+		}
 		if m.contactsPrintablePreviewLoaded() {
 			if !m.previewPrinterUnsupported() {
 				entries = append(entries, m.commandHelpEntry("contacts", CommandPreviewPrint, "print the loaded preview"))
@@ -1054,7 +1075,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 			m.commandHelpEntry("timeline", CommandPaneNext, "switch between list and preview"),
 			{"j/k or arrows", "navigate list or scroll preview"},
 			{"[ / ]", "navigate attachments in preview"},
-			{"z", "toggle full-screen preview"},
+			m.commandHelpEntry("timeline", CommandPreviewFullScreen, "toggle full-screen preview"),
 			{"v / y / Y", "visual selection and copy in preview"},
 			m.commandHelpEntry("timeline", CommandComposeNew, "open a blank Compose screen"),
 			m.commandHelpEntry("timeline", CommandMailDeleteConfirm, "discard draft after confirmation"),
@@ -1104,7 +1125,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 				{"Ctrl+S", "send draft after confirmation"},
 				m.commandHelpEntry("timeline", CommandMailDeleteConfirm, "discard draft after confirmation"),
 				m.commandHelpEntry("timeline", CommandMailDeleteImmediate, "delete draft immediately"),
-				{"z", "toggle full-screen preview"},
+				m.commandHelpEntry("timeline", CommandPreviewFullScreen, "toggle full-screen preview"),
 				{"v / y / Y", "visual selection and copy"},
 				m.commandHelpEntry("timeline", CommandBrowseBack, "close preview"),
 			}}
@@ -1132,7 +1153,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		if hasUnsub {
 			entries = append(entries,
 				m.commandHelpEntry("timeline", CommandMailUnsubscribeConfirm, "unsubscribe after confirmation"),
-				m.commandHelpEntry("timeline", CommandMailUnsubscribeImmediate, "unsubscribe immediately"),
+				m.commandHelpEntry("timeline", CommandMailUnsubscribeImmediate, "unsubscribe immediately without confirmation"),
 			)
 		} else {
 			entries = append(entries, shortcutHelpEntry{"U", "mark unread"})
@@ -1141,7 +1162,7 @@ func (m *Model) timelineShortcutHelpSection() shortcutHelpSection {
 		entries = append(entries,
 			m.commandHelpEntry("timeline", CommandPreviewRevealRemoteImages, "reveal linked remote images in this message"),
 			m.commandHelpEntry("timeline", CommandPreviewMemoryToggle, "expand or collapse related memory context"),
-			shortcutHelpEntry{"z", "toggle full-screen preview"},
+			m.commandHelpEntry("timeline", CommandPreviewFullScreen, "toggle full-screen preview"),
 			shortcutHelpEntry{"v / y / Y", "visual selection and copy"},
 			m.commandHelpEntry("timeline", CommandBrowseBack, "close preview"),
 		)

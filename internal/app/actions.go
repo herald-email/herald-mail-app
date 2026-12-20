@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"github.com/herald-email/herald-mail-app/internal/unsubscribe"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,28 +26,50 @@ func expandTilde(path string) string {
 }
 
 // saveAttachmentCmd returns a tea.Cmd that writes attachment data to destPath.
-func saveAttachmentCmd(b backend.Backend, messageID string, att *models.Attachment, destPath string) tea.Cmd {
+func saveAttachmentCmd(b backend.Backend, ref models.MessageRef, att *models.Attachment, destPath string, contacts bool) tea.Cmd {
 	return func() tea.Msg {
+		result := AttachmentSavedMsg{Contacts: contacts, Filename: att.Filename, Path: destPath}
 		toSave := att
-		if toSave != nil && len(toSave.Data) == 0 && strings.TrimSpace(messageID) != "" {
-			lookup := strings.TrimSpace(toSave.PartPath)
-			if lookup == "" {
-				lookup = toSave.Filename
+		if len(att.Data) == 0 && (ref.MessageID != "" || ref.UID != 0) {
+			toSave, result.Err = fetchReaderAttachment(b, ref, att)
+			if result.Err != nil {
+				return result
 			}
-			fetched, err := b.GetAttachment(messageID, lookup)
-			if err != nil {
-				return AttachmentSavedMsg{Err: err}
+			if toSave == nil {
+				result.Err = fmt.Errorf("attachment %q unavailable", att.Filename)
+				return result
 			}
-			if fetched == nil {
-				return AttachmentSavedMsg{Err: fmt.Errorf("attachment %q unavailable", lookup)}
-			}
-			toSave = fetched
 		}
-		if err := b.SaveAttachment(toSave, destPath); err != nil {
-			return AttachmentSavedMsg{Err: err}
-		}
-		return AttachmentSavedMsg{Filename: toSave.Filename, Path: destPath}
+		result.Err = b.SaveAttachment(toSave, destPath)
+		return result
 	}
+}
+
+// A Message-ID alone need not be unique across accounts. Use the same
+// scoped source as the reader, falling back only on older backends.
+func fetchReaderAttachment(b backend.Backend, ref models.MessageRef, att *models.Attachment) (*models.Attachment, error) {
+	part := strings.TrimSpace(att.PartPath)
+	if scoped, ok := b.(messageBodyServiceBackend); ok {
+		result, err := scoped.GetMessage(context.Background(), ref)
+		if err != nil || result.Body == nil {
+			return nil, err
+		}
+		var match *models.Attachment
+		for i := range result.Body.Attachments {
+			file := &result.Body.Attachments[i]
+			if (part != "" && file.PartPath == part) || (part == "" && file.Filename == att.Filename) {
+				if match != nil {
+					return nil, fmt.Errorf("ambiguous attachment %q", att.Filename)
+				}
+				match = file
+			}
+		}
+		return match, nil
+	}
+	if part == "" {
+		part = att.Filename
+	}
+	return b.GetAttachment(ref.MessageID, part)
 }
 
 func attachmentSaveCollision(path string) (suggested string, warning string, blocked bool) {
@@ -84,19 +105,16 @@ func addAttachmentCmd(path string) tea.Cmd {
 	}
 }
 
-// unsubscribeCmd attempts to unsubscribe via List-Unsubscribe header.
-// RFC 8058: if List-Unsubscribe-Post is "List-Unsubscribe=One-Click" and an https URL exists,
-// it does an HTTP POST. Otherwise it copies the URL or mailto address to the clipboard.
 func unsubscribeCmd(body *models.EmailBody) tea.Cmd {
-	return unsubscribeWithContext(context.Background(), body)
+	return planUnsubscribe(body).command(context.Background())
 }
 
-func (m *Model) unsubscribeAction(sender string, body *models.EmailBody) tea.Cmd {
+func (m *Model) unsubscribeAction(sender string, plan unsubscribePlan) tea.Cmd {
 	if m.unsubscribeCtx == nil {
 		m.unsubscribeCtx, m.stopUnsubscribe = context.WithCancel(context.Background())
 	}
 	ctx := m.unsubscribeCtx
-	action := unsubscribeWithContext(ctx, body)
+	action := plan.command(ctx)
 	return func() tea.Msg {
 		result := action().(UnsubscribeResultMsg)
 		result.sender = sender
@@ -110,85 +128,7 @@ func (m *Model) cancelUnsubscribe() {
 		m.stopUnsubscribe()
 	}
 	m.unsubscribeCtx, m.stopUnsubscribe = nil, nil
-	m.pendingUnsubscribe = false
-	m.pendingUnsubscribeAction = nil
-	m.pendingUnsubscribeDesc = ""
-}
-
-func unsubscribeWithContext(ctx context.Context, body *models.EmailBody) tea.Cmd {
-	return func() tea.Msg {
-		if err := ctx.Err(); err != nil {
-			return UnsubscribeResultMsg{Err: err}
-		}
-		raw := body.ListUnsubscribe
-		if raw == "" {
-			return UnsubscribeResultMsg{Err: fmt.Errorf("no List-Unsubscribe header")}
-		}
-		// Parse angle-bracket-delimited URIs: <https://...>, <http://...>, <mailto:...>
-		var httpsURL, httpURL, mailtoAddr string
-		parts := strings.Split(raw, ",")
-		for _, part := range parts {
-			part = strings.TrimSpace(part)
-			if len(part) >= 2 && part[0] == '<' && part[len(part)-1] == '>' {
-				part = part[1 : len(part)-1]
-			}
-			if strings.HasPrefix(part, "https://") && httpsURL == "" {
-				httpsURL = part
-			} else if strings.HasPrefix(part, "http://") && httpURL == "" {
-				httpURL = part
-			} else if strings.HasPrefix(part, "mailto:") && mailtoAddr == "" {
-				mailtoAddr = part
-			}
-		}
-		// One-click POST (RFC 8058)
-		if body.ListUnsubscribePost == "List-Unsubscribe=One-Click" {
-			err := unsubscribe.Default.Post(ctx, httpsURL)
-			if err != nil {
-				return UnsubscribeResultMsg{Err: err}
-			}
-			return UnsubscribeResultMsg{Method: "one-click", URL: httpsURL}
-		}
-		// Browser fallback: open HTTP/HTTPS URL in the system browser
-		webURL := httpsURL
-		if webURL == "" {
-			webURL = httpURL
-		}
-		if webURL != "" {
-			if err := openBrowserFn(webURL); err == nil {
-				return UnsubscribeResultMsg{Method: "browser-opened", URL: webURL}
-			}
-			// fall through to clipboard on exec error
-		}
-		// Copy HTTPS URL to clipboard
-		if httpsURL != "" {
-			cmd := exec.Command("pbcopy")
-			if runtime.GOOS == "linux" {
-				if os.Getenv("WAYLAND_DISPLAY") != "" {
-					cmd = exec.Command("wl-copy")
-				} else {
-					cmd = exec.Command("xclip", "-sel", "clip")
-				}
-			}
-			cmd.Stdin = strings.NewReader(httpsURL)
-			_ = cmd.Run()
-			return UnsubscribeResultMsg{Method: "url-copied", URL: httpsURL}
-		}
-		// Copy mailto address to clipboard
-		if mailtoAddr != "" {
-			cmd := exec.Command("pbcopy")
-			if runtime.GOOS == "linux" {
-				if os.Getenv("WAYLAND_DISPLAY") != "" {
-					cmd = exec.Command("wl-copy")
-				} else {
-					cmd = exec.Command("xclip", "-sel", "clip")
-				}
-			}
-			cmd.Stdin = strings.NewReader(mailtoAddr)
-			_ = cmd.Run()
-			return UnsubscribeResultMsg{Method: "mailto-copied", URL: mailtoAddr}
-		}
-		return UnsubscribeResultMsg{Err: fmt.Errorf("no usable unsubscribe URI found")}
-	}
+	m.closeUnsubscribeReview()
 }
 
 // createHideFutureMailCmd enables the Hide Future Mail sender rule.

@@ -16,7 +16,6 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/memory"
 	"github.com/herald-email/herald-mail-app/internal/models"
-	emailrender "github.com/herald-email/herald-mail-app/internal/render"
 )
 
 // --- Contacts tab ---
@@ -303,6 +302,13 @@ func (m *Model) focusContactPane(panel int) {
 	m.contactFocusPanel = panel
 }
 
+func (m *Model) cancelContactPreview() {
+	if m.contactPreviewCancel != nil {
+		m.contactPreviewCancel()
+		m.contactPreviewCancel = nil
+	}
+}
+
 func (m *Model) closeContactDetail() {
 	m.clearPreviewSelection()
 	m.contactFocusPanel = 0
@@ -363,11 +369,31 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 				m.clearPreviewSelection()
 				return m, nil
 			}
+			m.cancelContactPreview()
 			m.contactPreviewEmail = nil
 			m.contactPreviewBody = nil
 			m.contactPreviewLoading = false
 			m.contactPreviewScroll = 0
 			m.clearPreviewSelection()
+			return m, nil
+		case command == CommandAttachmentsToggle:
+			if m.contactsHasAttachments() {
+				return m, m.toggleAttachmentLayout()
+			}
+			return m, nil
+		case command == CommandAttachmentPrev, command == CommandAttachmentNext, command == CommandAttachmentSave:
+			if !m.contactsHasAttachments() {
+				return m, nil
+			}
+			files := &m.contactFiles
+			switch command {
+			case CommandAttachmentPrev:
+				files.selectedAttachment = max(0, files.selectedAttachment-1)
+			case CommandAttachmentNext:
+				files.selectedAttachment = min(len(m.contactPreviewBody.Attachments)-1, files.selectedAttachment+1)
+			case CommandAttachmentSave:
+				files.openSave(m.contactPreviewEmail, m.contactPreviewBody)
+			}
 			return m, nil
 		case key == "v":
 			m.togglePreviewSelectionForSurface(previewSelectionContacts)
@@ -385,15 +411,15 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 		case hasCommand && command == CommandPaneUp:
 			if m.previewSelection.activeOn(previewSelectionContacts) {
 				m.moveActivePreviewSelection(-1, 0)
-			} else if m.contactPreviewScroll > 0 {
-				m.contactPreviewScroll--
+			} else {
+				m.scrollContactPreview(-1)
 			}
 			return m, nil
 		case hasCommand && command == CommandPaneDown:
 			if m.previewSelection.activeOn(previewSelectionContacts) {
 				m.moveActivePreviewSelection(1, 0)
 			} else {
-				m.contactPreviewScroll++
+				m.scrollContactPreview(1)
 			}
 			return m, nil
 		case key == "y" || key == "Y":
@@ -493,8 +519,8 @@ func (m *Model) handleContactsKey(msg tea.KeyPressMsg) (*Model, tea.Cmd) {
 				m.contactPreviewBody = nil
 				m.contactPreviewLoading = true
 				m.contactPreviewScroll = 0
-				m.clearPreviewSelection()
-				return m, m.loadEmailBodyForRefCmd(email.MessageRef())
+				m.contactFiles.selectedAttachment = 0
+				return m, m.loadReaderBody(email.MessageRef(), previewSelectionContacts)
 			}
 		}
 	case key == "e":
@@ -558,10 +584,13 @@ func (m *Model) renderContactsTab(width, height int) string {
 		leftSb.WriteString(lipgloss.NewStyle().Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(fmt.Sprintf("? %s_", m.contactSearch)) + "\n")
 	} else {
 		heading := fmt.Sprintf("Contacts (%d)", len(m.contactsFiltered))
+		if m.contactSearch != "" {
+			heading += " " + m.commandKey("contacts", CommandHelpSearch) + m.contactSearch
+		}
 		if m.contactFocusPanel == 0 {
 			heading = "› " + heading
 		}
-		leftSb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(heading) + "\n")
+		leftSb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor()).Render(truncateVisual(heading, leftW-4)) + "\n")
 	}
 
 	if len(m.contactsFiltered) == 0 {
@@ -690,45 +719,7 @@ func (m *Model) renderContactsTab(width, height int) string {
 	// --- Right panel: contact detail ---
 	rightRows := m.contactsRightPanelSelectableRows(rightW, contentH)
 	rightLines := renderPreviewSelectableRows(m.theme, rightRows, previewSelectionContacts, m.previewSelection, 0)
-	var rightSb strings.Builder
-
-	if m.contactPreviewEmail == nil || (m.previewSelection.activeOn(previewSelectionContacts) && m.previewSelection.Mouse) {
-		rightSb.WriteString(strings.Join(rightLines, "\n"))
-	} else {
-		// Inline email preview within the Contacts tab
-		email := m.contactPreviewEmail
-		rightInnerW := rightW - 4
-		if rightInnerW < 10 {
-			rightInnerW = 10
-		}
-		dimStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
-		boldStyle := lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor())
-		rightSb.WriteString(boldStyle.Render(truncate("From: "+sanitizeText(email.Sender), rightInnerW)) + "\n")
-		rightSb.WriteString(dimStyle.Render(truncate("Date: "+email.Date.Format("Mon, 02 Jan 2006 15:04"), rightInnerW)) + "\n")
-		rightSb.WriteString(boldStyle.Render(truncate("Subj: "+sanitizeText(email.Subject), rightInnerW)) + "\n")
-		rightSb.WriteString(strings.Repeat("─", rightInnerW) + "\n")
-		if m.contactPreviewLoading {
-			rightSb.WriteString(dimStyle.Render("Loading…"))
-		} else if m.contactPreviewBody != nil {
-			body := stripInvisibleChars(emailrender.EmailBodyMarkdown(m.contactPreviewBody))
-			if body == "" {
-				body = "(No text content)"
-			}
-			lines := renderEmailBodyLines(body, rightInnerW)
-			maxLines := contentH - 6 // header(4) + hint(1) + margin
-			if maxLines < 1 {
-				maxLines = 1
-			}
-			m.contactPreviewScroll = clampPreviewScrollOffset(m.contactPreviewScroll, len(lines), maxLines)
-			if m.previewSelection.activeOn(previewSelectionContacts) {
-				m.previewSelection.ensureCursorVisible(&m.contactPreviewScroll, maxLines, len(lines))
-			}
-			rightSb.WriteString(renderPlainRowsWithSelection(m.theme, lines, m.contactPreviewScroll, maxLines, m.previewSelection, previewSelectionContacts))
-		}
-		rightSb.WriteString("\n" + dimStyle.Render(" "+m.commandHelpKey("contacts", CommandBrowseBack)+": back to contact"))
-	}
-
-	rightPanel := makePanel(rightBorderColor, rightW).Render(rightSb.String())
+	rightPanel := makePanel(rightBorderColor, rightW).Render(strings.Join(rightLines, "\n"))
 
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftPanel, panelGap, rightPanel)
 }

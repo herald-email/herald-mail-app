@@ -512,3 +512,51 @@ func TestReclaimPreviewCacheStorageForPolicyPrunesAndCompacts(t *testing.T) {
 		t.Fatalf("after estimate = %#v, want no remaining binary bytes", after)
 	}
 }
+
+func TestPreviewBodyListIDMigration(t *testing.T) {
+	c := newTestCache(t)
+	const unsubscribe = "<mailto:unsubscribe@herald.test>"
+	if err := c.CachePreviewBody("legacy", &models.EmailBody{TextPlain: "digest", ListUnsubscribe: unsubscribe}, config.CacheStoragePolicyLightweight); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a cache written before List-ID was stored, preserving the row.
+	if tableColumns(t, c.db, "email_preview_bodies")["list_id"] {
+		if _, err := c.db.Exec("ALTER TABLE email_preview_bodies DROP COLUMN list_id"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.initDB(); err != nil {
+		t.Fatal(err)
+	}
+	if !tableColumns(t, c.db, "email_preview_bodies")["list_id"] {
+		t.Fatal("existing email_preview_bodies missing list_id after migration")
+	}
+	body, err := c.GetPreviewBody("legacy")
+	if err != nil || body == nil || body.TextPlain != "digest" || body.ListID != "" || body.ListUnsubscribe != unsubscribe {
+		t.Fatalf("legacy preview after migration = %+v, err = %v", body, err)
+	}
+}
+
+func TestPreviewBodyListIDRoundTrip(t *testing.T) {
+	const listID = "Herald Digest <digest.herald.test>"
+	for _, policy := range []string{config.CacheStoragePolicyLightweight, config.CacheStoragePolicyNoAttachments, config.CacheStoragePolicyPreserveAll} {
+		t.Run(policy, func(t *testing.T) {
+			c := newTestCache(t)
+			ref := models.MessageRef{MessageID: "digest", Folder: "INBOX", UID: 5}
+			want := &models.EmailBody{ListID: listID, ListUnsubscribe: "<https://unsubscribe.herald.test>", ListUnsubscribePost: "List-Unsubscribe=One-Click"}
+			if err := c.CachePreviewBodyByRef(ref, want, policy); err != nil {
+				t.Fatal(err)
+			}
+			body, err := c.GetPreviewBodyByRef(ref)
+			if err != nil || body == nil || body.ListID != listID || body.ListUnsubscribe != want.ListUnsubscribe || body.ListUnsubscribePost != want.ListUnsubscribePost {
+				t.Fatalf("cached preview = %+v, err = %v", body, err)
+			}
+			if policy == config.CacheStoragePolicyPreserveAll {
+				full, err := c.GetMessageBodyByRef(ref)
+				if err != nil || full == nil || full.ListID != listID {
+					t.Fatalf("cached full body = %+v, err = %v", full, err)
+				}
+			}
+		})
+	}
+}

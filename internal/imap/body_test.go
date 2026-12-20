@@ -3,6 +3,8 @@ package imap
 import (
 	"strings"
 	"testing"
+
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
 func TestHTMLToText_NestedDivs(t *testing.T) {
@@ -258,5 +260,22 @@ func TestParseMIMEBody_NormalizesMojibakeNBSPArtifacts(t *testing.T) {
 	}
 	if !strings.Contains(body.TextHTML, "Pro Tip!") {
 		t.Fatalf("TextHTML lost expected content: %q", body.TextHTML)
+	}
+}
+
+func TestRawListIDInFullAndPreviewHeaders(t *testing.T) {
+	const want = "=?UTF-8?Q?Weekly_digest?= <digest.example.test>"
+	const unsubscribe = "<mailto:unsubscribe@example.test>"
+	headers := "List-Id: " + want + "\r\nList-Unsubscribe: " + unsubscribe + "\r\n\r\n"
+	full, err := ParseMIMEBody([]byte(headers + "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preview models.EmailBody
+	applyPreviewHeaders([]byte(headers), &preview)
+	for name, body := range map[string]*models.EmailBody{"full": full, "preview": &preview} {
+		if body.ListID != want || body.ListUnsubscribe != unsubscribe {
+			t.Errorf("%s List-ID = %q, List-Unsubscribe = %q", name, body.ListID, body.ListUnsubscribe)
+		}
 	}
 }

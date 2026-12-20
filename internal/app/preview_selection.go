@@ -127,11 +127,11 @@ func (m *Model) previewVisibleRowsForSurface(surface previewSelectionSurface) in
 		return maxInt(1, m.timelineTable.Height())
 	case previewSelectionContacts:
 		plan := m.buildLayoutPlan(m.windowWidth, m.windowHeight)
-		rows := plan.ContentHeight - 6
-		if rows < 1 {
-			rows = 1
+		if m.contactPreviewEmail == nil {
+			return max(1, plan.ContentHeight-2)
 		}
-		return rows
+		header := m.contactPreviewHeader(max(10, plan.Contacts.DetailWidth-4))
+		return max(1, plan.ContentHeight-len(header)-3)
 	case previewSelectionComposeOriginal:
 		rows := m.composeOriginalPreviewRows(m.composeContentHeight()) - 2
 		if rows < 1 {
@@ -901,7 +901,7 @@ func (m *Model) timelinePreviewHeaderRows(innerW int, active bool) []previewSele
 			}
 			headerBody = &recipients
 		}
-		lines = renderPreviewHeaderLinesWithTheme(m.theme, email, headerBody, category, bodyMatchesSelected && previewHasUnsubscribe(m.timeline.body), loadTag, innerW, active)
+		lines = m.previewHeaderLines(email, headerBody, category, bodyMatchesSelected && previewHasUnsubscribe(m.timeline.body), loadTag, innerW, active)
 	}
 	// The file heading takes the place of the standard header rule.
 	if m.timelineHasAttachments() {
@@ -987,37 +987,76 @@ func (m *Model) contactsRightPanelSelectableRows(rightW, contentH int) []preview
 	return m.contactsDetailSelectableRows(rightInnerW, max(3, contentH-2))
 }
 
-func (m *Model) contactsInlinePreviewSelectableRows(innerW, contentH int) []previewSelectableRow {
+func (m *Model) contactPreviewHeader(innerW int) []string {
 	email := m.contactPreviewEmail
-	dimStyle := lipgloss.NewStyle().Foreground(m.theme.Text.Dim.ForegroundColor())
-	boldStyle := lipgloss.NewStyle().Bold(true).Foreground(m.theme.Chrome.TitleBar.ForegroundColor())
+	styles := newPreviewHeaderStylesForTheme(m.theme, true)
 	lines := []string{
-		boldStyle.Render(truncate("From: "+sanitizeText(email.Sender), innerW)),
-		dimStyle.Render(truncate("Date: "+email.Date.Format("Mon, 02 Jan 2006 15:04"), innerW)),
-		boldStyle.Render(truncate("Subj: "+sanitizeText(email.Subject), innerW)),
-		strings.Repeat("-", innerW),
+		renderPreviewHeaderLine("From:", mailHeaderText(email.Sender), innerW, styles, styles.from),
+		renderPreviewHeaderLine("Date:", formatPreviewHeaderDate(email.Date, innerW < 52 || m.compactLayout(m.windowHeight)), innerW, styles, styles.date),
+		renderPreviewHeaderLine("Subj:", mailHeaderText(email.Subject), innerW, styles, styles.subj),
+	}
+	if m.contactsHasAttachments() {
+		return append(lines, m.readerAttachmentLines(innerW, true, &m.contactFiles, m.contactPreviewBody.Attachments)...)
+	}
+	if m.contactPreviewBody != nil && !m.contactPreviewLoading {
+		notice := "No attachments"
+		if email.HasAttachments {
+			notice = "Attachments unavailable"
+		}
+		return append(lines, m.theme.Text.Dim.Style().Render(notice))
+	}
+	return append(lines, strings.Repeat("─", innerW))
+}
+
+// Clamp the visible offset without overwriting the reading position when a
+// temporary resize makes all the text fit. Only a scroll key moves the anchor.
+func (m *Model) scrollContactPreview(delta int) {
+	if m.contactPreviewBody == nil {
+		return
+	}
+	visible := m.previewVisibleRowsForSurface(previewSelectionContacts)
+	last := max(0, len(m.contactsPreviewSelectableRows())-visible)
+	m.contactPreviewScroll = clampInt(min(last, m.contactPreviewScroll)+delta, 0, last)
+}
+
+func (m *Model) contactsInlinePreviewSelectableRows(innerW, contentH int) []previewSelectableRow {
+	lines := m.contactPreviewHeader(innerW)
+	dimStyle := m.theme.Text.Dim.Style()
+	footer := m.commandHelpKey("contacts", CommandBrowseBack) + ": back to contact"
+	if m.contactFiles.attachmentSavePrompt {
+		footer = "Esc: cancel Save"
+	}
+	if n := len(m.contactDetailEmails); n > 0 {
+		footer += fmt.Sprintf(" · %d/%d", m.contactDetailIdx+1, n)
 	}
 	if m.contactPreviewLoading {
-		lines = append(lines, dimStyle.Render("Loading..."))
+		lines = append(lines, dimStyle.Render("Loading…"))
 	} else if m.contactPreviewBody != nil {
 		body := stripInvisibleChars(emailrender.EmailBodyMarkdown(m.contactPreviewBody))
 		if body == "" {
 			body = "(No text content)"
 		}
 		bodyLines := renderEmailBodyLines(body, innerW)
-		maxLines := contentH - 6
-		if maxLines < 1 {
-			maxLines = 1
-		}
-		if len(bodyLines) > maxLines {
-			bodyLines = bodyLines[:maxLines]
-		}
-		lines = append(lines, bodyLines...)
-		for i := len(bodyLines); i < maxLines; i++ {
-			lines = append(lines, "")
+		// Two borders and the named route back surround the visible content.
+		visible := max(0, contentH-len(lines)-3)
+		if visible > 0 {
+			sel := m.previewSelection
+			if sel.Mouse {
+				sel.reset() // Mouse selection covers the entire rendered pane.
+			}
+			offset := clampPreviewScrollOffset(m.contactPreviewScroll, len(bodyLines), visible)
+			if sel.activeOn(previewSelectionContacts) {
+				sel.ensureCursorVisible(&offset, visible, len(bodyLines))
+				m.contactPreviewScroll = offset
+			}
+			if len(bodyLines) > visible {
+				footer += fmt.Sprintf(" · %d–%d/%d", offset+1, offset+visible, len(bodyLines))
+			}
+			page := renderPlainRowsWithSelection(m.theme, bodyLines, offset, visible, sel, previewSelectionContacts)
+			lines = append(lines, strings.Split(page, "\n")...)
 		}
 	}
-	lines = append(lines, dimStyle.Render(" "+m.commandHelpKey("contacts", CommandBrowseBack)+": back to contact"))
+	lines = append(lines, dimStyle.Render(truncateVisual(footer, innerW)))
 	return selectableRowsFromRendered(lines)
 }
 
@@ -1095,7 +1134,7 @@ func (m *Model) contactsDetailSelectableRows(innerW, height int) []previewSelect
 				Background(m.theme.Chrome.TabActive.BackgroundColor()).
 				Bold(true)
 		}
-		lines = append(lines, rowStyle.Render(marker+subj+subjPad+"  "+e.Date.Format("2006-01-02")))
+		lines = append(lines, rowStyle.Render(marker+subj+subjPad+"  "+e.Date.Local().Format("2006-01-02")))
 	}
 	return selectableRowsFromRendered(lines)
 }

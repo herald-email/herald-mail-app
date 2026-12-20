@@ -3217,3 +3217,11 @@ Use synthetic calendar events, mail and Chat references. Preserve the original s
 - [x] Open Design Review from Calendar search (fixed Sunday fixture and the long demo event) at 80×18, 80×24, 120×40, 220×24 and 220×50. Reach the attachment and last note with paging and Home/End. Check time zones, conflict text, Help and position through two guard cycles. Esc returns to the selected search hit.
 - [x] From Memories and Chat, open a known citation and return to the same claim and evidence index. Verify account and message identity, missing or ambiguous sources, wrong-link reporting, a long excerpt at 80×18 and cancellation. Compare demo evidence with the actual mail.
 - [x] Review an AI suggestion with numbers and Tab comparison. Check Help and the visible Accept command. Try a plain terminal alternative and encoded Ctrl+Enter. Verify one acceptance and no delivery. After adding a sentence, Undo and Redo must preserve it or present an explicit reversible choice. Check a second draft and Radar insertion.
+
+## TC-UI-Routes — Reader shortcuts, contact attachments and subscription scope
+
+Use demo mail and isolated fixtures to check whether the focused controls make the action and the way back clear. Check Help, modifiers and resizing while a picker or confirmation owns input.
+
+- [x] With Default and a custom profile at 80×18 and 80×24, focus the Step 3 reader and expand attachments. Verify Help, Close, full view and the file toggle remain visible and work. Check F7 Help, F11 files, selection and Save. Move must keep its own controls while modifiers are held.
+- [x] Filter Contacts and open both Northstar recent messages. Compare identity, date, zone and file count with Timeline. Inspect attachments and cancel Save without writing a file. Return to the same person, recent row, scroll and query after Help, resizing and workspace switches.
+- [x] Open Packet Press from /unsubscribe at 120×40 and 80×18. Confirm the receiving account, sender, list or unknown scope, method and destination domain are visible without private URL parameters. Check known, unknown, mailto and unavailable fixtures. Search Help for why, cancel each layer and verify no request. Distinguish hiding mail from leaving a list.

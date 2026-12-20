@@ -2,10 +2,101 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
+
+// Both readers use the same file window and save editor. Their selections
+// and destination paths belong to the originating reader.
+type readerAttachments struct {
+	selectedAttachment    int
+	attachmentSavePrompt  bool
+	attachmentSaveInput   textinput.Model
+	attachmentSaveWarning string
+	saveRef               models.MessageRef
+	saveFile              *models.Attachment
+}
+
+func newReaderAttachments() readerAttachments {
+	input := textinput.New()
+	input.Placeholder = "~/Downloads/"
+	input.CharLimit = 512
+	return readerAttachments{attachmentSaveInput: input}
+}
+
+func (m *Model) activeReaderAttachments() *readerAttachments {
+	if m.activeTab == tabContacts {
+		return &m.contactFiles
+	}
+	return &m.timeline.readerAttachments
+}
+
+func (f *readerAttachments) openSave(email *models.EmailData, body *models.EmailBody) {
+	if f.attachmentSavePrompt || email == nil || body == nil || f.selectedAttachment < 0 || f.selectedAttachment >= len(body.Attachments) {
+		return
+	}
+	f.saveRef = email.MessageRef()
+	f.saveFile = &body.Attachments[f.selectedAttachment]
+	name := filepath.Base(strings.ReplaceAll(mailHeaderText(f.saveFile.Filename), "\\", "/"))
+	if name == "." || name == ".." || name == "/" {
+		name = "attachment"
+	}
+	path, warning, _ := attachmentSaveCollision(expandTilde("~/Downloads/" + name))
+	f.attachmentSaveInput.SetValue(path)
+	f.attachmentSaveInput.Focus()
+	f.attachmentSaveWarning = warning
+	f.attachmentSavePrompt = true
+}
+
+func (m *Model) handleReaderAttachmentSave(msg tea.KeyPressMsg) tea.Cmd {
+	f := m.activeReaderAttachments()
+	var cmd tea.Cmd
+	switch msg.String() {
+	case "enter":
+		contacts := m.activeTab == tabContacts
+		email, body := m.timeline.selectedEmail, m.timeline.body
+		if contacts {
+			email, body = m.contactPreviewEmail, m.contactPreviewBody
+		}
+		if email != nil && body != nil && f.selectedAttachment >= 0 && f.selectedAttachment < len(body.Attachments) {
+			if f.saveFile != nil && (email.MessageRef() != f.saveRef || &body.Attachments[f.selectedAttachment] != f.saveFile) {
+				if contacts {
+					m.contactStatusMessage = "Message changed. Select the file again."
+				} else {
+					m.statusMessage = timelineReaderChanged
+				}
+				break
+			}
+			path := expandTilde(f.attachmentSaveInput.Value())
+			if suggested, warning, blocked := attachmentSaveCollision(path); blocked {
+				f.attachmentSaveInput.SetValue(suggested)
+				f.attachmentSaveWarning = warning
+				return nil
+			}
+			att := body.Attachments[f.selectedAttachment]
+			cmd = saveAttachmentCmd(m.backend, email.MessageRef(), &att, path, contacts)
+		}
+	case "esc":
+	default:
+		f.attachmentSaveInput, cmd = f.attachmentSaveInput.Update(msg)
+		return cmd
+	}
+	f.saveFile = nil
+	f.saveRef = models.MessageRef{}
+	f.attachmentSavePrompt = false
+	f.attachmentSaveWarning = ""
+	f.attachmentSaveInput.Blur()
+	return cmd
+}
+
+func (m *Model) contactsHasAttachments() bool {
+	return m.contactPreviewEmail != nil && !m.contactPreviewLoading && m.contactPreviewBody != nil && len(m.contactPreviewBody.Attachments) != 0
+}
 
 func (m *Model) timelineHasAttachments() bool {
 	return !m.timeline.bodyLoading && m.timelineBodyLoadedFor(m.timeline.selectedEmail) && len(m.timeline.body.Attachments) != 0
@@ -13,26 +104,32 @@ func (m *Model) timelineHasAttachments() bool {
 
 // Keep the toggle next to the file count. The focused folded row tracks
 // bracket-key navigation even while the filenames are hidden.
-func (m *Model) attachmentHeading(width, count int, full bool) string {
-	focused := full || m.focusedPanel == panelPreview
+func (m *Model) attachmentHeading(width, count int, full bool, f *readerAttachments) string {
+	contacts := f == &m.contactFiles
+	focused := full || contacts || m.focusedPanel == panelPreview
 	shortLabel := countLabel(count, "file", "files")
 	label := fmt.Sprintf("Attachments (%d)", count)
-	toggle := m.attachmentToggleKey()
+	toggle, move, save := m.attachmentToggleKey(), "[/]", "s"
+	if contacts {
+		toggle = m.commandHelpKey("contacts", CommandAttachmentsToggle)
+		move = m.commandHelpKey("contacts", CommandAttachmentPrev) + "/" + m.commandHelpKey("contacts", CommandAttachmentNext)
+		save = m.commandHelpKey("contacts", CommandAttachmentSave)
+	}
 	action := "hide"
 	if m.attachmentsFolded() {
 		action = "show"
 		if focused && count > 1 {
-			shortLabel = fmt.Sprintf("Files %d/%d", m.timeline.selectedAttachment+1, count)
+			shortLabel = fmt.Sprintf("Files %d/%d", f.selectedAttachment+1, count)
 		}
 		label = shortLabel
 	}
 
 	var keys, compact string
 	switch {
-	case m.timeline.attachmentSavePrompt:
+	case f.attachmentSavePrompt:
 		label, toggle = shortLabel, ""
 		keys, compact = "Enter save  Esc cancel", "Esc cancel"
-	case m.timelineIsReadOnlyDiagnostic():
+	case !contacts && m.timelineIsReadOnlyDiagnostic():
 		keys, compact = "read only", "read only"
 		if focused && count > 1 {
 			keys = "[/]  read only"
@@ -40,9 +137,9 @@ func (m *Model) attachmentHeading(width, count int, full bool) string {
 	case !focused:
 		keys, compact = m.readerFocusKey()+": read", m.readerFocusKey()+" read"
 	case count > 1:
-		keys, compact = "[/] select  s: save", "[/] pick  s save"
+		keys, compact = move+" select  "+save+": save", move+" pick  "+save+" save"
 	default:
-		keys, compact = "s: save", "s save"
+		keys, compact = save+": save", save+" save"
 	}
 	if toggle != "" {
 		keys = toggle + " " + action + "  " + keys
@@ -58,7 +155,7 @@ func (m *Model) attachmentHeading(width, count int, full bool) string {
 		keys = strings.ReplaceAll(keys, "  ", " ")
 	}
 	if ansi.StringWidth(label+" "+keys) > width {
-		keys = strings.Replace(keys, "[/] pick", "[/]", 1)
+		keys = strings.Replace(keys, move+" pick", move, 1)
 	}
 	if toggle != "" && ansi.StringWidth(label+" "+keys) > width {
 		keys = strings.Replace(keys, toggle+" "+action, toggle, 1)
@@ -79,9 +176,12 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 	if width < 1 || !m.timelineHasAttachments() {
 		return nil
 	}
-	files := m.timeline.body.Attachments
-	lines := []string{m.attachmentHeading(width, len(files), full)}
-	if m.attachmentsFolded() && !m.timeline.attachmentSavePrompt {
+	return m.readerAttachmentLines(width, full, &m.timeline.readerAttachments, m.timeline.body.Attachments)
+}
+
+func (m *Model) readerAttachmentLines(width int, full bool, f *readerAttachments, files []models.Attachment) []string {
+	lines := []string{m.attachmentHeading(width, len(files), full, f)}
+	if m.attachmentsFolded() && !f.attachmentSavePrompt {
 		return lines
 	}
 
@@ -89,10 +189,10 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 	if m.windowHeight >= 32 {
 		limit = 4
 	}
-	if m.timeline.attachmentSavePrompt && (m.attachmentsFolded() || m.windowHeight < 24) {
+	if f.attachmentSavePrompt && (m.attachmentsFolded() || m.windowHeight < 24) {
 		limit = 1
 	}
-	selected := clampInt(m.timeline.selectedAttachment, 0, len(files)-1)
+	selected := clampInt(f.selectedAttachment, 0, len(files)-1)
 	start := max(0, selected-limit+1)
 	end := min(len(files), start+limit)
 	for i := start; i < end; i++ {
@@ -102,7 +202,7 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 		if i == selected {
 			prefix = mailCursorMark(m.theme) + " "
 			style = m.theme.Focus.SelectionActive.Style()
-			if !full && m.focusedPanel != panelPreview {
+			if !full && f != &m.contactFiles && m.focusedPanel != panelPreview {
 				style = m.theme.Focus.SelectionInactive.Style()
 			}
 		}
@@ -128,16 +228,16 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 		}
 		lines = append(lines, style.Width(width).Render(truncateVisual(label, width)))
 	}
-	if m.timeline.attachmentSavePrompt {
+	if f.attachmentSavePrompt {
 		style := m.theme.Severity.Info.Style()
-		if warning := m.timeline.attachmentSaveWarning; warning != "" {
+		if warning := f.attachmentSaveWarning; warning != "" {
 			if ansi.StringWidth(warning) > width && strings.Contains(warning, " already exists. Suggested: ") {
 				warning = "File already exists. Suggested path:"
 			}
 			lines = append(lines, m.theme.Severity.Warning.Style().Render(truncateVisual(mailHeaderText(warning), width)))
 		}
 		const prompt = "Save to: "
-		input := m.timeline.attachmentSaveInput
+		input := f.attachmentSaveInput
 		input.Prompt = ""
 		// Show ordinary destinations across two rows. For longer paths,
 		// follow the cursor and indicate hidden text at either edge.
@@ -173,15 +273,25 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 
 func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
 	switch m.topDialog() {
+	case dialogUnsubscribe:
+		return truncateVisual(" Esc: cancel  "+m.pendingUnsubscribeDesc, width)
 	case dialogPrint:
 		return truncateVisual(m.previewPrintHints(), width)
 	case dialogHelp:
 		return truncateVisual(m.shortcutHelpHintBarText(), width)
 	}
-	if !m.timeline.attachmentSavePrompt && (m.statusMessage == layoutSaveFailed || m.statusMessage == timelineReaderChanged) {
-		return truncateVisual(" esc: exit  "+m.statusMessage, width)
+	if m.mailMove != nil {
+		return truncateVisual(m.mailMove.hints(), width)
 	}
-	hints := " z/esc: exit full-screen"
+	back := m.commandHelpKey("timeline", CommandBrowseBack)
+	if back == "Esc" {
+		back = "esc"
+	}
+	if !m.timeline.attachmentSavePrompt && (m.statusMessage == layoutSaveFailed || m.statusMessage == timelineReaderChanged || strings.HasPrefix(m.statusMessage, "Unsubscribe ")) {
+		return truncateVisual(" "+back+": exit  "+m.statusMessage, width)
+	}
+	exits := strings.Trim(m.commandHelpKey("timeline", CommandPreviewFullScreen)+"/"+back, "/")
+	hints := " " + exits + ": exit full-screen"
 	if m.timeline.attachmentSavePrompt {
 		hints = " Enter: save  Esc: cancel"
 	} else if m.timelineBodyLoadedFor(m.timeline.selectedEmail) {

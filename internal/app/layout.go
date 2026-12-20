@@ -91,10 +91,7 @@ type TimelineState struct {
 	previewDocMessageID      string
 	previewDocRemoteRevision int
 
-	selectedAttachment    int
-	attachmentSavePrompt  bool
-	attachmentSaveInput   textinput.Model
-	attachmentSaveWarning string
+	readerAttachments
 
 	quickReplies          []string
 	quickRepliesReady     bool

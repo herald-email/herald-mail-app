@@ -276,6 +276,9 @@ func (m *Model) renderStatusBar() string {
 			w = 80
 		}
 		line := m.pendingUnsubscribeDesc
+		if ansi.StringWidth(line) > w-2 {
+			line = "Unsubscribe · " + senderAddress(m.unsubscribeReview.sender)
+		}
 		return m.theme.Severity.Caution.Style().
 			Width(w).
 			Padding(0, 1).
@@ -595,6 +598,9 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 	if m.mailLabels != nil {
 		return wrapChromeSegments(m.mailLabels.hints(), max(1, width-2), 2)
 	}
+	if m.mailMove != nil {
+		return wrapChromeSegments(m.mailMove.hints(), max(1, width-2), 2)
+	}
 	if width <= 0 {
 		width = 80
 	}
@@ -616,7 +622,7 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 	// Dialogs and text fields own their keys. A transient Shift from opening
 	// Settings or typing uppercase must never replace their instructions.
 	if m.showSettings || m.showProblemReport || m.previewPrintChooser || m.pendingComposeExitPrompt ||
-		m.pendingDeleteConfirm || m.pendingUnsubscribe || m.timeline.attachmentSavePrompt ||
+		m.pendingDeleteConfirm || m.pendingUnsubscribe || m.activeReaderAttachments().attachmentSavePrompt ||
 		m.activeTab == tabCompose && m.attachmentInputActive ||
 		m.activeTab == tabCalendar && m.calendarDelete.Active ||
 		chrome.FocusedPanel == panelChat && chrome.ShowChat {
@@ -630,7 +636,7 @@ func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []strin
 		return wrapChromeSegments(hints, width-2, 2)
 	}
 	if m.shouldAdvertiseShortcutHelp() {
-		hints = joinHintSegments(m.commandHint(keyboardScopeGlobal, CommandHelpOpen, "help"), hints)
+		hints = joinHintSegments(m.modifierHelpHint(), hints)
 	}
 	if layer := m.activeModifierHintLayer(); layer != modifierHintNone {
 		hints = m.modifierHintText(layer, chrome, hints)
@@ -653,7 +659,7 @@ func (m *Model) compactTimelineHints(hints string, width, focus int) string {
 	}
 	if ansi.StringWidth(line) > width && m.timeline.selectedEmail != nil && !m.timeline.searchMode {
 		if focus == panelPreview {
-			line = strings.Replace(line, "z: full-screen", "z: full", 1)
+			line = strings.Replace(line, m.timelineAction(CommandPreviewFullScreen, "full-screen"), m.timelineAction(CommandPreviewFullScreen, "full"), 1)
 		} else if focus == panelTimeline {
 			// With a reader open, prioritize moving to it and closing it.
 			if action := m.timelineAction(CommandComposeNew, "new"); action != "" {
@@ -686,13 +692,15 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		return m.previewPrintHints()
 	} else if m.pendingComposeExitPrompt {
 		return "[k/y] keep draft  │  [d/n] discard  │  esc: cancel"
+	} else if m.pendingUnsubscribe && m.pendingUnsubscribeAction == nil {
+		return "Esc: back to mail"
 	} else if m.pendingDeleteConfirm || m.pendingUnsubscribe {
 		hints = "[y] confirm  │  [n/Esc] cancel"
 	} else if chrome.FocusedPanel == panelChat && chrome.ShowChat {
 		return m.chatHints()
 	} else if m.activeTab == tabCompose && m.attachmentInputActive {
 		return m.composeAttachmentHints()
-	} else if m.activeTab == tabTimeline && m.timeline.attachmentSavePrompt {
+	} else if m.activeReaderAttachments().attachmentSavePrompt {
 		return "Enter: save attachment  │  Esc: cancel"
 	} else if chrome.ShowLogs {
 		hints = joinHintSegments(
@@ -768,7 +776,11 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 				segments := append(selectionHints, "q: quit")
 				hints = joinHintSegments(segments...)
 			} else {
-				segments := []string{m.commandHint("contacts", CommandBrowseBack, "back to contact"), "v: cursor", m.movementHint("contacts", "scroll"), "drag: select", "y: copy selection", "yy: copy line", "Y: copy all"}
+				segments := []string{m.commandHint("contacts", CommandBrowseBack, "back to contact")}
+				if m.contactsHasAttachments() {
+					segments = append(segments, m.commandHelpKey("contacts", CommandAttachmentsToggle)+": files", m.commandHint("contacts", CommandAttachmentSave, "save attachment"))
+				}
+				segments = append(segments, "v: cursor", m.movementHint("contacts", "scroll"), "drag: select", "y: copy selection", "yy: copy line", "Y: copy all")
 				if m.contactsPrintablePreviewLoaded() {
 					if printHint := m.previewPrintHint("contacts"); printHint != "" {
 						segments = append(segments, printHint)
@@ -905,7 +917,7 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		!m.pendingDeleteConfirm &&
 		!m.pendingUnsubscribe &&
 		!m.problemReportShortcutTextEntryActive() &&
-		!m.suppressProblemReportHintForDefaultTimeline() &&
+		!m.suppressProblemReportHintForTimeline() &&
 		!strings.Contains(hints, problemReportShortcutHint) {
 		hints = joinHintSegments(hints, problemReportShortcutHint)
 	}
@@ -938,8 +950,8 @@ func (m *Model) composeAIFocusOwnsHints() bool {
 	return m.composeAIPanel && (m.composeAIResponse.Focused() || m.composeAILoading || m.composeAIDiff != "")
 }
 
-func (m *Model) suppressProblemReportHintForDefaultTimeline() bool {
-	return m.activeTab == tabTimeline && m.usesDefaultKeyboardProfile()
+func (m *Model) suppressProblemReportHintForTimeline() bool {
+	return m.activeTab == tabTimeline && (m.usesDefaultKeyboardProfile() || m.timeline.selectedEmail != nil)
 }
 
 func (m *Model) calendarEditorHints() string {

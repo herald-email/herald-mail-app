@@ -12,12 +12,13 @@ import (
 type dialogKind string
 
 const (
-	dialogNone     dialogKind = ""
-	dialogHelp     dialogKind = "Shortcut Help"
-	dialogAccounts dialogKind = "Accounts"
-	dialogProblem  dialogKind = "Report Problem"
-	dialogPrint    dialogKind = "Print Preview"
-	dialogCitation dialogKind = "Source Mail"
+	dialogNone        dialogKind = ""
+	dialogHelp        dialogKind = "Shortcut Help"
+	dialogAccounts    dialogKind = "Accounts"
+	dialogProblem     dialogKind = "Report Problem"
+	dialogPrint       dialogKind = "Print Preview"
+	dialogCitation    dialogKind = "Source Mail"
+	dialogUnsubscribe dialogKind = "Unsubscribe Confirmation"
 )
 
 func (m *Model) topDialog() dialogKind {
@@ -29,6 +30,8 @@ func (m *Model) topDialog() dialogKind {
 
 func (m *Model) dialogBelowHelp() dialogKind {
 	switch {
+	case m.pendingUnsubscribe:
+		return dialogUnsubscribe
 	case m.citation != nil:
 		return dialogCitation
 	case m.showAccountSwitcher:
@@ -46,6 +49,17 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	switch m.topDialog() {
 	case dialogHelp:
 		return m.handleShortcutHelpKey(msg)
+	case dialogUnsubscribe:
+		switch shortcutKey(msg) {
+		case "y", "Y":
+			if action := m.pendingUnsubscribeAction; action != nil {
+				m.closeUnsubscribeReview()
+				return m, action(), true
+			}
+		case "n", "N", "esc":
+			m.closeUnsubscribeReview()
+		}
+		return m, nil, true
 	case dialogCitation:
 		m.handleCitationKey(msg)
 		return m, nil, true
@@ -113,58 +127,8 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 		return m, nil, true
 	}
 
-	if m.pendingUnsubscribe {
-		switch shortcutKey(msg) {
-		case "y", "Y":
-			m.pendingUnsubscribe = false
-			action := m.pendingUnsubscribeAction
-			m.pendingUnsubscribeAction = nil
-			m.pendingUnsubscribeDesc = ""
-			if action != nil {
-				return m, action(), true
-			}
-		case "n", "N", "esc":
-			m.pendingUnsubscribe = false
-			m.pendingUnsubscribeAction = nil
-			m.pendingUnsubscribeDesc = ""
-		}
-		return m, nil, true
-	}
-
-	if m.timeline.attachmentSavePrompt {
-		switch msg.String() {
-		case "enter":
-			if m.timeline.body != nil && m.timeline.selectedAttachment < len(m.timeline.body.Attachments) {
-				att := &m.timeline.body.Attachments[m.timeline.selectedAttachment]
-				path := expandTilde(m.timeline.attachmentSaveInput.Value())
-				if suggested, warning, blocked := attachmentSaveCollision(path); blocked {
-					m.timeline.attachmentSaveInput.SetValue(suggested)
-					m.timeline.attachmentSaveWarning = warning
-					m.timeline.attachmentSaveInput.Focus()
-					return m, nil, true
-				}
-				m.timeline.attachmentSavePrompt = false
-				m.timeline.attachmentSaveWarning = ""
-				m.timeline.attachmentSaveInput.Blur()
-				messageID := ""
-				if m.timeline.selectedEmail != nil {
-					messageID = m.timeline.selectedEmail.MessageID
-				}
-				return m, saveAttachmentCmd(m.backend, messageID, att, path), true
-			}
-			m.timeline.attachmentSavePrompt = false
-			m.timeline.attachmentSaveWarning = ""
-			m.timeline.attachmentSaveInput.Blur()
-		case "esc":
-			m.timeline.attachmentSavePrompt = false
-			m.timeline.attachmentSaveWarning = ""
-			m.timeline.attachmentSaveInput.Blur()
-		default:
-			var cmd tea.Cmd
-			m.timeline.attachmentSaveInput, cmd = m.timeline.attachmentSaveInput.Update(msg)
-			return m, cmd, true
-		}
-		return m, nil, true
+	if m.activeReaderAttachments().attachmentSavePrompt {
+		return m, m.handleReaderAttachmentSave(msg), true
 	}
 
 	if m.timeline.searchMode && m.activeTab == tabTimeline && m.timeline.searchFocus == timelineSearchFocusInput {
@@ -332,7 +296,14 @@ func (m *Model) handleGlobalCommandKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd,
 	if model, cmd, handled := m.handleAccountSwitcherKey(msg); handled {
 		return model, cmd, true
 	}
-	switch shortcutKey(msg) {
+	// In a browse context the profile dispatcher below owns function keys,
+	// including any custom replacements for the legacy F1–F5 tab aliases.
+	key := shortcutKey(msg)
+	if key != "ctrl+c" && m.keyboard.Profile() == keyboardProfileCustom && m.shouldRouteBrowseProfileCommands() &&
+		!m.questionMarkBelongsToTextInput() && !m.showLogs {
+		return m, nil, false
+	}
+	switch key {
 	case "ctrl+c":
 		return m, m.requestQuit(shortcutKey(msg) == "ctrl+c"), true
 	case "f1":
@@ -380,8 +351,14 @@ func (m *Model) handleBrowseGlobalProfileCommand(msg tea.KeyPressMsg) (tea.Model
 	key := shortcutKey(msg)
 	scope := m.activeKeyboardScope()
 	if scope != keyboardScopeGlobal {
-		if _, ok := m.scopedCommand(scope, key); ok {
-			return m, nil, false
+		if command, ok := m.scopedCommand(scope, key); ok {
+			// A Contacts file command owns its key only when a file is
+			// available. Otherwise preserve custom global shortcuts.
+			file := command == CommandAttachmentSave || command == CommandAttachmentsToggle ||
+				command == CommandAttachmentPrev || command == CommandAttachmentNext
+			if scope != "contacts" || !file || m.contactsHasAttachments() {
+				return m, nil, false
+			}
 		}
 	}
 	command, ok := m.scopedCommand(keyboardScopeGlobal, key)
@@ -573,7 +550,7 @@ func (m *Model) handleTabKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	}
-	if command, ok := m.scopedCommand(keyboardScopeGlobal, key); ok {
+	if command, ok := m.keyboard.Resolve(m.activeKeyboardScope(), keyboardModeNormal, key); ok {
 		return m.performTabCommand(command)
 	}
 	return m, nil, false

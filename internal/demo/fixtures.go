@@ -688,7 +688,8 @@ Site: <a href="https://herald-mail.app/">https://herald-mail.app/</a> · Docs: <
 		"Thanks for the first pass.\n\nI added the missing owner for the cold-storage bucket and clarified how we drain queue workers during the migration.")
 	add(4, "Packet Press <newsletter@packetpress.example>", "Example: Systems newsletter with unsubscribe", "INBOX", 3, 7168, true, false, ai.CategoryNewsletter, []string{"newsletter", "infrastructure", "systems"},
 		"# Weekly systems digest\n\n- Queue observability without dashboard sprawl\n- Cache invalidation drills that fit into a team retro\n- Latency budgets for small product teams\n\nRead the full issue at https://packetpress.example/issues/42",
-		withHTML, withUnsub("https://packetpress.example/unsubscribe/demo"))
+		withHTML, withUnsub("https://packetpress.example/unsubscribe/demo"),
+		func(msg *Message) { msg.Body.ListID = "Weekly systems digest <systems.packetpress.example>" })
 	add(5, "Trailpost Travel <offers@trailpost.example>", "Example: Travel offer with unsubscribe", "INBOX", 4, 6656, true, false, ai.CategorySubscription, []string{"travel", "promotion"},
 		"Trailpost found open seats to three mountain towns this weekend.\n\nThese are promotional fares and expire tonight. No action is required unless you want to book travel.",
 		withUnsub("https://trailpost.example/unsubscribe/demo"))

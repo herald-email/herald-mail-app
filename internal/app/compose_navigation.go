@@ -195,6 +195,9 @@ func (m *Model) discardComposeExitDraft() tea.Cmd {
 
 func (m *Model) finishComposeExit(targetTab, targetPanel int, loadTarget bool, cmds ...tea.Cmd) tea.Cmd {
 	nativeImageClearCmd := m.timelineNativeImageClearCmd()
+	if targetTab != tabTimeline && m.timeline.fullScreen {
+		m.clearTimelineFullScreen()
+	}
 	m.activeTab = targetTab
 	reader := m.composeReturnReader
 	m.clearComposeReturn()
@@ -215,14 +218,9 @@ func (m *Model) finishComposeExit(targetTab, targetPanel int, loadTarget bool, c
 		m.finishTimelineRangeSelection()
 		m.clearPreviewSelection()
 		m.focusedPanel = panelTimeline
-		m.contactFocusPanel = 0
-		m.contactDetail = nil
-		m.contactDetailEmails = nil
-		m.resetContactMemoryDossier()
-		m.contactPreviewEmail = nil
-		m.contactPreviewBody = nil
-		m.contactPreviewLoading = false
-		if loadTarget {
+		// A workspace switch suspends Contacts. Keep the filtered list,
+		// selected person, recent row and loaded reader together.
+		if loadTarget && m.contactDetail == nil && m.contactSearch == "" {
 			cmds = append(cmds, m.loadContacts())
 		}
 	case tabCalendar:

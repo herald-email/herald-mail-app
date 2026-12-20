@@ -574,3 +574,24 @@ func TestDemoAIIsDeterministicAndOffline(t *testing.T) {
 		t.Fatalf("expected exactly 3 deterministic quick replies, got %d", len(replies))
 	}
 }
+
+func TestUnsubscribeListIDFixtures(t *testing.T) {
+	for sender, want := range map[string]string{
+		"Packet Press":     "Weekly systems digest <systems.packetpress.example>",
+		"Trailpost Travel": "",
+	} {
+		found := false
+		for _, msg := range Mailbox().Messages {
+			if !strings.HasPrefix(msg.Email.Sender, sender+" <") || msg.Body.ListUnsubscribe == "" {
+				continue
+			}
+			found = true
+			if msg.Body.ListID != want || msg.Body.ListUnsubscribePost != "List-Unsubscribe=One-Click" {
+				t.Errorf("%s List-ID = %q, List-Unsubscribe-Post = %q", sender, msg.Body.ListID, msg.Body.ListUnsubscribePost)
+			}
+		}
+		if !found {
+			t.Errorf("missing unsubscribe fixture for %s", sender)
+		}
+	}
+}

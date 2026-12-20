@@ -53,6 +53,10 @@ func (m *Model) toggleAttachments() tea.Cmd {
 	if !m.timelineHasAttachments() || (!m.timeline.fullScreen && m.focusedPanel != panelTimeline && m.focusedPanel != panelPreview) || m.timeline.quickReplyOpen {
 		return nil
 	}
+	return m.toggleAttachmentLayout()
+}
+
+func (m *Model) toggleAttachmentLayout() tea.Cmd {
 	p := m.layoutPrefs
 	if m.attachmentsFolded() {
 		p.Attachments = "expanded"
