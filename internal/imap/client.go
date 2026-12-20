@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/mail"
 	"strings"
@@ -449,11 +450,13 @@ func newestFirstSeqNumChunks(start, end uint32, size int) [][]uint32 {
 	if start == 0 || end < start {
 		return nil
 	}
-	if size <= 0 {
-		size = int(end-start) + 1
+	// A width larger than any valid sequence range fits in a single batch.
+	width := int64(size)
+	if width <= 0 || width > math.MaxUint32 {
+		return [][]uint32{uint32Range(start, end)}
 	}
-	chunkSize := uint32(size)
-	chunks := make([][]uint32, 0, (int(end-start)+size)/size)
+	chunkSize := uint32(width)
+	chunks := make([][]uint32, 0, 1+(end-start)/chunkSize)
 	for chunkEnd := end; ; {
 		chunkStart := start
 		if chunkEnd-start+1 > chunkSize {
@@ -706,10 +709,10 @@ func (c *Client) ProcessEmailsIncremental(folder string) error {
 		}
 		if totalMessages > 0 {
 			if cacheCleared || cachedCount == 0 {
-				if err := c.fetchAndCacheRangeNewestFirst(folder, 1, uint32(totalMessages), totalMessages, mbox.UidValidity); err != nil {
+				if err := c.fetchAndCacheRangeNewestFirst(folder, 1, mbox.Messages, totalMessages, mbox.UidValidity); err != nil {
 					return err
 				}
-			} else if err := c.fetchAndCacheRange(folder, 1, uint32(totalMessages), totalMessages, mbox.UidValidity); err != nil {
+			} else if err := c.fetchAndCacheRange(folder, 1, mbox.Messages, totalMessages, mbox.UidValidity); err != nil {
 				return err
 			}
 		}
@@ -976,14 +979,18 @@ func (c *Client) StartBackgroundReconcile(folder string, validIDsCh chan<- map[s
 			return
 		}
 		serverUIDs, flagStates, err := c.fetchAllServerUIDFlagStates(folder)
-		c.mu.Unlock()
 		if err != nil {
+			c.mu.Unlock()
 			logger.Warn("StartBackgroundReconcile: fetchAllServerUIDs: %v", err)
 			close(validIDsCh)
 			return
 		}
+		// Publish the snapshot before a later flag change can use this
+		// connection and commit its newer state to the cache.
+		err = c.cache.BatchUpdateEmailFlagsByUID(folder, flagStates)
+		c.mu.Unlock()
 		logger.Info("StartBackgroundReconcile: %d UIDs on server for %s", len(serverUIDs), folder)
-		if err := c.cache.BatchUpdateEmailFlagsByUID(folder, flagStates); err != nil {
+		if err != nil {
 			logger.Warn("StartBackgroundReconcile: refresh flags: %v", err)
 		}
 

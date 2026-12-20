@@ -11,6 +11,7 @@ Stop older Herald clients, including the daemon, and keep a separate encrypted b
 
 | Command | Result |
 | --- | --- |
+| `herald storage-check` | Checks the profile’s storage destinations without accessing credentials, opening the cache or migrating data. Returns 1 for unverified storage even when the startup override is enabled. |
 | `herald migrate --check` | Checks the readable profile, existing credential references, storage, configured cache header and any recovery record. Does not create lock files, open SQLite or contact a provider. |
 | `herald migrate --dry-run` | Shows the planned actions without writing anything or printing account or credential values. |
 | `herald migrate` | Creates a protected recovery record, upgrades and verifies the profile and any existing mail cache, or resumes after interruption. Repeating a completed upgrade leaves the backup intact. |

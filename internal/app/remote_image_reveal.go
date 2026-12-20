@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -52,7 +52,7 @@ type remoteImageHTTPFetcher struct {
 }
 
 func remoteImageDocumentKey(rawURL string) string {
-	sum := sha1.Sum([]byte(sanitizeRemoteImageURL(rawURL)))
+	sum := sha256.Sum256([]byte(sanitizeRemoteImageURL(rawURL)))
 	return "remote-" + hex.EncodeToString(sum[:8])
 }
 

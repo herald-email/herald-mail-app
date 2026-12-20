@@ -996,6 +996,49 @@ func TestGetSetFolderSyncState(t *testing.T) {
 	}
 }
 
+func TestFolderSyncStateUIDBounds(t *testing.T) {
+	c := newTestCache(t)
+	if err := c.SetFolderSyncState("INBOX", math.MaxUint32, math.MaxUint32); err != nil {
+		t.Fatal(err)
+	}
+	if v, n, err := c.GetFolderSyncState("INBOX"); err != nil || v != math.MaxUint32 || n != math.MaxUint32 {
+		t.Fatalf("maximum state = %d, %d, %v", v, n, err)
+	}
+	for _, bad := range []int64{-1, math.MaxUint32 + 1} {
+		for _, pair := range [][2]int64{{bad, 1}, {1, bad}} {
+			if _, err := c.db.Exec(`UPDATE folder_sync_state SET uidvalidity = ?, uidnext = ? WHERE folder = 'INBOX'`, pair[0], pair[1]); err != nil {
+				t.Fatal(err)
+			}
+			if v, n, err := c.GetFolderSyncState("INBOX"); err == nil || v != 0 || n != 0 {
+				t.Errorf("invalid state %v returned %d, %d, %v", pair, v, n, err)
+			}
+		}
+	}
+}
+
+func TestCachedUIDBounds(t *testing.T) {
+	c := newTestCache(t)
+	if _, err := c.db.Exec(`INSERT INTO emails (message_id, uid, folder) VALUES ('test', NULL, 'INBOX')`); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := c.GetCachedUIDsAndMessageIDs("INBOX"); err != nil || len(rows) != 1 || rows[0].UID != 0 {
+		t.Fatalf("NULL UID should return zero, got %v, %v", rows, err)
+	}
+	for _, uid := range []int64{math.MaxUint32, math.MaxUint32 + 1, -1} {
+		if _, err := c.db.Exec(`UPDATE emails SET uid = ? WHERE message_id = 'test'`, uid); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := c.GetCachedUIDsAndMessageIDs("INBOX")
+		if uid == math.MaxUint32 {
+			if err != nil || len(rows) != 1 || rows[0].UID != math.MaxUint32 {
+				t.Fatalf("maximum UID = %v, %v", rows, err)
+			}
+		} else if err == nil || rows != nil {
+			t.Errorf("invalid UID %d returned %v, %v", uid, rows, err)
+		}
+	}
+}
+
 func TestCountEmailsInFolder(t *testing.T) {
 	c := newTestCache(t)
 

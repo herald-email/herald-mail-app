@@ -48,7 +48,7 @@ func TestCalendlyLikeCorpusPreservesCalendarShape(t *testing.T) {
 	text := string(raw)
 	for _, want := range []string{"Content-Type: text/calendar", "BEGIN:VCALENDAR", "METHOD:REQUEST", "ATTENDEE", "ORGANIZER"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("calendar fixture missing %q:\n%s", want, text)
+			t.Fatalf("calendar fixture missing %q", want)
 		}
 	}
 }

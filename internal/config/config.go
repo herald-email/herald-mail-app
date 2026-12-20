@@ -941,6 +941,12 @@ func (c *Config) applyDefaults() {
 	if c.Theme.Overrides == nil {
 		c.Theme.Overrides = make(map[string]ThemeOverride)
 	}
+	c.ApplyStorageDefaults()
+}
+
+// ApplyStorageDefaults also supports read-only volume checks that must not
+// hydrate credentials, run migration or try to save the profile.
+func (c *Config) ApplyStorageDefaults() {
 	c.Memories.ApplyDefaults()
 
 	// Daemon defaults

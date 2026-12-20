@@ -35,6 +35,21 @@ python3 tools/security/check-gosec.py "$scan_dir/gosec.json" --propose > "$scan_
 
 A maintainer must record the owner, affected build, evidence, compensating controls, review date and a follow-up identifier for each accepted exception. Re-evaluate at the next release or earlier when the code, dependency, tool or threat model changes. A credential disclosure, confirmed unresolved high-impact defect, failed authorization regression or missing mandatory verification blocks release regardless of baseline status. Restrict protected-branch workflow and baseline changes to maintainer review.
 
+## December 2026 baseline review
+
+The December 20 review started at `ff5fce2` with 111 locations, including one outside the 110-entry baseline. The changes remove 19 recorded fingerprints and the additional layout alert. No suppression or new fingerprint was added. Run the checks again on the exact release commit.
+
+| Rating or area | Disposition and owner |
+| --- | --- |
+| 12 high integer conversions | Cache and IMAP preserve protocol widths and reject out-of-range stored values. Image transformations clamp channels and preserve seeded visual output. Keep the boundary and pixel tests. |
+| 2 high file handling alerts | Memory enumeration uses a scoped filesystem. Theme replacement publishes validated bytes atomically with owner-only permissions. Layout reads also enforce their original size limit on the opened file. |
+| 4 remaining high credential heuristics | Configuration and Settings maintainers reviewed one service label and three password field hints. These contain display text, never credential values. Recheck when presets or store naming change. See #127. |
+| 2 remaining high TLS warnings | Mail transport maintainers retain the configured local bridge exception. Test remote certificate checks and explicit loopback configuration at every release. See #33. |
+| 1 remaining high calendar warning | Calendar maintainers retain provider discovery subject to HTTPS, full-origin checks and redirect bounds. Recheck the supported provider exception on any routing change. See #138. |
+| 54 medium and 30 low warnings | Continue reviewing file and process permissions, parameter binding, error propagation and bounds by changed component under #33. Keep the fingerprints active pending review. |
+
+The MCP dependency update targets [GO-2026-6911](https://pkg.go.dev/vuln/GO-2026-6911). The previous module-only match cleared on `mcp-go` v1.10.0. Repeat dependency checks whenever versions or imports change. Attach the [release worksheet](RELEASE_REVIEW.md), including the separate credential-owner decision for #137, to the private release record.
+
 ## Transport and cancellation checks
 
 Use local controlled services to test these boundaries without a real mailbox. Both successful and failed outcomes must leave the UI and cache consistent.

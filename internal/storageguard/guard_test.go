@@ -108,3 +108,11 @@ func TestStorageRequiresAllLinuxBackingsProtected(t *testing.T) {
 		t.Fatal("LUKS1 mapping rejected")
 	}
 }
+
+func TestVerifyIgnoresStorageRiskAcceptance(t *testing.T) {
+	t.Setenv(AcceptRiskEnv, "1")
+	ambiguous := t.TempDir() + "/../other"
+	if Check(ambiguous) != nil || !errors.Is(Verify(ambiguous), ErrUnverified) {
+		t.Fatal("risk acceptance must apply only to the launch check")
+	}
+}

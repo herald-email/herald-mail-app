@@ -9,6 +9,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"math"
 	"strings"
 )
 
@@ -102,13 +103,13 @@ func Transform(data []byte, style Style) ([]byte, error) {
 		for x := 0; x < w; x++ {
 			i := (y*cfg.Height/h)*rgba.Stride + (x*cfg.Width/w)*4
 			j := y*scaled.Stride + x*4
-			a := uint32(rgba.Pix[i+3])
+			a := rgba.Pix[i+3]
 			for c := 0; c < 3; c++ {
 				if a > 0 {
-					scaled.Pix[j+c] = uint8(uint32(rgba.Pix[i+c]) * 255 / a)
+					scaled.Pix[j+c] = uint8(min(255, uint32(rgba.Pix[i+c])*255/uint32(a)))
 				}
 			}
-			scaled.Pix[j+3] = uint8(a)
+			scaled.Pix[j+3] = a
 		}
 	}
 	out := filter(scaled, style)
@@ -120,7 +121,10 @@ func Transform(data []byte, style Style) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 func noise(x, y int) int {
-	n := uint32(x)*374761393 + uint32(y)*668265263 + 42
+	// Mix the low 32 bits of each coordinate with modulo-2^32 arithmetic.
+	x32 := uint32(int64(x) & math.MaxUint32)
+	y32 := uint32(int64(y) & math.MaxUint32)
+	n := x32*374761393 + y32*668265263 + 42
 	n = (n ^ (n >> 13)) * 1274126177
 	return int((n^(n>>16))%9) - 4
 }
@@ -178,9 +182,9 @@ func filter(src *image.NRGBA, style Style) *image.NRGBA {
 				if style == Gloom {
 					// Scale all source channels by the same exposure to retain hues.
 					channel := (9*int(src.Pix[i+c]) + int(src.Pix[ghost+c])) / 10
-					dst.Pix[j+c] = uint8(min(255, channel*l*72/(colorLuma*100)))
+					dst.Pix[j+c] = uint8(max(0, min(255, channel*l*72/(colorLuma*100))))
 				} else {
-					dst.Pix[j+c] = uint8(black[c] + l*ink[c]/255)
+					dst.Pix[j+c] = uint8(max(0, min(255, black[c]+l*ink[c]/255)))
 				}
 			}
 			dst.Pix[j+3] = src.Pix[y*src.Stride+x*4+3]

@@ -785,17 +785,16 @@ func (c *Cache) EnsureEmbeddingModel(model string) (bool, error) {
 // GetFolderSyncState returns the stored UIDVALIDITY and UIDNEXT for a folder.
 // Returns 0, 0, nil when no record exists yet.
 func (c *Cache) GetFolderSyncState(folder string) (uidValidity, uidNext uint32, err error) {
-	var v, n int64
 	err = c.db.QueryRow(
 		`SELECT uidvalidity, uidnext FROM folder_sync_state WHERE folder = ?`, folder,
-	).Scan(&v, &n)
+	).Scan(&uidValidity, &uidNext)
 	if err == sql.ErrNoRows {
 		return 0, 0, nil
 	}
 	if err != nil {
 		return 0, 0, err
 	}
-	return uint32(v), uint32(n), nil
+	return uidValidity, uidNext, nil
 }
 
 // SetFolderSyncState persists UIDVALIDITY and UIDNEXT for a folder.
@@ -834,14 +833,14 @@ func (c *Cache) GetCachedUIDsAndMessageIDs(folder string) ([]struct {
 	}
 	for rows.Next() {
 		var msgID string
-		var uid int64
+		var uid uint32
 		if err := rows.Scan(&msgID, &uid); err != nil {
 			return nil, err
 		}
 		result = append(result, struct {
 			MessageID string
 			UID       uint32
-		}{msgID, uint32(uid)})
+		}{msgID, uid})
 	}
 	return result, rows.Err()
 }

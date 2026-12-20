@@ -24,6 +24,11 @@ jobs:
         run: tools/security/regression.sh
       - name: Exercise release storage and account removal with FTS5
         run: go test -tags sqlite_fts5 -count=1 ./internal/cache ./internal/storageguard
+      - name: Verify OAuth evidence collection and run required synthetic checks
+        id: oauth
+        run: |
+          python3 scripts/test_verification_evidence.py
+          scripts/google-verification-evidence.sh
       - name: Record successful verification
         run: |
           echo "Commit $GITHUB_SHA" > verification.txt
@@ -32,7 +37,10 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: security-tests-${{ matrix.os }}
-          path: verification.txt
+          path: |
+            verification.txt
+            ${{ steps.oauth.outputs.evidence }}
+          if-no-files-found: error
           retention-days: 30
 
   scans:
@@ -78,4 +86,5 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" dir . --redact=100 --no-banner > "$RUNNER_TEMP/scan-summary.txt" 2>&1
-          echo "Gitleaks 8.30.1 current tree passed at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/gitleaks" dir internal/testmail/testdata/corpus --redact=100 --no-banner > "$RUNNER_TEMP/corpus-summary.txt" 2>&1
+          echo "Gitleaks 8.30.1 current tree and synthetic corpus passed at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

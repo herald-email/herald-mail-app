@@ -63,12 +63,22 @@ type cacheFile struct {
 	info os.FileInfo
 }
 
-// Inspect the full file set before opening SQLite or changing permissions.
-func inspectCacheFiles(path string) ([]cacheFile, error) {
+// StoragePaths identifies the database and potential SQLite recovery files
+// without touching the filesystem. The parent volume also needs verification.
+func StoragePaths(path string) ([]string, error) {
 	// The configured cache is a filesystem path. A URI or DSN can cause
 	// SQLite to open a different path from the one verified below.
 	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") || strings.ContainsAny(path, "?\x00") {
 		return nil, errors.New("cache requires a file path without SQLite URI options")
+	}
+	return []string{path, path + "-wal", path + "-shm", path + "-journal"}, nil
+}
+
+// Inspect the full file set before opening SQLite or changing permissions.
+func inspectCacheFiles(path string) ([]cacheFile, error) {
+	paths, err := StoragePaths(path)
+	if err != nil {
+		return nil, err
 	}
 	if err := storageguard.Check(path); err != nil {
 		return nil, err
@@ -77,8 +87,7 @@ func inspectCacheFiles(path string) ([]cacheFile, error) {
 		return nil, err
 	}
 	var existing []cacheFile
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		file := path + suffix
+	for _, file := range paths {
 		info, err := os.Lstat(file)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

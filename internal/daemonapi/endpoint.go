@@ -93,6 +93,9 @@ func Resolve(cfg *config.Config, configPath string) (Endpoint, error) {
 	return e, nil
 }
 
+// TokenPath returns the resolved path without creating or reading a token.
+func (e Endpoint) TokenPath() string { return e.tokenFile }
+
 func (e Endpoint) BaseURL() string {
 	if e.socket != "" {
 		return "http://" + e.host

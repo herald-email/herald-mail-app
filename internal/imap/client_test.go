@@ -2,6 +2,8 @@ package imap
 
 import (
 	"errors"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -54,6 +56,19 @@ func TestAdjustSyncStrategyForCacheRecovery_PreservesNoneWhenCacheLooksHealthy(t
 	got := adjustSyncStrategyForCacheRecovery(syncStrategyNone, 12345, 12345, 1317, 1317)
 	if got != syncStrategyNone {
 		t.Fatalf("expected healthy cache to preserve syncStrategyNone, got %v", got)
+	}
+}
+
+func TestNewestFirstSeqNumChunksWidthBounds(t *testing.T) {
+	want := []uint32{math.MaxUint32 - 2, math.MaxUint32 - 1, math.MaxUint32}
+	for _, width := range []int64{-1, 0, math.MaxUint32, math.MaxUint32 + 1, math.MaxUint32 + 2, math.MaxInt} {
+		if width > math.MaxInt {
+			continue
+		}
+		got := newestFirstSeqNumChunks(want[0], want[2], int(width))
+		if len(got) != 1 || !slices.Equal(got[0], want) {
+			t.Fatalf("width %d returned %v, want single chunk %v", width, got, want)
+		}
 	}
 }
 

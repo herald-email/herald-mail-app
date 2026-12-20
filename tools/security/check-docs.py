@@ -4,7 +4,13 @@ import sys
 
 required = {
     "README.md": ["mcp_approval_command", "HERALD_TOKEN_STORE_KEY", "Unix socket"],
+    "docs/src/content/docs/features/settings.md": ["credential store", "MCP permissions"],
+    "docs/src/content/docs/features/ai.md": ["cloud model", "background processing"],
+    "docs/src/content/docs/first-run-wizard.md": ["credential store", "background", "MCP", "migration"],
+    "docs/src/content/docs/provider-setup.md": ["credential store", "password.command"],
+    "docs/src/content/docs/getting-started.md": ["credential store", "storage-check"],
     "docs/src/content/docs/security-privacy.md": [
+        "storage-check",
         "HERALD_TOKEN_STORE_KEY", "password.command", "mcp_approval_command",
         "HERALD_ALLOW_UNVERIFIED_STORAGE", "Settings", "background", "revok", "disconnect"
     ],
@@ -20,7 +26,9 @@ for file, words in required.items():
     for word in words:
         if word.lower() not in body.lower():
             errors.append(f"{file} missing {word}")
-    for stale in ("-daemon http://", "unused secure-store records are not automatically deleted",
+    for stale in ("Token data is written to config", "Ollama keeps requests local",
+                  "writes them to the selected YAML", "Provider credentials live in the Herald config file",
+                  "for credentials stored in YAML", "-daemon http://", "unused secure-store records are not automatically deleted",
                   "The default bind address is", "defaulting to `127.0.0.1:7272`"):
         if stale in body:
             errors.append(f"{file} contains an obsolete migration instruction")

@@ -138,7 +138,9 @@ ollama:
   embedding_model: "nomic-embed-text-v2-moe"
 ```
 
-Herald warns if the config file is readable by group or other users. Use `chmod 600 ~/.herald/conf.yaml` for credentials stored in YAML.
+This example shows legacy input. For a real account, prefer the setup wizard or a [password command](/reference/config/#external-mailbox-passwords). Herald migrates saved passwords to the operating system credential store by default. Keep profile files private with `chmod 600 ~/.herald/conf.yaml` and protect older copies separately.
+
+Run `herald storage-check` to check the storage used by your profile. Review [storage and recovery](/security-privacy/#local-files) before upgrading an existing installation.
 
 ## Browser terminal option
 

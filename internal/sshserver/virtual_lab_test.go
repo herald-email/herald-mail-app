@@ -274,7 +274,10 @@ func (h *sshHarness) waitForRedraw(t testing.TB, width, height int) {
 		if n != last {
 			last, changed = n, time.Now()
 		}
-		if n > 0 && time.Since(changed) >= 100*time.Millisecond {
+		// A pending key or cursor update can go quiet before the PTY resize
+		// reaches Bubble Tea. A full alt-screen resize clears the display.
+		if n > 0 && time.Since(changed) >= 100*time.Millisecond &&
+			strings.Contains(h.currentRawFrame(), ansi.EraseEntireScreen) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -607,6 +610,7 @@ func TestVirtualLabSSHSettingsIdentities(t *testing.T) {
 	h.sendKey(t, "enter")
 	h.waitForVisible(t, "Add account")
 	h.sendKey(t, "\x1b[H")
+	h.waitForFocus(t, "> Default Mail · "+testmail.DefaultAliceAddress)
 	h.sendKey(t, "enter")
 	h.waitForFocus(t, "Display Name")
 	h.sendKey(t, "\t")
@@ -616,7 +620,9 @@ func TestVirtualLabSSHSettingsIdentities(t *testing.T) {
 	h.sendKey(t, "enter")
 	h.waitForVisible(t, "Add identity")
 	h.sendKey(t, "\x1b[F")
+	h.waitForFocus(t, "> [ Save changes ]")
 	h.sendKey(t, "\x1b[A")
+	h.waitForFocus(t, "> [ Add identity ]")
 	h.sendKey(t, "enter")
 	h.waitForFocus(t, "Name (optional)")
 	h.sendKey(t, "SSH Alias")
@@ -632,6 +638,7 @@ func TestVirtualLabSSHSettingsIdentities(t *testing.T) {
 	h.forceRedraw(t, 80, 24)
 	requireVisibleContains(t, h.currentVisibleFrame(), "SSH Alias <ssh-alias@herald.test> · default")
 	h.sendKey(t, "\x1b[F")
+	h.waitForFocus(t, "> [ Save changes ]")
 	h.sendKey(t, "enter")
 	h.waitForVisible(t, "Sending identities saved")
 	h.sendKey(t, "escape")
@@ -646,6 +653,8 @@ func TestVirtualLabSSHSettingsIdentities(t *testing.T) {
 	h.sendKey(t, "escape")
 	h.forceRedraw(t, 80, 24)
 	h.waitForVisible(t, "INBOX")
+	// The inbox counter also appears in Settings. Wait for Timeline itself.
+	h.waitForVisible(t, "Invitation")
 	h.sendKey(t, "c")
 	h.waitForVisible(t, "ssh-alias@herald.test")
 	h.forceRedraw(t, 80, 24)

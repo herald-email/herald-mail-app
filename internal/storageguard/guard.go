@@ -21,11 +21,21 @@ func Check(path string) error {
 }
 
 func check(path string, probe func(os.FileInfo) bool) error {
+	if path != "" && os.Getenv(AcceptRiskEnv) == "1" {
+		return nil
+	}
+	return verify(path, probe)
+}
+
+// Verify requires OS evidence even when normal startup has an explicit
+// exception. A diagnostic must never mistake risk acceptance for encryption.
+func Verify(path string) error {
+	return verify(path, protectedVolume)
+}
+
+func verify(path string, probe func(os.FileInfo) bool) error {
 	if path == "" {
 		return errors.New("missing storage destination")
-	}
-	if os.Getenv(AcceptRiskEnv) == "1" {
-		return nil
 	}
 	// Cleaning "link/../target" can change its meaning when link is a
 	// symlink. Require unambiguous paths for the filesystem operations too.

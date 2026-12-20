@@ -25,6 +25,8 @@ The YAML file still contains account names, endpoints, paths, commands and crede
 chmod 600 ~/.herald/conf.yaml
 ```
 
+Run `herald storage-check` or `herald storage-check -config /path/to/conf.yaml` on the machine hosting the profile. The read-only check reports storage categories without printing paths. An unknown or unsupported volume requires verification even if you previously allowed unverified storage. Check backups, exports and other devices separately.
+
 The default SQLite cache under `~/.herald/cached/` includes mail, indexes, embeddings and related data. Herald relies on encrypted host storage for these files, WAL and SHM, memories, logs and temporary artifacts. They are readable by authorized users while the volume is unlocked. Use an encrypted volume for backups and exports too. If a protection check fails, stop Herald and verify or move the data before restarting. `HERALD_ALLOW_UNVERIFIED_STORAGE=1` explicitly accepts unverified storage and provides no encryption. See [storage migration](https://github.com/herald-email/herald-mail-app/blob/main/engineering/STORAGE_PROTECTION.md).
 
 Herald Memories are local immutable records under `~/.herald/memories` by default. They store compact claims, evidence pointers, bounded snippets, prompt version, confidence, freshness, and optional Obsidian target metadata.

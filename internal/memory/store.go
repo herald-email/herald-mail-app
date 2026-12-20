@@ -131,9 +131,16 @@ func (s *FileStore) List(ctx context.Context) ([]Memory, error) {
 	if s == nil {
 		return nil, fmt.Errorf("memory store is nil")
 	}
-	recordsRoot := filepath.Join(s.root, "records")
+	root, err := os.OpenRoot(s.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var memories []Memory
-	err := filepath.WalkDir(recordsRoot, func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), "records", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
@@ -146,10 +153,13 @@ func (s *FileStore) List(ctx context.Context) ([]Memory, error) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := storageguard.Check(path); err != nil {
+		if !d.Type().IsRegular() {
+			return errors.New("memory record is not a regular file")
+		}
+		if err := storageguard.Check(filepath.Join(s.root, filepath.FromSlash(path))); err != nil {
 			return err
 		}
-		data, err := os.ReadFile(path)
+		data, err := root.ReadFile(path)
 		if err != nil {
 			return err
 		}

@@ -47,7 +47,7 @@ The SSH TUI uses the same tabs, keybindings, and overlays as local Herald. The d
 
 ## Security Notes
 
-SSH mode creates or uses an SSH host key path. Bind to a local address or protect network exposure appropriately. Mail credentials still come from the Herald config file on the machine running the SSH server.
+SSH mode creates or uses an SSH host key path. Bind to a local address or protect network exposure appropriately. The host running the local backend needs access to the profile and its credential store. With a daemon, configure that access on the daemon host.
 
 ## Troubleshooting
 

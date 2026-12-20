@@ -113,6 +113,9 @@ func Path() string {
 	return logPath
 }
 
+// Directory resolves the log destination without creating a directory or file.
+func Directory() (string, error) { return defaultLogDir() }
+
 func defaultLogDir() (string, error) {
 	if override := os.Getenv("HERALD_LOG_DIR"); override != "" {
 		return override, nil

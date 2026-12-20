@@ -22,8 +22,8 @@ Allow roughly five to seven minutes and extend the recording as needed to show e
 | 0:20–1:30 | Fresh Google setup, include Calendar, account selection, all consent permissions in English, grant and return to Herald | “The user connects their Google account and grants only the permissions used by these features.” |
 | 1:30–2:30 | Open an invented email, toggle unread/read and archive then restore it | “Herald reads mail and changes message state. Read-only Gmail permission would not support these actions.” |
 | 2:30–3:45 | Select a Google calendar, open a test event and create/edit/delete an event with no attendees | “Herald lists calendars and lets the user manage events on calendars they can access.” |
-| 3:45–5:00 | In Settings → AI, show actual destinations, default No, separate background and MCP choices and a permitted feature after opt-in | “Google authorization does not automatically authorize AI or MCP sharing. The user reviews recipients and chooses each permission.” |
-| 5:00–5:45 | Save No and show the corresponding feature refuses a new request. Restart Herald and demonstrate the connected account works again | “Consent can be revoked for future requests. Herald reloads OAuth credentials from the operating system’s secure store.” |
+| 3:45–5:00 | In Settings → AI, show actual destinations, default No, separate background and MCP choices and how revocation blocks subsequent requests | “Google authorization does not automatically authorize AI or MCP sharing. The user reviews recipients and chooses each permission.” |
+| 5:00–5:45 | Save No and show the corresponding feature refuses a new request. Restart Herald and demonstrate the connected account works again | “Consent can be revoked for future requests. Herald reloads the saved credentials using the configured protected store.” |
 | Optional appendix | Sanitized validation evidence and Keychain item metadata, without showing its password | “On this Mac, Keychain stores the OAuth tokens. Configuration contains references.” |
 
 Show Google scope use in the main recording. Include the Keychain appendix only when applicable to the recorded host. Do not claim that a video alone completes a restricted-scope security assessment.
@@ -64,3 +64,15 @@ The review team must be able to open the link. Prepare an unlisted YouTube video
 - [ ] Verify the link opens without a separate access request and matches the deployed build shown.
 - [ ] If a link was already submitted, keep it unchanged until the replacement is ready.
 - [ ] Supply the new link through the review team's requested channel only after authorization.
+
+
+## Rehearsal with synthetic content
+
+Use a dedicated test mailbox for the recording. A local demo can rehearse navigation but cannot display real Google consent. Leave unapproved AI, MCP and automation routes disabled throughout a Google-connected recording.
+
+| Prop | Content or action | Evidence to keep |
+| --- | --- | --- |
+| Mail | Create a message titled “Field trip checklist” with body “Pack a notebook for Friday.” Toggle read state, archive it and restore it. | English narration explaining why the mail scope needs write access. |
+| Calendar | Create “Notebook pickup” on a writable test calendar with no attendees. Change the time and delete it. | Calendar selection and both the create and edit results. |
+| Permissions | Show the recipient list and disabled sharing. Rehearse optional opt-in and revocation separately using only invented local data and a controlled recipient. | The selected settings and the refused follow-up after restarting. |
+| Cleanup | Disconnect the last test service and demonstrate the local status without displaying the callback or secrets. | A timestamped clip reference and the matching executable hash in the [worksheet](RELEASE_REVIEW.md). |

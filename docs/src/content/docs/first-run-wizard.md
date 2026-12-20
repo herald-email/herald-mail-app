@@ -62,9 +62,9 @@ The Sync and cleanup step asks how much fetched preview data Herald should keep.
 
 ## Data And Privacy
 
-The wizard keeps credentials, app passwords, OAuth refresh tokens, host names, and ports in memory until account validation passes, then writes them to the selected YAML file only when you enter Herald or save customized preferences. Treat that file as a credential store and use `chmod 600` on Unix-like systems.
+When you save an account, Herald stores OAuth tokens, saved passwords and AI keys in the operating system credential store by default. Account names, endpoints, password commands and credential references remain in the private YAML file. See [profile migration and recovery](/reference/config/#upgrade-and-recover-a-profile) for older installations and the encrypted headless option.
 
-If you configure Ollama, AI requests stay local to the Ollama host. If you configure Claude or an OpenAI-compatible provider, later AI features may send selected email context to that provider when you invoke them.
+Google sign-in grants access to the services you choose. AI and MCP permissions are separate. Check the profile's accounts and recipients before allowing AI, background processing, MCP reads or MCP actions in **Settings → AI**. A local endpoint can forward requests to a cloud service. Leave sharing off if the destination or its terms are unclear.
 
 ## Troubleshooting
 

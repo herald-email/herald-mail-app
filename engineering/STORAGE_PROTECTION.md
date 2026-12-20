@@ -14,6 +14,33 @@ Herald checks each sensitive destination before opening or creating files. An ex
 
 The OS controls volume keys and unlocking. See [Apple’s FileVault security guide](https://support.apple.com/guide/security/volume-encryption-with-filevault-sec4c6dc1b6e/1/web/1) and [Linux dm-crypt documentation](https://docs.kernel.org/6.14/admin-guide/device-mapper/dm-crypt.html). These checks rely on trusted OS reports, device metadata and private directories. They cannot attest the hardware or protect files from programs running as the logged-in user. An unlocked filesystem exposes normal SQLite, JSON and Markdown data to authorized processes. Plan separate controls for backups, swap, hibernation, clipboard history, editor backups and cloud synchronization.
 
+## Check a deployment
+
+Run the installed binary as the account that launches Herald, with the same working directory, profile, home directory, temporary directory and logging environment. Repeat for a daemon or SSH deployment if the environment differs.
+
+```sh
+herald storage-check
+herald storage-check -config ~/.herald/work.yaml
+```
+
+The command reads the YAML and checks volumes without opening SQLite, running password commands, resolving credentials, connecting to providers, creating logs or migrating the profile. It always ignores `HERALD_ALLOW_UNVERIFIED_STORAGE=1`. Results identify categories without exposing paths, account names, credentials or provider responses.
+
+| Exit | Meaning | Operator action |
+| --- | --- | --- |
+| 0 | Every checked destination has OS evidence of protection. An in-memory database has no SQLite file to check. | Retain the category summary privately with the date, deployment identifier and build digest. |
+| 1 | A destination is unverified or the profile is unreadable. | Check the profile, mounts and platform-specific evidence above. Re-run after remediation. An unknown volume may still be encrypted. |
+| 2 | Arguments could not be parsed. | Check `herald storage-check --help`. |
+
+The check covers the profile and parent, credential and migration directories, explicit or default SQLite destination and recovery files, enabled memory and vault directories, daemon token and configured TCP private key, logs, temporary directory and default downloads. Directory checks do not traverse nested mounts or attest historical copies, custom exports or external backups. Existing per-file runtime checks still apply. Run `herald migrate --check` separately for credential and profile compatibility.
+
+### Evidence for the assessor
+
+Record the deployment and residual exposure before signing off on the release. Keep names, paths, screenshots of private files, keys and recovery material out of shared records.
+
+- [ ] Attach the protected-volume summary for each deployed profile and process environment. Document every unknown volume separately with the operator’s evidence and remediation decision.
+- [ ] Record how the operator verifies backup encryption and separates volume recovery material from credentials. Exercise restore and key recovery with synthetic data.
+- [ ] Record the assessor’s decision and date for OS-managed encryption, any application-level encryption requirement and any conditions on unlocked hosts. An exit code of 0 cannot establish that decision.
+
 ## Where user data resides
 
 Each profile can place data on several volumes. A protected home directory alone does not cover a separately mounted cache, note vault, log directory or temporary directory.
@@ -53,6 +80,7 @@ These commands exercise the migration, restart, key failure and OS detection log
 
 ```sh
 go test ./internal/storageguard -count=1
+go test ./internal/cli -run '^TestStorageCheck' -count=1
 go test -tags sqlite_fts5 ./internal/cache -run 'TestSyntheticStorage|TestCachePrivate|TestCacheRejects' -count=1
 go test ./internal/config -run 'TestSecureTokens|TestServiceSecret' -count=1
 go test ./internal/memory ./internal/printing ./internal/logger -count=1

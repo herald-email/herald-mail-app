@@ -393,3 +393,42 @@ func TestSettingsThemeEditorPreviewDoesNotMutateSavedConfigBeforeSave(t *testing
 		t.Fatalf("preview foreground = %q, want xterm color 26", got)
 	}
 }
+
+func TestThemeReplacementIsPrivateAndLeavesOtherFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source.yaml")
+	content := []byte("version: 1\nname: quiet-slate\n# keep my comment\n")
+	if err := os.WriteFile(source, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "quiet-slate.yaml")
+	prior := filepath.Join(dir, "previous.yaml")
+	if err := os.WriteFile(prior, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(prior, dest); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "source-link.yaml")
+	if err := os.Symlink(source, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallThemeFile(link, dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(prior); err != nil || string(data) != "original" {
+		t.Fatal("installation modified the symlink target")
+	}
+	if data, err := os.ReadFile(dest); err != nil || string(data) != string(content) {
+		t.Fatal("installation changed source bytes")
+	}
+	if err := os.Chmod(dest, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveThemeDocument(ThemeDocument{Name: "quiet-slate"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(dest); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		t.Fatal("replacement lost file privacy")
+	}
+}

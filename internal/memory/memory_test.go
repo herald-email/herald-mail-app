@@ -1509,3 +1509,25 @@ func containsBriefingMemory(items []DailyBriefingMemoryItem, claim string) bool 
 	}
 	return false
 }
+
+func TestFileStoreListOnlyRegularRecords(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := filepath.Join(dir, "records")
+	if err := os.Mkdir(records, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "other.json")
+	if err := os.WriteFile(outside, []byte(`{"id":"outside"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(records, "external.json")); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := store.List(t.Context()); err == nil || len(list) > 0 {
+		t.Fatal("expected a nonregular memory record to stop the read")
+	}
+}

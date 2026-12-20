@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -49,10 +50,26 @@ func LoadLayout(profile string) (LayoutPreferences, error) {
 	if err != nil {
 		return prefs, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 4096 {
+	const maxLayoutBytes = 4096
+	if !info.Mode().IsRegular() || info.Size() > maxLayoutBytes {
 		return prefs, errors.New("invalid layout file")
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return prefs, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return prefs, err
+	}
+	if !os.SameFile(info, opened) {
+		return prefs, errors.New("layout file changed during load")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxLayoutBytes+1))
+	if len(data) > maxLayoutBytes {
+		return prefs, errors.New("invalid layout file")
+	}
 	if err != nil {
 		return prefs, err
 	}

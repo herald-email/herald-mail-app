@@ -99,7 +99,7 @@ The default AI path is Ollama on a local host. Herald can also be configured for
 
 ## Data And Privacy
 
-AI features send only the context needed for the requested action, but that context can include sender, subject, body snippets, full body text, contact metadata, folder summaries, or tool results. Ollama keeps requests local to the configured Ollama host. Claude and OpenAI-compatible providers receive prompts through their APIs. Semantic embeddings are stored in SQLite and tied to the configured embedding model.
+AI features send only the context needed for the requested action, but that context can include sender, subject, body snippets, full body text, contact metadata, folder summaries, or tool results. A local Ollama endpoint can call a cloud model. Check the model, server settings and upstream providers before allowing sharing. Claude and OpenAI-compatible providers receive prompts through their APIs. Embedding and agent requests can use different providers. Semantic embeddings are stored in SQLite and tied to the configured embedding model. Turn off AI sharing and background processing in Settings and save to stop future requests. Manage previously shared copies with each recipient.
 
 Herald Memories stores compact source-backed records locally and uses the managed AI scheduler so interactive reply prep can run ahead of background extraction.
 

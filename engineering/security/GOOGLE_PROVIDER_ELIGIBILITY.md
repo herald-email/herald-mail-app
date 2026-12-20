@@ -43,6 +43,21 @@ The table records public statements for the named products, checked on the date 
 | Fireworks, `api.fireworks.ai/inference/v1` | [Data handling](https://docs.fireworks.ai/guides/security_compliance/data_handling) describes default zero retention for applicable open-model inference. Opt-ins, Batch and stored Responses have different behavior. [Enterprise statements](https://fireworks.ai/solutions/for-enterprise) address training. | Hold. Confirm plan, model, API path, tool and logging options, human access and all subprocessors through the [trust center](https://trust.fireworks.ai/). |
 | Other custom services, model gateways, MCP clients or automation | Unknown until reviewed, including customer-hosted systems and services compatible with the named APIs. | Hold. Obtain evidence for the full chain, including human access, telemetry, retention, deletion, training, support and subcontractors. |
 
+## Decisions for individual features
+
+Use this matrix with the product-specific terms above. Record each configuration using the [recipient worksheet](RELEASE_REVIEW.md#recipient-decisions). The same key or hostname can serve several products with different controls.
+
+| Route | Evidence needed before Google data is enabled | Current recommendation |
+| --- | --- | --- |
+| Local model and embeddings | Local model files, effective cloud-disable setting, no upstream proxy or prompt exports, and controlled logs and backups. Check the [Ollama cloud settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). | Candidate for an offline test |
+| OpenAI chat and embeddings | Review each [endpoint's retention](https://developers.openai.com/api/docs/guides/your-data), project sharing flags, any abuse-review exception and applicable [subprocessors](https://openai.com/policies/sub-processor-list/). | Hold pending tenant evidence |
+| Anthropic chat and agent | Check [commercial retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), feedback opt-ins, moderation and [subprocessors](https://trust.anthropic.com/subprocessors). | Hold pending contract and feature evidence |
+| Kimi agent | Obtain binding restrictions on content reuse that replace the [standard terms](https://platform.kimi.ai/docs/agreement/modeluse). | Excluded under standard terms |
+| Fireworks agent | Check storage flags, model ownership, opt-ins and [Batch and Responses exceptions](https://docs.fireworks.ai/guides/security_compliance/data_handling). | Hold pending model and route evidence |
+| Gateways, hosted Ollama, bring-your-own-key and client automation | Document every recipient including model partners, regions, retention, human access and rules that forward content. | Hold pending complete chain |
+
+The [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) restricts reuse for model improvement and limits human access. An API key, a commercial plan or a user-selected provider alone cannot establish compatibility. Reassess changes to any downstream recipient, even when the configured base URL stays the same.
+
 ## Approval record to collect per route
 
 Keep commercial agreements and reviewed screenshots in restricted maintainer storage with retrieval dates, version identifiers and reviewer names. Recheck before submission and when terms, account plan, endpoints, model, retention controls, client or subprocessors change.

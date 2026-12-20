@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"fmt"
 	"image/color"
 	"os"
@@ -921,11 +922,30 @@ func loadInstalledThemeDocuments(themeDir string) []ThemeDocument {
 	return docs
 }
 
+// Honor explicitly selected symlinks, then confine the read to the resolved
+// directory. A later link change cannot redirect the read outside that root.
+func readThemeFile(path string) ([]byte, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(filepath.Base(resolved))
+}
+
 func LoadThemeFromFile(path string) (ThemeDocument, error) {
-	data, err := os.ReadFile(path)
+	data, err := readThemeFile(path)
 	if err != nil {
 		return ThemeDocument{}, err
 	}
+	return parseThemeDocument(data)
+}
+
+func parseThemeDocument(data []byte) (ThemeDocument, error) {
 	var doc ThemeDocument
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return ThemeDocument{}, fmt.Errorf("parse theme YAML: %w", err)
@@ -964,22 +984,15 @@ func validateThemeDocument(doc ThemeDocument) error {
 }
 
 func InstallThemeFile(srcPath, destDir string) (string, error) {
-	doc, err := LoadThemeFromFile(srcPath)
+	data, err := readThemeFile(srcPath)
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(srcPath)
+	doc, err := parseThemeDocument(data)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(destDir, 0o700); err != nil {
-		return "", err
-	}
-	dest := filepath.Join(destDir, doc.Name+".yaml")
-	if err := os.WriteFile(dest, data, 0o600); err != nil {
-		return "", err
-	}
-	return dest, nil
+	return writeThemeFile(destDir, doc.Name, data)
 }
 
 func SaveThemeDocument(doc ThemeDocument, destDir string) (string, error) {
@@ -992,18 +1005,42 @@ func SaveThemeDocument(doc ThemeDocument, destDir string) (string, error) {
 	if err := validateThemeDocument(doc); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(destDir, 0o700); err != nil {
-		return "", err
-	}
 	data, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", err
 	}
-	dest := filepath.Join(destDir, doc.Name+".yaml")
-	if err := os.WriteFile(dest, data, 0o600); err != nil {
+	return writeThemeFile(destDir, doc.Name, data)
+}
+
+// Replace the directory entry atomically. An older theme may have broader
+// permissions or be a link, so never truncate it in place.
+func writeThemeFile(destDir, name string, data []byte) (string, error) {
+	if err := os.MkdirAll(destDir, 0700); err != nil {
 		return "", err
 	}
-	return dest, nil
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	tmp := ".theme-" + rand.Text()
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Remove(tmp) }()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	dest := name + ".yaml"
+	if err := root.Rename(tmp, dest); err != nil {
+		return "", err
+	}
+	return filepath.Join(destDir, dest), nil
 }
 
 func applyThemeOverrides(theme *Theme, overrides map[string]config.ThemeOverride) error {

@@ -38,3 +38,24 @@ func TestLayoutFileIsPrivateAndScoped(t *testing.T) {
 		t.Fatalf("bad enum: %+v %v", loaded, err)
 	}
 }
+
+func TestLayoutRejectsOversizedAndLinkedPreferences(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile.yaml")
+	path := profile + ".layout.yaml"
+	if err := os.WriteFile(path, append([]byte("#"), make([]byte, 4096)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLayout(profile); err == nil {
+		t.Fatal("oversized preferences accepted")
+	}
+	alt := profile + "-other"
+	if err := os.WriteFile(alt, []byte("mode: compact\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(alt, profile+".alt.layout.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLayout(profile + ".alt"); err == nil {
+		t.Fatal("linked preferences accepted")
+	}
+}

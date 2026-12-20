@@ -167,7 +167,9 @@ Helpful references:
 
 ## Data And Privacy
 
-Provider credentials live in the Herald config file. Gmail OAuth stores refresh-token data and uses the Gmail API mail source for core mail operations. IMAP/App Password providers open IMAP connections, cache message metadata in SQLite, fetch body text when needed, and send outgoing messages over SMTP.
+Herald saves passwords and OAuth tokens in the operating system credential store by default. You can use [password.command](/reference/config/#external-mailbox-passwords) for a password retrieved at authentication time or use the [encrypted headless store](/security-privacy/#local-files). Keep commands free of embedded secrets. Older profiles and rollback copies can contain plaintext credentials.
+
+Gmail uses the Gmail API. Other mail accounts can use IMAP for receiving and SMTP for sending. Herald may cache message bodies and metadata in SQLite. See [disconnecting an account](/advanced/account-disconnect/) for removing local records and managing Google grants.
 
 ## Troubleshooting
 

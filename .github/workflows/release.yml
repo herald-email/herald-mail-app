@@ -116,8 +116,28 @@ jobs:
           printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | "${out_dir}/herald" mcp --demo >/tmp/herald-mcp-tools.json
           grep -q '"tools"' /tmp/herald-mcp-tools.json
 
-          tar -czf "dist/${artifact}.tar.gz" -C dist "${artifact}"
+          # Keep macOS extended attributes out of the three-binary archive.
+          COPYFILE_DISABLE=1 tar -czf "dist/${artifact}.tar.gz" -C dist "${artifact}"
           shasum -a 256 "dist/${artifact}.tar.gz" | tee "dist/${artifact}.sha256"
+
+      # This step has no client credentials. Only the hashes and build identity
+      # are retained with CI, separate from the public release assets.
+      - name: Record packaged binary and archive hashes
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          umask 077
+          python3 scripts/verification_evidence.py release \
+            "dist/herald-${GITHUB_REF_NAME}-${GOOS}-${GOARCH}.tar.gz" > "$RUNNER_TEMP/release-evidence.json"
+
+      - name: Retain release verification evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: security-release-${{ matrix.goos }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release-evidence.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v6

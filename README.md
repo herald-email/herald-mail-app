@@ -325,9 +325,10 @@ selection, then press `m` again to restore Herald's mouse capture.
 
 Stop older clients and keep a separate secure backup before upgrading. The first TUI, daemon, SSH or MCP launch upgrades the selected profile before opening mail. Herald verifies storage, saves a protected recovery record and snapshots an existing SQLite cache. [Storage protection](engineering/STORAGE_PROTECTION.md) covers moving a cache and checking a volume.
 
-For a controlled upgrade, run these commands with the same `-config` path and credential store as your clients. The first two are read-only.
+For a controlled upgrade, run these commands with the same `-config` path and credential store as your clients. The first three commands are read-only. The storage check ignores the risk override and reports any unverified categories without exposing paths.
 
 ```sh
+herald storage-check
 herald migrate --check
 herald migrate --dry-run
 herald migrate

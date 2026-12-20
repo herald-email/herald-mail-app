@@ -146,7 +146,7 @@ Theme settings stay local-first while separating quick selection from deeper edi
 | Account validation | Account settings are held in memory while Herald checks the selected mail and calendar provider access before saving or applying them. |
 | OAuth waiting | Herald shows authorization URL state, waits for callback, and lets `Esc`/`q` cancel without saving settings. |
 | OAuth cancelled or timed out | Herald shows a clear error, keeps previous settings active, and does not write token data. |
-| OAuth saved | Token data is written to config only after OAuth, selected provider validation, and final setup save succeed. |
+| OAuth saved | After validation and final save, the credential store holds the tokens and the profile holds references. |
 | AI model changed | Herald may reset embeddings so stale vectors do not mix with a new embedding model. |
 | Memories unavailable | Settings still opens; memory counts show zero or a bounded unavailable state when the store cannot be read. |
 | Offline cache reclaim pending | Herald shows the current policy, before/after byte estimate, and note that preview text, headers, and attachment metadata stay cached before it accepts `y` to proceed. |
@@ -156,7 +156,7 @@ Theme settings stay local-first while separating quick selection from deeper edi
 
 ## Data And Privacy
 
-Settings reads and writes credentials, app passwords, OAuth tokens, server hosts, SMTP settings, AI provider keys, model names, sync options, cleanup schedule, cleanup automation entrypoints, cache path values, and Herald Memories configuration. Account settings are validated before they replace the active account; failed validation leaves the previous config, backend, and SMTP client active. OAuth refresh tokens and external AI keys should be treated as credentials. Offline-cache reclaim removes only preview binary payloads that the current cache policy disallows; preview text, headers, unsubscribe data, and attachment metadata remain available.
+Settings stores account details, endpoints, credential references and sharing decisions in your private profile. Saved passwords, OAuth tokens and AI keys use the [protected credential store](/security-privacy/#local-files). Review AI destinations, background processing and MCP permissions separately. Withdraw a permission and save to stop future requests. Account settings are validated before they replace the active account; failed validation leaves the previous config, backend, and SMTP client active. OAuth refresh tokens and external AI keys should be treated as credentials. Offline-cache reclaim removes only preview binary payloads that the current cache policy disallows; preview text, headers, unsubscribe data, and attachment metadata remain available.
 
 ## Troubleshooting
 

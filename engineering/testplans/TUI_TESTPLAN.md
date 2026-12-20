@@ -3134,6 +3134,13 @@ Use two sessions and a synthetic profile. Confirm that access stays within the r
 - [ ] Enable MCP actions with a private synthetic reviewer. Check denial, one successful approved operation and revocation while waiting.
 - [ ] Use the same profile for the daemon, SSH and MCP. Confirm unauthenticated status, events and writes fail and approved clients work over the private socket.
 
+## TC-SEC-STORAGE — Read-only deployment check
+
+Use a disposable profile and simulated volume results. Verify deployment coverage independently from the permission to accept unverified storage during normal launch.
+
+- [x] Run `herald storage-check -config profile.yaml` and verify protected, mixed and unknown destinations yield exit codes 0, 1 and 1. Confirm the normal risk exception cannot turn a failing check into a pass.
+- [x] Check generated and explicit SQLite destinations including sidecars, memory, daemon credentials, temporary storage and logs. Verify profile bytes and directory contents stay unchanged, with no credential commands or private values in output.
+
 ## TC-SEC-MIG — First launch and profile recovery
 
 Use synthetic profiles from older releases, temporary credential storage and a local mail fixture. Validate that the first real startup can finish an upgrade without silently expanding access.

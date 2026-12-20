@@ -207,3 +207,37 @@ func BenchmarkTransformGloom(b *testing.B) {
 		}
 	}
 }
+
+// Compare decoded pixels so PNG compression changes don't affect the fixture.
+// The ramp crosses transparent, translucent and opaque pixels and tracking bands.
+func TestTransformSeededPixels(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 37, 178))
+	for y := range src.Bounds().Dy() {
+		for x := range src.Bounds().Dx() {
+			src.SetNRGBA(x, y, color.NRGBA{
+				R: byte((255 - x*7) & 255), G: byte((x*11 + y) & 255), B: byte(y * 13 & 255), A: byte((x + y*37) & 255),
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	for style, want := range map[Style]uint32{
+		Amber: 0xe3b2149e, BurntAmber: 0xff30679b, VaultGreen: 0x2180ac2e,
+		DarkOlive: 0x9805a1d2, Gloom: 0x06133a54,
+		OldColorTV: 0xaca8a526, WornVHS: 0x6735436b, HauntedBroadcast: 0xf6e1dca9,
+	} {
+		out, err := Transform(buf.Bytes(), style)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := png.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := crc32.ChecksumIEEE(decoded.(*image.NRGBA).Pix); got != want {
+			t.Errorf("%s pixels changed: got %#08x, want %#08x", style, got, want)
+		}
+	}
+}
