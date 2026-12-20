@@ -382,10 +382,17 @@ func (d *DemoBackend) GetEmailByID(messageID string) (*models.EmailData, error) 
 }
 
 func (d *DemoBackend) GetEmailByRef(ref models.MessageRef) (*models.EmailData, error) {
+	// A citation can name the account and message without knowing the folder.
+	// Do not turn that omission into an exact match for a synthetic local ID.
+	partial := ref.MessageID != "" && ref.Folder == "" && ref.LocalID == ""
 	ref = ref.WithDefaults()
+	if partial {
+		ref.LocalID = ""
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	var match *models.EmailData
 	for _, email := range d.emails {
 		if d.deletedIDs[email.MessageID] {
 			continue
@@ -409,9 +416,15 @@ func (d *DemoBackend) GetEmailByRef(ref models.MessageRef) (*models.EmailData, e
 		if ref.UID != 0 && emailRef.UID != ref.UID {
 			continue
 		}
-		return email, nil
+		if !partial {
+			return email, nil
+		}
+		if match != nil {
+			return nil, nil // The same Message-ID may occur in multiple folders.
+		}
+		match = email
 	}
-	return nil, nil
+	return match, nil
 }
 
 // FetchEmailBody returns a synthetic email body.
@@ -1058,7 +1071,7 @@ func (d *DemoBackend) SearchMemories(ctx context.Context, query memory.Query) ([
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	memories := seedDemoMemories()
+	memories := d.seedDemoMemories()
 	out := make([]memory.Memory, 0, len(memories))
 	for _, mem := range memories {
 		if memory.MemoryMatches(mem, query) {
@@ -1080,7 +1093,7 @@ func (d *DemoBackend) ExploreMemories(ctx context.Context, query memory.ExploreQ
 		query.Now = time.Now()
 	}
 	query.Settings = memory.DefaultSettings()
-	return memory.BuildExploreResult(seedDemoMemories(), query), nil
+	return memory.BuildExploreResult(d.seedDemoMemories(), query), nil
 }
 
 func (d *DemoBackend) BuildReplyMemoryContext(ctx context.Context, query memory.ReplyPrepQuery) (memory.ReplyPrep, error) {
@@ -1133,7 +1146,32 @@ func mergeDemoMemoryMatches(primary, secondary []memory.Memory, limit int) []mem
 	return out
 }
 
-func seedDemoMemories() []memory.Memory {
+// Memory activity is relative to today, but the cited message has a
+// fixed date and belongs to the mailbox that supplied this memory.
+func (d *DemoBackend) demoAssessmentEvidence() memory.Evidence {
+	evidence := memory.Evidence{
+		SourceType: memory.SourceEmail,
+		MessageID:  "demo-example-thread-with-cobalt-works@demo.local",
+		Folder:     "INBOX",
+		Snippet:    "For next steps, we'd like to invite you to complete our technical assessment. Rae will reach out separately with a scheduling link and more details on what to expect.",
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, email := range d.emails {
+		if email.MessageID == evidence.MessageID {
+			ref := email.MessageRef()
+			evidence.SourceID = string(ref.SourceID)
+			evidence.AccountID = string(ref.AccountID)
+			evidence.LocalID = ref.LocalID
+			evidence.Folder = ref.Folder
+			evidence.Date = email.Date
+			break
+		}
+	}
+	return evidence
+}
+
+func (d *DemoBackend) seedDemoMemories() []memory.Memory {
 	now := time.Now().Add(-2 * time.Hour)
 	return []memory.Memory{
 		memory.PrepareMemoryForAppend(memory.Memory{
@@ -1183,10 +1221,10 @@ func seedDemoMemories() []memory.Memory {
 		memory.PrepareMemoryForAppend(memory.Memory{
 			ID:             "demo-memory-cobalt-open-loop",
 			Kind:           memory.KindOpenQuestion,
-			Claim:          "Alex is interviewing for a Senior Engineer role. Strong backend experience in Go and Postgres. Interview loop scheduled for next week.",
-			Summary:        "Cobalt Works is waiting on interview availability for Alex Morgan.",
+			Claim:          "Mina invited Rowan to complete a technical assessment. Rae will send the scheduling link and details separately.",
+			Summary:        "Rowan is waiting for Rae's assessment scheduling link.",
 			Topic:          "Senior engineer interview",
-			People:         []string{"Alex Morgan (candidate)", "Mina Park <mina@cobalt-works.example>", "mina@cobalt-works.example"},
+			People:         []string{"Rowan Finch (candidate)", "Rae Stone <rae@cobalt-works.example>", "Mina Park <mina@cobalt-works.example>", "mina@cobalt-works.example"},
 			Company:        "Cobalt Works",
 			Domain:         "cobalt-works.example",
 			Status:         memory.StatusWaiting,
@@ -1194,30 +1232,29 @@ func seedDemoMemories() []memory.Memory {
 			LastActivityAt: now.Add(30 * time.Minute),
 			ObsidianTarget: "Job search/active/Cobalt Works/Memory.md",
 			Tags:           []string{"#herald/memory"},
-			Evidence: []memory.Evidence{{
-				SourceType: memory.SourceEmail,
-				MessageID:  "demo-example-thread-with-cobalt-works@demo.local",
-				Folder:     "INBOX",
-				Date:       now.Add(30 * time.Minute),
-				Snippet:    "Does the interview schedule still work for Alex next week?",
-			}, {
-				SourceType: memory.SourceSentEmail,
-				MessageID:  "demo-cobalt-interview-availability-sent",
-				Folder:     "Sent",
-				Date:       now.Add(23 * time.Minute),
-				Snippet:    "I can confirm the backend interview window for next week.",
-			}, {
-				SourceType: memory.SourceAttachment,
-				ID:         "Alex_Morgan_Resume.pdf",
-				Folder:     "INBOX",
-				Date:       now.Add(20 * time.Minute),
-				Snippet:    "Candidate resume attached with Go, Postgres, Kafka, and AWS experience.",
-			}, {
-				SourceType: memory.SourceObsidian,
-				Path:       "Job search/active/Cobalt Works/Memory.md",
-				Date:       now.Add(15 * time.Minute),
-				Snippet:    "Track Cobalt Works interview state and next-loop prep.",
-			}},
+			Evidence: []memory.Evidence{
+				d.demoAssessmentEvidence(),
+				{
+					SourceType: memory.SourceSentEmail,
+					MessageID:  "demo-cobalt-interview-availability-sent",
+					Folder:     "Sent",
+					Date:       now.Add(23 * time.Minute),
+					Snippet:    "I'll watch for the assessment link from Rae.",
+				},
+				{
+					SourceType: memory.SourceAttachment,
+					ID:         "Rowan_Finch_Resume.pdf",
+					Folder:     "INBOX",
+					Date:       now.Add(20 * time.Minute),
+					Snippet:    "Candidate resume attached with Go, Postgres, Kafka, and AWS experience.",
+				},
+				{
+					SourceType: memory.SourceObsidian,
+					Path:       "Job search/active/Cobalt Works/Memory.md",
+					Date:       now.Add(15 * time.Minute),
+					Snippet:    "Track the Cobalt Works assessment and follow up if the link does not arrive.",
+				},
+			},
 		}, now),
 		memory.PrepareMemoryForAppend(memory.Memory{
 			ID:             "demo-memory-cobalt-low-confidence-review",

@@ -704,14 +704,19 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 		hints = timelineHints
 	} else if m.activeTab == tabCompose {
 		if m.composeAIReviewActive() {
-			hints = joinHintSegments(m.modifierHelpHint(), "tab: original/suggestion", "ctrl+enter: accept", "esc: discard", "ctrl+z: undo", "ctrl+alt+c/b: CC/BCC")
+			if m.composeAIShowOriginal {
+				return joinHintSegments(m.modifierHelpHint(), "Tab: edit suggestion", "Esc: discard")
+			}
+			hints = joinHintSegments(m.modifierHelpHint(), "ctrl+l: accept", "ctrl+enter: accept", "esc: discard", "tab: original/suggestion", "ctrl+alt+c/b: CC/BCC")
+		} else if m.composeAIJustAccepted {
+			return joinHintSegments("Accepted", "Ctrl+Z: Undo", "Ctrl+S: send", "Esc: back")
 		} else if m.usesDefaultKeyboardProfile() && !m.composeAIFocusOwnsHints() {
 			hints = joinHintSegments("Ctrl+Enter: send", "Ctrl+S: send fallback", "Ctrl+A: attach", "Ctrl+P: preview", "Esc: back")
 		} else if m.composeAIPanel {
 			if m.classifier == nil {
 				hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "ctrl+alt+c/b: CC/BCC", "ctrl+x: editor", "ctrl+s: send", "ctrl+p: preview", "AI disabled", "esc: back", "ctrl+c: quit")
 			} else {
-				hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "ctrl+alt+c/b: CC/BCC", "ctrl+x: editor", "ctrl+k: AI prompt", "ctrl+t: translate", "ctrl+y: style", "ctrl+f: fix", "ctrl+n/e: length", "ctrl+z: undo", "esc: AI/back")
+				hints = joinHintSegments(m.primaryTabShortcutHint(), "tab: next field", "ctrl+alt+c/b: CC/BCC", "ctrl+x: editor", "ctrl+k: AI prompt", "ctrl+t: translate", "ctrl+y: style", "ctrl+f: fix", "ctrl+n/e: length", "ctrl+z: "+m.composeAIHistoryLabel(), "esc: AI/back")
 			}
 		} else {
 			if m.usesDefaultKeyboardProfile() {
@@ -802,9 +807,9 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 			if len(m.memories.hideHistory) > 0 {
 				undo = m.commandHint("memories", CommandMemoryRestore, "undo hide")
 			}
-			enter := "Enter: source"
+			enter := m.commandHelpKey("memories", CommandSourceOpen) + ": " + m.memorySourceAction()
 			if m.memories.sourceOpen {
-				enter = "Esc: close source"
+				enter = joinHintSegments(enter, "Esc: close source")
 			}
 			hints = joinHintSegments(enter, undo, m.commandHint("memories", CommandHelpSearch, "search"), "←/→ or tab/shift+tab: panels", "o: show note path", "x: hide this session", "r: refresh")
 		}
@@ -839,10 +844,15 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 				backLabel = m.commandHint("calendar", CommandBrowseBack, "week")
 			} else if m.calendarView == calendarViewThreeDay {
 				backLabel = m.commandHint("calendar", CommandBrowseBack, "3-day")
-			} else if m.calendarView == calendarViewSearch {
+			} else if m.calendarView == calendarViewSearch || m.calendarView == calendarViewCrossSearch {
 				backLabel = m.commandHint("calendar", CommandBrowseBack, "search")
 			}
-			hints = joinHintSegments(m.primaryTabShortcutHint(), settingsHint, m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseEdit, "edit"), m.calendarMutationHint(CommandBrowseDelete, "delete"), backLabel, m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
+			hints = joinHintSegments(
+				m.commandHelpPair("calendar", CommandPaneUp, CommandPaneDown)+": scroll",
+				m.commandHelpPair("calendar", CommandCalendarPageUp, CommandCalendarPageDown)+": page",
+				m.commandHelpPair("calendar", CommandCalendarDetailHome, CommandCalendarDetailEnd)+": jump",
+				backLabel, m.calendarCreateHint(), m.calendarMutationHint(CommandBrowseEdit, "edit"), m.calendarMutationHint(CommandBrowseDelete, "delete"),
+				m.primaryTabShortcutHint(), settingsHint, m.commandHint("calendar", CommandAppRefresh, "refresh"), m.commandHint(keyboardScopeGlobal, CommandAppQuit, "quit"))
 		} else if m.calendarView == calendarViewSearch {
 			query := strings.TrimSpace(m.calendarSearchQuery)
 			if query == "" {

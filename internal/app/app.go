@@ -554,6 +554,7 @@ type ContactSuggestionsMsg struct {
 
 // AIAssistMsg carries the result of an AI body-rewrite request.
 type AIAssistMsg struct {
+	Session  uint64
 	Result   string
 	Original string
 	Err      error
@@ -808,6 +809,8 @@ type Model struct {
 	chatTools        string
 	chatCitations    []string
 	chatSourceView   *chatSourceView
+	chatSourceID     models.SourceID
+	citation         *citationReader
 	chatWrappedWidth int // width at which chatWrappedLines was built
 	chatScrollOffset int // transcript lines hidden below the viewport; 0 = bottom
 	chatGeneration   int // increments on reset so stale responses cannot repopulate chat
@@ -873,8 +876,11 @@ type Model struct {
 	composeAIMenu          string            // open command-bar dropdown: translate/style
 	composeAIStyle         string            // selected style dropdown option
 	composeAITranslate     string            // selected translation language
-	composeAIUndoBody      string            // exact body before a rewrite or Radar insertion
-	composeAIUndoAvailable bool              // the previous draft can be empty
+	composeAIUndoBody      string            // other side of the last AI or Radar edit
+	composeAIEditBody      string            // current side, excluding later typing
+	composeAIUndoAvailable bool              // either side can be empty
+	composeAIRedo          bool              // Ctrl+Z now reapplies the edit
+	composeAIJustAccepted  bool              // repeated acceptance must never send
 	composeAISubjectHint   string            // pending subject suggestion ("" = none)
 	replyContextEmail      *models.EmailData // set when reply is initiated; nil for new emails
 	attachmentPathInput    textinput.Model
@@ -1106,6 +1112,7 @@ type Model struct {
 	calendarThreeDayStart       time.Time
 	calendarNow                 time.Time
 	calendarDetailOpen          bool
+	calendarDetailPosition      calendarDetailPosition
 	calendarDetailLoading       bool
 	calendarDetail              *models.CalendarEvent
 	calendarMeetingPrepOpen     bool
@@ -2162,7 +2169,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if m.chatResize == chatHiddenByResize {
+	// Scrolling a source over a hidden Chat drawer is still a Chat action.
+	if m.chatResize == chatHiddenByResize && m.citation == nil {
 		m.noteHiddenChatInteraction(msg)
 	}
 	if _, ok := msg.(transientStatusTickMsg); ok {
@@ -2623,6 +2631,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
+	case citationLoadedMsg:
+		if m.citation == msg.reader {
+			m.citation.loading = false
+			m.citation.content = msg.content
+			m.citation.lines = nil
+			m.citation.offset = 0
+		}
+		return m, nil
 	case tea.PasteMsg:
 		if dialog := m.topDialog(); dialog != dialogNone {
 			if dialog == dialogHelp {
@@ -2964,6 +2980,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case CalendarEventDetailMsg:
+		// Esc may already have returned to the same selected search result.
+		if !m.calendarDetailOpen {
+			return m, nil
+		}
 		if selected := m.selectedCalendarEvent(); selected == nil || selected.Ref.WithDefaults().LocalID != msg.Ref.WithDefaults().LocalID {
 			return m, nil
 		}
@@ -3399,6 +3419,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case AIAssistMsg:
+		if msg.Session != m.composeSession {
+			return m, nil
+		}
 		m.composeAILoading = false
 		if msg.Err != nil {
 			if status, ok := composeAIStatusForRewriteError(msg.Err); ok {
@@ -3979,6 +4002,8 @@ func (m *Model) View() tea.View {
 		return m.buildView(m.renderAccountSwitcherOverlayView())
 	case dialogProblem:
 		return m.buildView(m.renderProblemReportOverlayView())
+	case dialogCitation:
+		return m.buildView(m.renderCitation())
 	case dialogPrint:
 		return m.buildView(m.renderPreviewPrintChooserView())
 	}

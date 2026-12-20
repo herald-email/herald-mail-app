@@ -3209,3 +3209,11 @@ Use disposable demo messages and two virtual accounts. Interrupt each workflow a
 - [x] Compare message and row totals in grouped search. Select a two-message thread plus a message from a second account. Check the per-account counts before bulk actions, the one-message label rule, the cross-account Move block, cancellation, and what happens to the selection on clearing or leaving the mailbox.
 - [x] Type in Chat on Timeline and Memories. Twice shrink from 120×40 to 80×24 and 50×15 and grow back, with and without navigation while narrow. Verify that edits affect the draft on automatic return and that deliberate navigation requires a visible resume action. Read the entire sharing notice at 87×18.
 - [x] In Contacts open a recent message and the print chooser at 120×40, 80×24 and 80×18. Open Help, search for print, type digits and press Enter. Confirm no job starts. Back out through the visible layers to the original reader with the remote image choice intact. Verify explicit print intent with a fake printer.
+
+## TC-UI-Evidence — Inspect long events, verify sources and recover edits
+
+Use synthetic calendar events, mail and Chat references. Preserve the original selection through resizing, viewing evidence and reversing an edit. Check both ordinary terminal input and extended keys without sending mail.
+
+- [x] Open Design Review from Calendar search (fixed Sunday fixture and the long demo event) at 80×18, 80×24, 120×40, 220×24 and 220×50. Reach the attachment and last note with paging and Home/End. Check time zones, conflict text, Help and position through two guard cycles. Esc returns to the selected search hit.
+- [x] From Memories and Chat, open a known citation and return to the same claim and evidence index. Verify account and message identity, missing or ambiguous sources, wrong-link reporting, a long excerpt at 80×18 and cancellation. Compare demo evidence with the actual mail.
+- [x] Review an AI suggestion with numbers and Tab comparison. Check Help and the visible Accept command. Try a plain terminal alternative and encoded Ctrl+Enter. Verify one acceptance and no delivery. After adding a sentence, Undo and Redo must preserve it or present an explicit reversible choice. Check a second draft and Radar insertion.

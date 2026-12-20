@@ -782,6 +782,9 @@ func isConnectionErrorStr(s string) bool {
 
 // cleanup cleans up resources
 func (m *Model) cleanup() {
+	if m.citation != nil {
+		m.citation.cancel()
+	}
 	m.cancelUnsubscribe()
 	m.cancelBackgroundWork()
 	if m.imagePreviewLinks != nil {

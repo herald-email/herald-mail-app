@@ -234,7 +234,8 @@ func (m *Model) composeOptionalRecipientHintVisible() bool {
 }
 
 func (m *Model) composeAIReviewActive() bool {
-	return m.composeAIPanel && strings.TrimSpace(m.composeAIResponse.Value()) != ""
+	// Emptying the suggestion must not silently change Ctrl+Enter into Send.
+	return m.composeAIPanel && (m.composeAIResponse.Focused() || m.composeAIShowOriginal || m.composeAIResponse.Value() != "")
 }
 
 func (m *Model) composeAIReviewExtraRows() int {
@@ -286,7 +287,10 @@ func (m *Model) resetComposeAIBar() {
 	m.composeAIStyle = ""
 	m.composeAITranslate = ""
 	m.composeAIUndoBody = ""
+	m.composeAIEditBody = ""
 	m.composeAIUndoAvailable = false
+	m.composeAIRedo = false
+	m.composeAIJustAccepted = false
 	m.composeAIOriginal = ""
 	m.composeAIShowOriginal = false
 	m.composeAIDiff = ""
@@ -304,7 +308,24 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleAttachmentPathKey(msg)
 	}
 
-	switch shortcutKey(msg) {
+	key := shortcutKey(msg)
+	if key == "ctrl+l" || key == "ctrl+enter" {
+		if m.composeAIReviewActive() {
+			if !m.composeAIShowOriginal && m.composeAIResponse.Focused() {
+				m.acceptComposeAIResponse()
+			}
+			return m, nil
+		}
+		// Ctrl+L is review-only. A second extended Accept can arrive after the
+		// editor has closed, before any other intentional draft interaction.
+		if key == "ctrl+l" || m.composeAIJustAccepted {
+			return m, nil
+		}
+	} else {
+		m.composeAIJustAccepted = false
+	}
+
+	switch key {
 	case "ctrl+alt+c":
 		m.composeCCExpanded = true
 		m.composeAIInput.Blur()
@@ -360,9 +381,6 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "esc":
 			m.dismissComposeAIReview()
-			return m, nil
-		case "ctrl+enter":
-			m.acceptComposeAIResponse()
 			return m, nil
 		}
 		if m.composeAIShowOriginal {
@@ -568,6 +586,9 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleComposeAIKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	key := shortcutKey(msg)
+	if m.composeAIReviewActive() && (key == "ctrl+s" || key == "ctrl+z") {
+		return m, nil, true
+	}
 	switch key {
 	case "ctrl+k":
 		if m.classifier == nil {
@@ -611,10 +632,6 @@ func (m *Model) handleComposeAIKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, boo
 			model, cmd := m.startComposeAIAction(action)
 			return model, cmd, true
 		}
-	case "ctrl+enter":
-		if m.acceptComposeAIResponse() {
-			return m, nil, true
-		}
 	}
 
 	if m.composeAIMenu != "" {
@@ -634,7 +651,7 @@ func (m *Model) handleComposeAIKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, boo
 		return m, nil, true
 	}
 
-	if !m.composeAIInput.Focused() && !m.composeAIResponse.Focused() {
+	if !m.composeAIReviewActive() && !m.composeAIInput.Focused() && !m.composeAIResponse.Focused() {
 		switch key {
 		case "ctrl+u":
 			m.undoComposeAIRewrite()
@@ -710,11 +727,11 @@ func (m *Model) startComposeAIAction(action composeAIAction) (tea.Model, tea.Cmd
 }
 
 func (m *Model) acceptComposeAIResponse() bool {
-	if !m.composeAIPanel || m.composeAIResponse.Value() == "" {
+	if !m.composeAIPanel || m.composeAIShowOriginal || strings.TrimSpace(m.composeAIResponse.Value()) == "" {
 		return false
 	}
-	m.rememberComposeAIEdit()
-	m.composeBody.SetValue(m.composeAIResponse.Value())
+	m.applyComposeAIEdit(m.composeAIResponse.Value())
+	m.composeAIJustAccepted = true
 	m.composeAIPanel = true
 	m.composeAIMenu = ""
 	m.composeAIDiff = ""
@@ -753,9 +770,19 @@ func (m *Model) dismissComposeAIReview() {
 	m.refreshComposeLayout()
 }
 
-func (m *Model) rememberComposeAIEdit() {
+func (m *Model) applyComposeAIEdit(body string) {
 	m.composeAIUndoBody = m.composeBody.Value()
+	m.composeBody.SetValue(body)
+	m.composeAIEditBody = m.composeBody.Value()
 	m.composeAIUndoAvailable = true
+	m.composeAIRedo = false
+}
+
+func (m *Model) composeAIHistoryLabel() string {
+	if m.composeAIRedo {
+		return "Redo"
+	}
+	return "Undo"
 }
 
 func (m *Model) undoComposeAIRewrite() *Model {
@@ -763,10 +790,29 @@ func (m *Model) undoComposeAIRewrite() *Model {
 		m.composeStatus = "Nothing to undo"
 		return m
 	}
-	current := m.composeBody.Value()
-	m.composeBody.SetValue(m.composeAIUndoBody)
-	m.composeAIUndoBody = current
-	m.composeStatus = "AI edit undone"
+	// Only replace the exact text applied by the last operation. Leave later
+	// typing intact in both directions and never guess at an edited span.
+	suffix, ok := strings.CutPrefix(m.composeBody.Value(), m.composeAIEditBody)
+	if !ok {
+		m.composeStatus = m.composeAIHistoryLabel() + " skipped · draft changed inside the edit"
+		m.refreshComposeLayout()
+		return m
+	}
+	next := m.composeAIUndoBody + suffix
+	editor := m.composeBody
+	editor.SetValue(next)
+	if editor.Value() != next {
+		m.composeStatus = m.composeAIHistoryLabel() + " skipped · result exceeds the editor limit"
+		m.refreshComposeLayout()
+		return m
+	}
+	m.composeBody = editor
+	m.composeAIUndoBody, m.composeAIEditBody = m.composeAIEditBody, m.composeAIUndoBody
+	m.composeAIRedo = !m.composeAIRedo
+	m.composeStatus = "AI edit undone · Ctrl+Z to Redo"
+	if !m.composeAIRedo {
+		m.composeStatus = "AI edit redone · Ctrl+Z to Undo"
+	}
 	m.composeField = composeFieldBody
 	m.composeBody.Focus()
 	m.composeAIInput.Blur()
@@ -2741,6 +2787,7 @@ func composeAIStatusForRewriteError(err error) (string, bool) {
 // If m.composeAIThread is true and m.replyContextEmail is non-nil, the
 // original email's sender and subject are included as context.
 func (m *Model) aiAssistCmd(instruction string) tea.Cmd {
+	session := m.composeSession
 	classifier := m.classifier
 	draft := m.composeBody.Value()
 	threadCtx := m.composeAIThread
@@ -2748,10 +2795,10 @@ func (m *Model) aiAssistCmd(instruction string) tea.Cmd {
 
 	return func() tea.Msg {
 		if classifier == nil {
-			return AIAssistMsg{Err: fmt.Errorf("no AI backend configured")}
+			return AIAssistMsg{Session: session, Err: fmt.Errorf("no AI backend configured")}
 		}
 		if strings.TrimSpace(draft) == "" {
-			return AIAssistMsg{Err: fmt.Errorf("draft is empty")}
+			return AIAssistMsg{Session: session, Err: fmt.Errorf("draft is empty")}
 		}
 
 		var contextParts []string
@@ -2786,17 +2833,17 @@ func (m *Model) aiAssistCmd(instruction string) tea.Cmd {
 		}
 		result, err := classifier.Chat(messages)
 		if err != nil {
-			return AIAssistMsg{Err: err}
+			return AIAssistMsg{Session: session, Err: err}
 		}
 		rewrite, err := parseComposeAIRewriteResponse(result)
 		if err != nil {
-			return AIAssistMsg{Err: err}
+			return AIAssistMsg{Session: session, Err: err}
 		}
 		rewrite = cleanComposeAISuggestion(rewrite, draft)
 		if err := validateComposeAIRewrite(instruction, draft, rewrite); err != nil {
-			return AIAssistMsg{Err: err}
+			return AIAssistMsg{Session: session, Err: err}
 		}
-		return AIAssistMsg{Result: rewrite, Original: draft}
+		return AIAssistMsg{Session: session, Result: rewrite, Original: draft}
 	}
 }
 
@@ -2866,11 +2913,15 @@ func (m *Model) renderComposeAIBar(width int) string {
 
 	translateLabel := composeAIToolbarTranslateLabel(m.composeAITranslate)
 	styleLabel := composeAIToolbarStyleLabel(m.composeAIStyle)
-	undoLabel := "[Undo: ctrl+z]"
+	undoLabel, shortUndo := "", ""
+	if !m.composeAIReviewActive() {
+		undoLabel = "[" + m.composeAIHistoryLabel() + ": ctrl+z] "
+		shortUndo = "Ctrl+Z: " + m.composeAIHistoryLabel()
+	}
 	prefixes := []string{
-		fmt.Sprintf("%s %s [Fix: ctrl+f] [Shorten: ctrl+n] [Expand: ctrl+e] %s Ask: ctrl+k ", translateLabel, styleLabel, undoLabel),
-		fmt.Sprintf("%s %s [Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %s Ask: ctrl+k ", translateLabel, styleLabel, undoLabel),
-		fmt.Sprintf("%s %s [Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %s Ask: ctrl+k ", composeAIShortToolbarTranslateLabel(m.composeAITranslate), composeAIShortToolbarStyleLabel(m.composeAIStyle), undoLabel),
+		fmt.Sprintf("%s %s [Fix: ctrl+f] [Shorten: ctrl+n] [Expand: ctrl+e] %sAsk: ctrl+k ", translateLabel, styleLabel, undoLabel),
+		fmt.Sprintf("%s %s [Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %sAsk: ctrl+k ", translateLabel, styleLabel, undoLabel),
+		fmt.Sprintf("%s %s [Fix: ctrl+f] [Short: ctrl+n] [Exp: ctrl+e] %sAsk: ctrl+k ", composeAIShortToolbarTranslateLabel(m.composeAITranslate), composeAIShortToolbarStyleLabel(m.composeAIStyle), undoLabel),
 	}
 	prefix := ""
 	for _, candidate := range prefixes {
@@ -2886,7 +2937,10 @@ func (m *Model) renderComposeAIBar(width int) string {
 	case m.composeAILoading:
 		line = "Assist  Thinking..."
 	case prefix == "" && !m.composeAIInput.Focused():
-		for _, hint := range []string{"Ctrl+F: Fix", "Ctrl+N/E: Shorten/expand", "Ctrl+Z: Undo", "Ctrl+T: Translate", "Ctrl+Y: Style"} {
+		for _, hint := range []string{"Ctrl+F: Fix", "Ctrl+N/E: Shorten/expand", shortUndo, "Ctrl+T: Translate", "Ctrl+Y: Style"} {
+			if hint == "" {
+				continue
+			}
 			if ansi.StringWidth(line)+2+ansi.StringWidth(hint) <= width {
 				line += "  " + hint
 			}
@@ -3184,11 +3238,14 @@ func (m *Model) composeAIChangeRows(width int) []string {
 }
 
 func (m *Model) renderComposeAIActionRow(width int) string {
+	if m.composeAIShowOriginal {
+		return m.theme.Compose.AILabel.Style().Render("Tab to edit suggestion  │  Discard esc")
+	}
 	segments := []string{
-		m.theme.Compose.AILabel.Style().Render("Accept ctrl+enter"),
+		m.theme.Compose.AILabel.Style().Render("Accept ctrl+enter or ctrl+l"),
 		m.theme.Compose.AIDim.Style().Render("Discard esc"),
 		m.theme.Compose.AIDim.Style().Render("Edit in place"),
-		m.theme.Compose.AIDim.Style().Render("Undo ctrl+z"),
+		m.theme.Compose.AIDim.Style().Render("Then Undo ctrl+z"),
 		m.theme.Compose.AIDim.Style().Render("Tab original/suggestion"),
 	}
 	// Keep the two decision keys together. Secondary hints are also

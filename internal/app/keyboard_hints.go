@@ -28,6 +28,16 @@ func (m *Model) commandHint(scope, command, desc string) string {
 	return fmt.Sprintf("%s: %s", displayShortcutKey(key, keyDisplayHint), desc)
 }
 
+func (m *Model) commandHelpPair(scope, first, second string) string {
+	var keys []string
+	for _, command := range []string{first, second} {
+		if key := m.commandHelpKey(scope, command); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return strings.Join(keys, "/")
+}
+
 func (m *Model) commandHelpEntry(scope, command, desc string) shortcutHelpEntry {
 	return shortcutHelpEntry{
 		Key:  displayShortcutKey(m.commandKey(scope, command), keyDisplayHelp),
@@ -244,6 +254,10 @@ func displayHelpKeyPart(part string) string {
 		return "Del"
 	case "shift":
 		return "Shift"
+	case "home":
+		return "Home"
+	case "end":
+		return "End"
 	case "pgup":
 		return "PgUp"
 	case "pgdown":

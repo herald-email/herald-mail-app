@@ -73,8 +73,13 @@ const (
 	CommandAccountSwitcher   = "account.switcher"
 	CommandAccountSignIn     = "account.sign_in"
 
-	CommandMemoryRestore = "memory.restore"
-	CommandSidebarToggle = "sidebar.toggle"
+	CommandMemoryRestore  = "memory.restore"
+	CommandSourceOpen     = "source.open"
+	CommandSourcePageUp   = "source.page_up"
+	CommandSourcePageDown = "source.page_down"
+	CommandSourceHome     = "source.home"
+	CommandSourceEnd      = "source.end"
+	CommandSidebarToggle  = "sidebar.toggle"
 
 	CommandTimelineGroupCycle = "timeline.group_cycle"
 	CommandTimelineSortCycle  = "timeline.sort_cycle"
@@ -85,6 +90,10 @@ const (
 	CommandContactsActivate          = "contacts.activate"
 	CommandDraftResume               = "draft.resume"
 	CommandCalendarToday             = "calendar.today"
+	CommandCalendarPageUp            = "calendar.page_up"
+	CommandCalendarPageDown          = "calendar.page_down"
+	CommandCalendarDetailHome        = "calendar.detail_home"
+	CommandCalendarDetailEnd         = "calendar.detail_end"
 	CommandPreviewMemoryToggle       = "preview.memory_toggle"
 
 	CommandFieldInsert        = "field.insert"
@@ -115,15 +124,20 @@ type customKeymapFile struct {
 }
 
 var commandCatalog = map[string]struct{}{
-	CommandBrowseBack:    {},
-	CommandAppQuit:       {},
-	CommandAppRefresh:    {},
-	CommandAppSettings:   {},
-	CommandTabTimeline:   {},
-	CommandTabContacts:   {},
-	CommandTabCalendar:   {},
-	CommandTabMemories:   {},
-	CommandMemoryRestore: {},
+	CommandBrowseBack:     {},
+	CommandAppQuit:        {},
+	CommandAppRefresh:     {},
+	CommandAppSettings:    {},
+	CommandTabTimeline:    {},
+	CommandTabContacts:    {},
+	CommandTabCalendar:    {},
+	CommandTabMemories:    {},
+	CommandMemoryRestore:  {},
+	CommandSourceOpen:     {},
+	CommandSourcePageUp:   {},
+	CommandSourcePageDown: {},
+	CommandSourceHome:     {},
+	CommandSourceEnd:      {},
 
 	CommandPaneLeft:  {},
 	CommandPaneRight: {},
@@ -167,6 +181,10 @@ var commandCatalog = map[string]struct{}{
 	CommandPreviewPrint:              {},
 	CommandPreviewMemoryToggle:       {},
 	CommandCalendarToday:             {},
+	CommandCalendarPageUp:            {},
+	CommandCalendarPageDown:          {},
+	CommandCalendarDetailHome:        {},
+	CommandCalendarDetailEnd:         {},
 	CommandTimelineActivate:          {},
 	CommandContactsActivate:          {},
 	CommandDraftResume:               {},
@@ -423,6 +441,12 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add("timeline", keyboardModeNormal, "p", CommandPreviewPrint)
 	add("timeline", keyboardModeNormal, "alt+m", CommandPreviewMemoryToggle)
 	add("calendar", keyboardModeNormal, "alt+t", CommandCalendarToday)
+	add("calendar", keyboardModeNormal, "pgup", CommandCalendarPageUp)
+	add("calendar", keyboardModeNormal, "pgdown", CommandCalendarPageDown)
+	add("calendar", keyboardModeNormal, "ctrl+u", CommandCalendarPageUp)
+	add("calendar", keyboardModeNormal, "ctrl+d", CommandCalendarPageDown)
+	add("calendar", keyboardModeNormal, "home", CommandCalendarDetailHome)
+	add("calendar", keyboardModeNormal, "end", CommandCalendarDetailEnd)
 	add("timeline", keyboardModeNormal, "esc", CommandBrowseBack)
 	add("calendar", keyboardModeNormal, "esc", CommandBrowseBack)
 	add("calendar", keyboardModeNormal, "n", CommandBrowseNew)
@@ -451,6 +475,17 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add("contacts", keyboardModeNormal, "enter", CommandContactsActivate)
 	add("contacts", keyboardModeNormal, "esc", CommandBrowseBack)
 	add("memories", keyboardModeNormal, "u", CommandMemoryRestore)
+	add("memories", keyboardModeNormal, "enter", CommandSourceOpen)
+	add("sources", keyboardModeNormal, "up", CommandPaneUp)
+	add("sources", keyboardModeNormal, "down", CommandPaneDown)
+	add("sources", keyboardModeNormal, "k", CommandPaneUp)
+	add("sources", keyboardModeNormal, "j", CommandPaneDown)
+	add("sources", keyboardModeNormal, "esc", CommandBrowseBack)
+	add("sources", keyboardModeNormal, "enter", CommandSourceOpen)
+	add("sources", keyboardModeNormal, "pgup", CommandSourcePageUp)
+	add("sources", keyboardModeNormal, "pgdown", CommandSourcePageDown)
+	add("sources", keyboardModeNormal, "home", CommandSourceHome)
+	add("sources", keyboardModeNormal, "end", CommandSourceEnd)
 	add("cleanup", keyboardModeNormal, "a", CommandMailArchiveCurrent)
 	add("cleanup", keyboardModeNormal, "e", CommandMailArchiveCurrent)
 	add("cleanup", keyboardModeNormal, "d", CommandMailDeleteConfirm)
@@ -496,6 +531,8 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 		prefer("timeline", keyboardModeNormal, "shift+delete", CommandMailDeleteImmediate)
 		prefer("compose", keyboardModeNormal, "ctrl+enter", CommandComposeSend)
 	case keyboardProfileEmacs:
+		prefer("sources", keyboardModeNormal, "ctrl+n", CommandPaneDown)
+		prefer("sources", keyboardModeNormal, "ctrl+p", CommandPaneUp)
 		for _, scope := range []string{"timeline", "cleanup", "contacts", "calendar", "memories"} {
 			prefer(scope, keyboardModeNormal, "ctrl+f", CommandPaneRight)
 			prefer(scope, keyboardModeNormal, "ctrl+b", CommandPaneLeft)
@@ -610,6 +647,16 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "3"
 	case CommandTabMemories:
 		return "4"
+	case CommandSourceOpen:
+		return "enter"
+	case CommandSourcePageUp:
+		return "pgup"
+	case CommandSourcePageDown:
+		return "pgdown"
+	case CommandSourceHome:
+		return "home"
+	case CommandSourceEnd:
+		return "end"
 	case CommandMemoryRestore:
 		return "u"
 	case CommandSidebarToggle:
@@ -626,6 +673,14 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "E"
 	case CommandCalendarToday:
 		return "alt+t"
+	case CommandCalendarPageUp:
+		return "pgup"
+	case CommandCalendarPageDown:
+		return "pgdown"
+	case CommandCalendarDetailHome:
+		return "home"
+	case CommandCalendarDetailEnd:
+		return "end"
 	case CommandPreviewMemoryToggle:
 		return "alt+m"
 	case CommandPreviewPrint:

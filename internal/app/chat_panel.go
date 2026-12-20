@@ -58,6 +58,7 @@ func (m *Model) submitChat() tea.Cmd {
 	m.chatCitations = nil
 	m.chatProposal = nil
 	m.chatAnchor = nil
+	m.chatSourceID = m.activeSourceID
 	m.chatWaiting = true
 	startedAt := time.Now()
 	m.chatStartedAt = startedAt
@@ -347,7 +348,12 @@ func (m *Model) syncChatTimelineHeight() {
 
 func (m *Model) chatHints() string {
 	if m.chatSourceView != nil {
-		return joinHintSegments("esc: back to chat", "pgup/pgdn: scroll", "home/end: jump")
+		return joinHintSegments(
+			m.commandHint("sources", CommandSourceOpen, m.chatSourceView.source.action()),
+			m.commandHint("sources", CommandBrowseBack, "back to chat"),
+			m.commandHelpPair("sources", CommandPaneUp, CommandPaneDown)+": source",
+			"?: help",
+		)
 	}
 	action := "enter: send"
 	if m.chatWaiting {
@@ -406,7 +412,7 @@ func (m *Model) renderChatPanel() string {
 	muted := m.theme.Text.Muted.Style()
 	title := "Chat · " + m.chatProviderLabel()
 	if m.chatSourceView != nil {
-		title = "Sources"
+		title = fmt.Sprintf("Sources %d/%d", m.chatSourceView.index+1, len(m.chatCitations))
 	}
 	if len(m.chatWrappedLines) > visible {
 		title += fmt.Sprintf("  %d–%d/%d", start+1, end, len(m.chatWrappedLines))
@@ -418,6 +424,9 @@ func (m *Model) renderChatPanel() string {
 	if m.chatAgent != nil {
 		counts := fmt.Sprintf(" · %d emails · %d selected", len(m.chatVisibleMessageIDs(chatAgentMaxVisibleIDs)), len(m.chatSelectedMessageIDs(chatAgentMaxSelectedIDs)))
 		scope = truncateVisual(firstNonEmptyString(m.currentFolder, "Mail"), max(1, w-ansi.StringWidth(counts))) + counts
+	}
+	if v := m.chatSourceView; v != nil {
+		scope = m.commandHelpKey("sources", CommandSourceOpen) + " · " + v.source.action()
 	}
 	rows := []string{titleStyle.Render(title), muted.Render(scope), strings.Repeat("─", w)}
 	if len(m.chatMessages) == 0 {
@@ -444,14 +453,15 @@ func (m *Model) renderChatPanel() string {
 	status := strings.Repeat("─", w)
 	if m.chatWaiting {
 		status = titleStyle.Render(m.chatWaitingLabel() + " · Wait to send")
+	} else if m.chatSourceView != nil {
+		status = titleStyle.Render(m.commandHelpPair("sources", CommandPaneUp, CommandPaneDown) + " · Select source   ? Help")
 	} else if m.chatProposal != nil {
 		status = titleStyle.Render("/matches · View matches in Timeline")
 	}
 	rows = append(rows, status)
 	input := "Esc · Close Chat"
 	if m.chatSourceView != nil {
-		input = "Esc · Back to Chat"
-		status = strings.Repeat("─", w)
+		input = m.commandHelpKey("sources", CommandBrowseBack) + " · Back to Chat"
 	} else if m.chatAgent != nil {
 		m.chatInput.SetWidth(max(1, w-lipgloss.Width(m.chatInput.Prompt)))
 		field := m.chatInput

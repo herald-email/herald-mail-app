@@ -150,13 +150,19 @@ func (m *Model) modifierHintText(_ modifierHintLayer, chrome ChromeState, defaul
 func (m *Model) ctrlModifierHintSegments(chrome ChromeState) []string {
 	if m.activeTab == tabCompose {
 		if m.composeAIReviewActive() {
-			return []string{"ctrl+enter: accept", "esc: discard", "tab: original/suggestion", "ctrl+z: undo", "ctrl+alt+c: show CC", "ctrl+alt+b: show BCC", "ctrl+c: quit"}
+			if m.composeAIShowOriginal {
+				return []string{"tab: edit suggestion", "esc: discard", "ctrl+c: quit"}
+			}
+			return []string{"ctrl+l: accept", "ctrl+enter: accept", "esc: discard", "tab: original/suggestion", "ctrl+alt+c: show CC", "ctrl+alt+b: show BCC", "ctrl+c: quit"}
+		}
+		if m.composeAIJustAccepted {
+			return []string{"ctrl+z: undo", "ctrl+s: send", "ctrl+c: quit"}
 		}
 		segments := []string{"Ctrl+Enter: send", "ctrl+s: send fallback", "ctrl+p: preview", "ctrl+x: editor", "ctrl+a: attach", "ctrl+alt+c: show CC", "ctrl+alt+b: show BCC", "ctrl+k: AI prompt", "ctrl+j: subject", "ctrl+c: quit"}
 		if m.composeAIPanel && m.classifier == nil {
 			segments = append([]string{"AI disabled"}, segments...)
 		} else if m.composeAIPanel {
-			segments = append([]string{"ctrl+t: translate", "ctrl+y: style", "ctrl+f: fix typos", "ctrl+n/e: length", "ctrl+z: undo"}, segments...)
+			segments = append([]string{"ctrl+t: translate", "ctrl+y: style", "ctrl+f: fix typos", "ctrl+n/e: length", "ctrl+z: " + m.composeAIHistoryLabel()}, segments...)
 		}
 		if m.composePreserved != nil {
 			segments = append([]string{"ctrl+o: preserve mode"}, segments...)

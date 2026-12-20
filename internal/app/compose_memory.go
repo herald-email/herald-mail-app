@@ -187,8 +187,7 @@ func (m *Model) performComposeMemoryRadarAction(action string) tea.Cmd {
 			m.composeStatus = "Radar has no phrase to insert"
 			break
 		}
-		m.rememberComposeAIEdit()
-		m.composeBody.SetValue(composeMemoryAppendParagraph(m.composeBody.Value(), phrase))
+		m.applyComposeAIEdit(composeMemoryAppendParagraph(m.composeBody.Value(), phrase))
 		m.composeBody.CursorEnd()
 		nudge.ActionState = memory.NudgeActionInserted
 		m.composeStatus = "Radar phrase inserted · Ctrl+Z to undo"

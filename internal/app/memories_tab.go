@@ -136,14 +136,15 @@ func (m *Model) resolveMemorySenders() {
 		if mail == nil {
 			continue
 		}
-		for _, id := range []string{mail.MessageID, mail.LocalID} {
+		ref := mail.MessageRef()
+		for _, id := range []string{ref.MessageID, ref.LocalID} {
 			for _, src := range refs[id] {
-				if src.AccountID != "" && src.AccountID != string(mail.AccountID) ||
-					src.SourceID != "" && src.SourceID != string(mail.SourceID) ||
+				if src.AccountID != "" && src.AccountID != string(ref.AccountID) ||
+					src.SourceID != "" && src.SourceID != string(ref.SourceID) ||
 					src.Folder != "" && src.Folder != mail.Folder {
 					continue
 				}
-				if prior, ok := found[src]; ok && prior != mail {
+				if prior, ok := found[src]; ok && (prior == nil || prior.MessageRef().LocalID != ref.LocalID) {
 					found[src] = nil
 				} else {
 					found[src] = mail
@@ -272,7 +273,23 @@ func (m *Model) handleMemoriesKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key == "x":
 		m.hideSelectedMemoryRow()
 		return m, nil
-	case key == "enter":
+	case hasCommand && command == CommandSourceOpen:
+		if row, ok := m.selectedMemoryRow(); ok && m.memories.sourceOpen && m.memories.focusPanel == memoriesFocusSources && m.memories.sourceIdx < len(row.Sources) {
+			src := row.Sources[m.memories.sourceIdx]
+			if src.SourceType == memory.SourceEmail || src.SourceType == memory.SourceSentEmail {
+				ref := models.MessageRef{MessageID: src.Label, AccountID: models.AccountID(src.AccountID), SourceID: models.SourceID(src.SourceID), Folder: src.Folder}
+				claim := memoryFirstNonEmpty(row.Summary, row.Title)
+				if row.Memory != nil {
+					claim = memoryFirstNonEmpty(row.Memory.Claim, claim)
+				}
+				return m, m.openCitation("Memories", m.memories.sourceIdx, len(row.Sources), claim, m.resolveCitation(ref))
+			}
+			if src.SourceType == memory.SourceObsidian {
+				return m, m.reportMemoryOpenIntent()
+			}
+			m.memories.status = "Read-only reference · " + src.Label
+			return m, nil
+		}
 		m.openSelectedMemorySource()
 		return m, nil
 	case hasCommand && command == CommandPaneDown:
@@ -421,6 +438,27 @@ func (m *Model) undoMemoryHide() {
 	m.memories.status = "Restored outside the current filter."
 }
 
+func (m *Model) memorySourceAction() string {
+	if !m.memories.sourceOpen || m.memories.focusPanel != memoriesFocusSources {
+		return "Inspect source"
+	}
+	row, ok := m.selectedMemoryRow()
+	if !ok || m.memories.sourceIdx >= len(row.Sources) {
+		return "Inspect source"
+	}
+	src := row.Sources[m.memories.sourceIdx]
+	switch src.SourceType {
+	case memory.SourceEmail, memory.SourceSentEmail:
+		if src.Sender != "" {
+			return "Open mail"
+		}
+		return "Locate mail"
+	case memory.SourceObsidian:
+		return "Show note path"
+	}
+	return "Show reference"
+}
+
 func (m *Model) openSelectedMemorySource() {
 	row, ok := m.selectedMemoryRow()
 	if !ok {
@@ -433,7 +471,7 @@ func (m *Model) openSelectedMemorySource() {
 	}
 	m.memories.sourceOpen = true
 	m.memories.focusPanel = memoriesFocusSources
-	m.memories.status = "Inspecting evidence · ↑/↓ to change source"
+	m.memories.status = m.commandHelpPair("memories", CommandPaneUp, CommandPaneDown) + " · Change source"
 }
 
 func (m *Model) selectedMemoryRow() (memory.ExploreRow, bool) {
@@ -532,7 +570,7 @@ func (m *Model) renderMemoriesTab(width, height int) string {
 
 	rail := panel(memoriesFocusRail, spec.railW, spec.contentH, "Filters", "Tab", m.renderMemoriesRail(spec.railW-4, spec.contentH-2))
 	list := panel(memoriesFocusList, spec.listW, spec.topH, m.memoriesListFrameTitle(), m.commandHelpKey("memories", CommandHelpSearch), m.renderMemoriesList(spec.listW-4, spec.topH-2))
-	detail := panel(memoriesFocusDetail, spec.detailW, spec.topH, m.memoriesDetailFrameTitle(), "Enter", m.renderMemoriesDetail(spec.detailW-4, spec.topH-2))
+	detail := panel(memoriesFocusDetail, spec.detailW, spec.topH, m.memoriesDetailFrameTitle(), m.commandHelpKey("memories", CommandSourceOpen), m.renderMemoriesDetail(spec.detailW-4, spec.topH-2))
 	sources := panel(memoriesFocusSources, spec.sourceW, spec.bottomH, "Sources + Actions", "read-only", m.renderMemoriesSources(spec.sourceInner, spec.bottomH-2))
 
 	topRight := lipgloss.JoinHorizontal(lipgloss.Top, list, panelGap, detail)
@@ -878,9 +916,18 @@ func (m *Model) memoryEvidenceLines(row memory.ExploreRow, width, height int) []
 		lines = append(lines, m.memoryField("People", people, width))
 	}
 	excerpt := memoryFirstNonEmpty(src.Snippet, "No excerpt recorded.")
-	for _, line := range wrapText(excerpt, width) {
-		if len(lines) >= height {
+	// Reserve a row for evidence even at the minimum height.
+	if height >= 2 && len(lines) >= height {
+		lines = lines[:height-1]
+	}
+	wrapped := wrapText(excerpt, width)
+	available := height - len(lines)
+	for i, line := range wrapped {
+		if i >= available {
 			break
+		}
+		if i == available-1 && len(wrapped) > available {
+			line = strings.TrimRight(ansi.Cut(line, 0, width-1), " ") + "…"
 		}
 		lines = append(lines, m.theme.Text.Primary.Style().Render(line))
 	}
@@ -922,13 +969,17 @@ func (m *Model) renderMemoriesSourceColumns(row memory.ExploreRow, width, height
 	}
 
 	actionLines := m.memorySourceColumnLines("Actions", []string{
-		"Inspect source        Enter",
+		fmt.Sprintf("%-16s %s", m.memorySourceAction(), m.commandHelpKey("memories", CommandSourceOpen)),
 		"Show note path        o",
 		"Hide this session     x",
 		"Refresh evidence      r",
 		"Read-only sources",
 	}, actionsW)
-	sourceLines := m.memorySourceLinksLines(row, sourceW)
+	sourceHeight := height - 1
+	if strings.TrimSpace(m.memories.status) != "" {
+		sourceHeight--
+	}
+	sourceLines := m.memorySourceLinksLines(row, sourceW, sourceHeight)
 	obsidianLines := m.memoryObsidianLines(row, obsidianW)
 
 	left := strings.Split(memoryJoinFit(actionLines, actionsW, height), "\n")
@@ -958,7 +1009,7 @@ func (m *Model) memorySourceColumnLines(title string, items []string, width int)
 	return lines
 }
 
-func (m *Model) memorySourceLinksLines(row memory.ExploreRow, width int) []string {
+func (m *Model) memorySourceLinksLines(row memory.ExploreRow, width, height int) []string {
 	lines := []string{
 		m.memoryDim("SOURCE LINKS", width),
 	}
@@ -966,7 +1017,7 @@ func (m *Model) memorySourceLinksLines(row memory.ExploreRow, width int) []strin
 		return append(lines, m.memoryDim("No source evidence.", width))
 	}
 	if m.memories.sourceOpen {
-		return append(lines, m.memoryEvidenceLines(row, width, 6)...)
+		return append(lines, m.memoryEvidenceLines(row, width, height)...)
 	}
 	for i, source := range row.Sources {
 		prefix := "  "

@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/agent"
+	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
@@ -95,10 +96,7 @@ func formatChatAgentSummary(summary *agent.EmailSummary) string {
 		}
 	}
 	if len(ids) > 0 {
-		lines = append(lines, "Sources:")
-		for i, id := range ids {
-			lines = append(lines, fmt.Sprintf("[%d] %s", i+1, id))
-		}
+		lines = append(lines, chatSourceList(ids))
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
@@ -330,27 +328,57 @@ func (m *Model) finishChatMatches() tea.Cmd {
 // Source details stay local and are never added to the provider's chat history.
 type chatSourceView struct {
 	text     string
+	index    int
+	source   mailCitation
 	returnTo *chatPosition
 }
 
-func (m *Model) openChatSources() {
-	known := make(map[string]*models.EmailData)
-	for _, row := range m.chatAgentEmailsByIDs(m.chatCitations) {
-		known[row.MessageID] = row
+func chatSourceList(ids []string) string {
+	lines := []string{"Sources:"}
+	for i, id := range ids {
+		lines = append(lines, fmt.Sprintf("[%d] %s", i+1, id))
 	}
-	var lines []string
-	for i, id := range m.chatCitations {
-		label := fmt.Sprintf("[%d] ", i+1)
-		if email := known[id]; email != nil {
-			label += email.Sender
-			if !email.Date.IsZero() {
-				label += " · " + email.Date.Format("2006-01-02")
-			}
-			label += "\n"
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) lastChatClaim() string {
+	for i := len(m.chatMessages) - 1; i >= 0; i-- {
+		if m.chatMessages[i].Role == "assistant" {
+			return strings.TrimSpace(strings.TrimSuffix(m.chatMessages[i].Content, chatSourceList(m.chatCitations)))
 		}
-		lines = append(lines, label+id)
 	}
-	m.chatSourceView = &chatSourceView{text: strings.Join(lines, "\n\n"), returnTo: m.chatAnchor}
+	return ""
+}
+
+func (m *Model) openChatSources() {
+	if len(m.chatCitations) == 0 {
+		return
+	}
+	m.chatSourceView = &chatSourceView{returnTo: m.chatAnchor}
+	m.selectChatSource(0)
+}
+
+func (m *Model) selectChatSource(index int) {
+	v := m.chatSourceView
+	v.index = min(max(0, index), len(m.chatCitations)-1)
+	ref := models.MessageRef{MessageID: m.chatCitations[v.index]}
+	if m.chatSourceID != backend.AllAccountsSourceID {
+		ref.SourceID = m.chatSourceID
+	}
+	v.source = m.resolveCitation(ref)
+	lines := []string{}
+	if mail := v.source.known; mail != nil {
+		lines = append(lines, firstNonEmptyString(mail.Subject, "(no subject)"), mail.Sender)
+		if !mail.Date.IsZero() {
+			lines = append(lines, mail.Date.Format("2006-01-02"))
+		}
+	} else if v.source.ambiguous {
+		lines = append(lines, "Ambiguous account or message ID")
+	} else {
+		lines = append(lines, "Not loaded · Locate to check")
+	}
+	lines = append(lines, v.source.label, "", "Claim", m.lastChatClaim())
+	v.text = strings.Join(lines, "\n")
 	m.chatAnchor = &chatPosition{}
 	m.chatWrappedLines = nil
 }

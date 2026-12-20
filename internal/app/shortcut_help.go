@@ -144,7 +144,7 @@ func (m *Model) shortcutAliasBelongsToTextInput() bool {
 }
 
 func (m *Model) questionMarkBelongsToTextInput() bool {
-	if m.timeline.attachmentSavePrompt || m.showChat && m.focusedPanel == panelChat {
+	if m.timeline.attachmentSavePrompt || m.showChat && m.focusedPanel == panelChat && m.chatSourceView == nil {
 		return true
 	}
 	if (m.activeTab == tabTimeline &&
@@ -330,6 +330,9 @@ func (m *Model) compactOverlayViewportSize() (int, int) {
 }
 
 func (m *Model) renderShortcutHelpBackdropView() string {
+	if m.citation != nil {
+		return m.renderCitation()
+	}
 	if m.loading && !m.hasVisibleStartupData() {
 		return m.renderLoadingView()
 	}
@@ -355,6 +358,12 @@ func (m *Model) renderShortcutHelpPanel() string {
 	}
 
 	scroll := m.primaryTabHelpKey() + "  switch tabs"
+	if m.activeTab == tabCompose {
+		scroll = "/ search   ·   Esc back to Compose"
+	}
+	if m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil {
+		scroll = "/ search   ·   Esc back to Chat Sources"
+	}
 	if parent := m.dialogBelowHelp(); parent != dialogNone {
 		scroll = "/ search   ·   Esc back to " + string(parent)
 	}
@@ -528,6 +537,9 @@ func (m *Model) shortcutHelpContextTitle() string {
 	case m.showLogs:
 		return "Logs"
 	case m.focusedPanel == panelChat && m.showChat:
+		if m.chatSourceView != nil {
+			return "Chat Sources"
+		}
 		return "Chat"
 	case m.activeTab == tabCalendar:
 		if m.calendarDelete.Active {
@@ -686,6 +698,7 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 	add("All folders", "Open "+inbox+" and press "+mail(CommandHelpSearch)+". In the search field type /*Orchid and press Enter to find Orchid in all cached folders.")
 	add("Send later", "Scheduled sending is unavailable. Leave a nonempty message with Esc. Choose k to keep the draft if asked. Send it manually from Drafts.")
 	add("Undo", "Mail has no general undo. Ctrl+Z in Compose reverses the last accepted AI edit or Radar insertion. In Memories ("+global(CommandTabMemories)+"), "+m.commandHelpKey("memories", CommandMemoryRestore)+" restores the last hidden item.")
+	add("Redo", "In the Compose body, press Ctrl+Z again after Undo to restore the last AI edit or Radar insertion.")
 	if len(m.accounts) > 1 {
 		add("Change account", "From "+inbox+" press "+global(CommandAccountSwitcher)+". Choose an account with ↑/↓ and press Enter.")
 	} else {
@@ -701,21 +714,28 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 	add("Attach a file", inbox+": open Compose with "+mail(CommandComposeNew)+", then Ctrl+A to choose a file.")
 	add("Find a contact", "Contacts ("+global(CommandTabContacts)+"): use "+m.commandHelpKey("contacts", CommandHelpSearch)+" to search people. Open a contact for recent emails.")
 	add("Calendar event", "Calendar ("+global(CommandTabCalendar)+"): select an event and press Enter for details.")
-	add("Memory sources", "Memories ("+global(CommandTabMemories)+"): select a memory and press Enter to inspect the evidence.")
+	add("Memory sources", "Memories ("+global(CommandTabMemories)+"): select a memory and press "+m.commandHelpKey("memories", CommandSourceOpen)+" to inspect the evidence.")
 	add("Ask about mail", inbox+": open AI chat with "+global(CommandChatToggle)+". A configured chat provider is required.")
 	return routes
 }
 
 func (m *Model) helpReturnRoute(inbox string) string {
 	const closeHelp = "Esc clears a Help search. Esc closes Help. "
+	if m.citation != nil {
+		return closeHelp + "Then press " + m.commandHelpKey("sources", CommandBrowseBack) + " to return to the source."
+	}
 	if parent := m.dialogBelowHelp(); parent != dialogNone {
 		return closeHelp + "Then press Esc to cancel " + string(parent) + "."
 	}
 	switch {
 	case m.pendingDeleteConfirm || m.pendingUnsubscribe || m.pendingComposeExitPrompt || m.calendarDelete.Active || m.timeline.attachmentSavePrompt:
 		return closeHelp + "Then press Esc to cancel the prompt."
+	case m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil:
+		return closeHelp + "Then press " + m.commandHelpKey("sources", CommandBrowseBack) + " to return to Chat."
 	case m.showLogs || m.showChat && m.focusedPanel == panelChat:
 		return closeHelp + "Then press Esc to close the panel."
+	case m.activeTab == tabCompose && m.composeAIReviewActive():
+		return closeHelp + "Esc discards the suggestion and returns to your draft."
 	case m.activeTab == tabCompose:
 		return closeHelp + "Use Esc to leave Compose. If asked, choose k to keep the draft or Esc to continue editing."
 	case m.activeTab == tabTimeline && m.timeline.fullScreen:
@@ -749,9 +769,14 @@ func (m *Model) keyboardProfileLabel() string {
 }
 
 func (m *Model) shortcutHelpSections() []shortcutHelpSection {
+	if m.dialogBelowHelp() == dialogNone && m.showChat && m.focusedPanel == panelChat && m.chatSourceView != nil {
+		return m.sourceShortcutHelp(false)
+	}
 	// The parent dialog captures shortcuts until cancelled. Do not advertise
 	// tab switching or other workspace commands while it is open.
 	switch m.dialogBelowHelp() {
+	case dialogCitation:
+		return m.sourceShortcutHelp(true)
 	case dialogPrint:
 		return []shortcutHelpSection{{string(dialogPrint), []shortcutHelpEntry{
 			{"Esc", "Back to Print. Esc cancels."},
@@ -825,6 +850,9 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 			{"Tab / Shift+Tab", "move focus between visible panels"},
 		}})
 	case m.activeTab == tabCompose:
+		if m.composeAIReviewActive() {
+			return []shortcutHelpSection{m.composeShortcutHelpSection()}
+		}
 		sections = append(sections, m.composeShortcutHelpSection())
 	case m.activeTab == tabContacts:
 		sections = append(sections, m.contactsShortcutHelpSection())
@@ -837,6 +865,18 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 			entries = []shortcutHelpEntry{{"Up / Down", "choose option"}, {"Enter", "apply option"}, {"Esc", "close picker"}}
 		}
 		sections = append(sections, shortcutHelpSection{"Event Editor", entries})
+	case m.activeTab == tabCalendar && m.calendarDetailOpen && !m.calendarMeetingPrepOpen && !m.calendarTravelBufferOpen && !m.calendarAISummaryOpen:
+		entries := []shortcutHelpEntry{
+			{m.commandHelpPair("calendar", CommandPaneUp, CommandPaneDown), "scroll event details one line at a time"},
+			{m.commandHelpPair("calendar", CommandCalendarPageUp, CommandCalendarPageDown), "scroll event details by one page"},
+			{m.commandHelpPair("calendar", CommandCalendarDetailHome, CommandCalendarDetailEnd), "jump to the first or last line"},
+			m.commandHelpEntry("calendar", CommandBrowseBack, "return to the selected result or schedule"),
+			m.commandHelpEntry("calendar", CommandBrowseNew, "create an event"),
+		}
+		if m.calendarSelectedEventEditable() {
+			entries = append(entries, m.commandHelpEntry("calendar", CommandBrowseEdit, "edit this event"), m.commandHelpEntry("calendar", CommandBrowseDelete, "delete this event after confirmation"))
+		}
+		sections = append(sections, shortcutHelpSection{"Calendar Event Detail", entries})
 	case m.activeTab == tabCalendar:
 		sections = append(sections, shortcutHelpSection{"Calendar", []shortcutHelpEntry{
 			m.commandHelpEntry("calendar", CommandCalendarToday, "return to the current local date (browse views)"),
@@ -867,12 +907,29 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	return sections
 }
 
+func (m *Model) sourceShortcutHelp(reader bool) []shortcutHelpSection {
+	action, back := "select source", "return to the Chat answer"
+	entries := []shortcutHelpEntry{}
+	if reader {
+		action, back = "scroll mail", "return to the same source or cancel lookup"
+	} else {
+		entries = append(entries, m.commandHelpEntry("sources", CommandSourceOpen, "open or locate the selected source mail"))
+	}
+	entries = append(entries, m.commandHelpEntry("sources", CommandBrowseBack, back))
+	entries = append(entries,
+		shortcutHelpEntry{m.commandHelpPair("sources", CommandPaneUp, CommandPaneDown), action},
+		shortcutHelpEntry{m.commandHelpPair("sources", CommandSourcePageUp, CommandSourcePageDown), "scroll by page"},
+		shortcutHelpEntry{m.commandHelpPair("sources", CommandSourceHome, CommandSourceEnd), "jump to beginning or end"},
+	)
+	return []shortcutHelpSection{{m.shortcutHelpContextTitle(), entries}}
+}
+
 func (m *Model) memoriesShortcutHelpSection() shortcutHelpSection {
 	return shortcutHelpSection{"Memories", []shortcutHelpEntry{
 		{"h/j/k/l or arrows", "move within the focused memory pane"},
 		{"Tab / Shift+Tab", "cycle filter, list, dossier, and source panes"},
 		m.commandHelpEntry("memories", CommandHelpSearch, "focus memory search"),
-		{"Enter", "inspect selected source evidence"},
+		m.commandHelpEntry("memories", CommandSourceOpen, "inspect source evidence, then open or locate cited mail"),
 		{"o", "show note path when recorded"},
 		{"r", "refresh memory exploration"},
 		{"x", "hide the selected row for this session"},
@@ -882,10 +939,32 @@ func (m *Model) memoriesShortcutHelpSection() shortcutHelpSection {
 }
 
 func (m *Model) composeShortcutHelpSection() shortcutHelpSection {
-	entries := []shortcutHelpEntry{
-		{"Tab", "move to the next Compose field"},
-		{"Ctrl+Enter", "send the current message"},
-		{"Ctrl+S", "send fallback for terminals that do not report Ctrl+Enter"},
+	if m.composeAIReviewActive() {
+		if m.composeAIShowOriginal {
+			return shortcutHelpSection{"Original draft · read only", []shortcutHelpEntry{
+				{"Tab", "return to the editable suggestion"},
+				{"Esc", "discard the suggestion and return to the draft"},
+			}}
+		}
+		return shortcutHelpSection{"Edit AI suggestion", []shortcutHelpEntry{
+			{"Ctrl+L", "accept the suggestion into the draft"},
+			{"Ctrl+Enter", "accept if the terminal reports this chord"},
+			{"Tab", "compare with the original, then press Tab to edit again"},
+			{"Enter", "insert a line break"},
+			{"0–9", "type numbers in the suggestion"},
+			{"Esc", "discard the suggestion and return to the draft"},
+			{"Ctrl+Alt+C/B", "show CC or BCC"},
+		}}
+	}
+	entries := []shortcutHelpEntry{{"Tab", "move to the next Compose field"}}
+	if m.composeAIJustAccepted {
+		entries = append(entries, shortcutHelpEntry{"Ctrl+S", "send the current message"})
+	} else {
+		entries = append(entries,
+			shortcutHelpEntry{"Ctrl+Enter", "send the current message"},
+			shortcutHelpEntry{"Ctrl+S", "send fallback for terminals that do not report Ctrl+Enter"})
+	}
+	entries = append(entries, []shortcutHelpEntry{
 		{"Ctrl+P", "toggle Markdown preview"},
 		{"Ctrl+A", "attach a file"},
 		{"Ctrl+X", "open the draft body in an external editor"},
@@ -893,7 +972,7 @@ func (m *Model) composeShortcutHelpSection() shortcutHelpSection {
 		{"Ctrl+K", "focus the inline AI instruction field"},
 		{"Ctrl+J", "suggest a subject from the draft"},
 		{"Esc", "dismiss Compose status, subject suggestion, or AI bar"},
-	}
+	}...)
 	if m.composeIdentitySearchEnabled() {
 		entries = append(entries, shortcutHelpEntry{"From: type / ↑↓", "filter and choose a sending identity; Enter or Esc clears filter"})
 	}
@@ -904,9 +983,7 @@ func (m *Model) composeShortcutHelpSection() shortcutHelpSection {
 			shortcutHelpEntry{"Ctrl+F", "fix typos in the current draft"},
 			shortcutHelpEntry{"Ctrl+N", "shorten the current draft"},
 			shortcutHelpEntry{"Ctrl+E", "expand the current draft"},
-			shortcutHelpEntry{"Ctrl+Z", "undo the last accepted AI rewrite or Radar insertion"},
-			shortcutHelpEntry{"Ctrl+Enter", "accept the editable AI suggestion"},
-			shortcutHelpEntry{"Tab", "toggle Original/Suggestion while reviewing AI output"},
+			shortcutHelpEntry{"Ctrl+Z", m.composeAIHistoryLabel() + " the last AI rewrite or Radar insertion. Appended text stays."},
 		)
 	}
 	if m.composePreserved != nil {

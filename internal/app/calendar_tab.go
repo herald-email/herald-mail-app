@@ -760,6 +760,7 @@ func (m *Model) openCalendarDetail() tea.Cmd {
 	m.calendarAISummaryOpen = false
 	m.calendarAISummaryLoading = false
 	m.calendarAISummary = nil
+	m.calendarDetailPosition = calendarDetailPosition{}
 	m.calendarDetailOpen = true
 	m.calendarDetailLoading = true
 	m.calendarDetail = event
@@ -2377,6 +2378,9 @@ func parseCalendarEditBool(value string) bool {
 
 func (m *Model) applySavedCalendarEvent(event models.CalendarEvent) {
 	event.Ref = event.Ref.WithDefaults()
+	if m.calendarDetail == nil || m.calendarDetail.Ref.WithDefaults().LocalID != event.Ref.LocalID {
+		m.calendarDetailPosition = calendarDetailPosition{}
+	}
 	changedEvents := false
 	for i := range m.calendarEvents {
 		if m.calendarEvents[i].Ref.WithDefaults().LocalID == event.Ref.LocalID {
@@ -2544,8 +2548,24 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.openCalendarSearch()
 			}
 			return m, nil
+		case CommandCalendarDetailHome, CommandCalendarDetailEnd:
+			if m.calendarDetailOpen {
+				m.scrollCalendarDetail(command)
+			}
+			return m, nil
+		case CommandCalendarPageDown, CommandCalendarPageUp:
+			if m.calendarDetailOpen {
+				m.scrollCalendarDetail(command)
+			} else if command == CommandCalendarPageDown {
+				m.moveCalendarSelectionPage(1)
+			} else {
+				m.moveCalendarSelectionPage(-1)
+			}
+			return m, nil
 		case CommandPaneDown:
-			if !m.calendarDetailOpen {
+			if m.calendarDetailOpen {
+				m.scrollCalendarDetail(command)
+			} else {
 				if m.calendarFocus == calendarFocusRail {
 					m.moveCalendarRailSelection(1)
 				} else if m.calendarView == calendarViewDay {
@@ -2560,7 +2580,9 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case CommandPaneUp:
-			if !m.calendarDetailOpen {
+			if m.calendarDetailOpen {
+				m.scrollCalendarDetail(command)
+			} else {
 				if m.calendarFocus == calendarFocusRail {
 					m.moveCalendarRailSelection(-1)
 				} else if m.calendarView == calendarViewDay {
@@ -2595,16 +2617,6 @@ func (m *Model) handleCalendarKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case " ", "space":
 		if !m.calendarDetailOpen && m.calendarFocus == calendarFocusRail {
 			m.toggleFocusedCalendarCollection()
-		}
-		return m, nil
-	case "ctrl+d", "pgdown":
-		if !m.calendarDetailOpen {
-			m.moveCalendarSelectionPage(1)
-		}
-		return m, nil
-	case "ctrl+u", "pgup":
-		if !m.calendarDetailOpen {
-			m.moveCalendarSelectionPage(-1)
 		}
 		return m, nil
 	case "j", "down":
@@ -2969,22 +2981,11 @@ func overlayCalendarFrameText(line string, lineWidth, start int, text string, te
 }
 
 func (m *Model) renderCalendarDetailFullView() string {
-	plan := m.buildLayoutPlan(m.windowWidth, m.windowHeight)
-	contentW := m.windowWidth
-	if contentW <= 0 {
-		contentW = 80
-	}
-	if plan.ChatVisible {
-		contentW -= m.chatLayoutDeduction(m.windowWidth)
-	}
-	contentH := calendarPanelOuterHeight(plan)
-	if contentH < 4 {
-		contentH = 4
-	}
-	panelW, innerW, innerH := clamp(contentW, 40), clamp(contentW-4, 20), clamp(contentH-2, 1)
-	panel := m.calendarPanel(panelW, contentH, true).
-		Render(fitCalendarPanelContent(m.renderCalendarEventDetail(innerW, innerH, true), innerW, innerH))
-	return m.renderCalendarPanelFrameChrome(panel, calendarPanelFrameChrome{LeftTitle: "Event Detail"})
+	width, height := m.calendarDetailDimensions()
+	page := m.calendarEventPage(width-4, height-2, true)
+	panel := m.calendarPanel(width, height, true).
+		Render(fitCalendarPanelContent(page.content(), width-4, height-2))
+	return m.renderCalendarPanelFrameChrome(panel, calendarPanelFrameChrome{LeftTitle: "Event Detail", RightHint: page.indicator()})
 }
 
 func (m *Model) renderCalendarEditFullView() string {
@@ -3926,7 +3927,7 @@ func (m *Model) renderCalendarEditValidationStatus(width int) string {
 		return m.theme.Severity.Warning.Style().Render(calendarFit("Warning: "+err.Error(), width))
 	}
 	if !state.Saving {
-		if conflict := m.calendarEditOverlap(event); conflict != "" {
+		if conflict := m.calendarEventOverlap(event); conflict != "" {
 			return m.theme.Severity.Warning.Style().Render(calendarFit("Can save · "+conflict, width))
 		}
 	}
@@ -3955,13 +3956,13 @@ func (m *Model) calendarEditConflictSummary() string {
 	if event.Start.IsZero() {
 		return "No scheduled time"
 	}
-	if conflict := m.calendarEditOverlap(event); conflict != "" {
+	if conflict := m.calendarEventOverlap(event); conflict != "" {
 		return conflict
 	}
 	return "No conflicts"
 }
 
-func (m *Model) calendarEditOverlap(event models.CalendarEvent) string {
+func (m *Model) calendarEventOverlap(event models.CalendarEvent) string {
 	event.Ref = event.Ref.WithDefaults()
 	first, count := "", 0
 	eventEnd := event.End
@@ -4424,29 +4425,61 @@ func (m *Model) renderCalendarThreeDayCommandPanel(width, height int) string {
 }
 
 func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool, header string) string {
-	if width < 12 {
-		width = 12
-	}
+	return fitPanelContentHeight(m.calendarEventPage(width, height, full).content(), height)
+}
+
+func (m *Model) calendarEventPage(width, height int, full bool) calendarDetailPage {
+	width = max(width, 12)
+	var page calendarDetailPage
 	event := m.calendarContextEvent()
 	if event == nil {
-		return fitPanelContentHeight(m.theme.Text.Dim.Style().Render("No event selected"), height)
+		page.pinned = []string{m.theme.Text.Dim.Style().Render("No event selected")}
+		return page
 	}
 
 	var lines []string
+	// Pin the identity and time in the full reader. Long titles and additional
+	// comparison zones stay reachable without taking over the entire viewport.
+	header := func(text string, limit int) {
+		rows := strings.Split(text, "\n")
+		pin := 0
+		if full {
+			pin = min(len(rows), limit, max(0, height/2-len(page.pinned)))
+			page.pinned = append(page.pinned, rows[:pin]...)
+		}
+		if pin < len(rows) {
+			lines = append(lines, strings.Join(rows[pin:], "\n"))
+		}
+	}
 	if m.calendarDetailLoading {
 		lines = append(lines, m.theme.Text.Dim.Style().Render(calendarFit("Loading event details...", width)))
 	}
 	if len(lines) > 0 {
 		lines = append(lines, "")
 	}
-	lines = append(lines, m.calendarDetailTitleLine(*event, width))
-	lines = append(lines, calendarWrappedDetailRow(m, "Time", calendarPrimaryTimeRange(*event), width))
+	header(m.calendarDetailTitleLine(*event, width), 2)
+	header(calendarWrappedDetailRow(m, "Time", calendarPrimaryTimeRange(*event), width), 3)
+	if full {
+		if warning := m.calendarEventOverlap(*event); warning != "" {
+			header(calendarWrappedDetailRow(m, "Conflict", warning, width), 1)
+		}
+	}
 	if !event.AllDay && !event.Start.IsZero() {
 		for _, timezone := range calendarAlternateTimeZones(*event) {
-			lines = append(lines, calendarWrappedDetailRow(m, "Compare", calendarTimeRangeInNamedLocation(*event, timezone), width))
+			header(calendarWrappedDetailRow(m, "Compare", calendarTimeRangeInNamedLocation(*event, timezone), width), 2)
 		}
 	}
 
+	appendValue := func(value, uri string) {
+		wrapped := wrapText(value, width)
+		for i, part := range wrapped {
+			if uri != "" {
+				part = render.TerminalHyperlink(part, uri)
+			}
+			wrapped[i] = m.theme.Text.Primary.Style().Render(calendarFit(part, width))
+		}
+		lines = append(lines, strings.Join(wrapped, "\n"))
+	}
 	if strings.TrimSpace(event.Location) != "" {
 		lines = append(lines, calendarWrappedDetailRow(m, "Location", event.Location, width))
 	}
@@ -4458,26 +4491,28 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 		lines = append(lines, "")
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Attendees", width)))
 		for _, attendee := range event.Attendees {
-			lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(calendarAttendeeLabel(attendee), width)))
+			appendValue(calendarAttendeeLabel(attendee), "")
 		}
 	}
 	if recurrence := calendarRecurrenceLabel(*event); recurrence != "" {
 		lines = append(lines, "")
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Recurrence", width)))
-		lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(recurrence, width)))
+		appendValue(recurrence, "")
 	}
 	if len(event.Reminders) > 0 {
 		lines = append(lines, "")
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Reminders", width)))
 		for _, reminder := range event.Reminders {
-			lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(calendarReminderLabel(reminder), width)))
+			appendValue(calendarReminderLabel(reminder), "")
 		}
 	}
 	if len(event.Attachments) > 0 {
 		lines = append(lines, "")
 		lines = append(lines, m.theme.Metadata.Label.Style().Render(calendarFit("Attachments", width)))
 		for _, attachment := range event.Attachments {
-			lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(calendarAttachmentLabel(attachment), width)))
+			// Keep every physical row a complete terminal hyperlink, even when
+			// the previous or next row is outside the visible page.
+			appendValue(calendarAttachmentLabel(attachment), strings.TrimSpace(attachment.URI))
 		}
 	}
 	lines = append(lines, calendarDetailRow(m, "Status", calendarStatusLabel(*event), width))
@@ -4498,7 +4533,12 @@ func (m *Model) renderCalendarEventDetailWithHeader(width, height int, full bool
 			lines = append(lines, m.theme.Text.Primary.Style().Render(calendarFit(line, width)))
 		}
 	}
-	return fitPanelContentHeight(strings.Join(lines, "\n"), height)
+	pos := calendarDetailPosition{}
+	if full {
+		pos = m.calendarDetailPosition
+	}
+	page.setBody(lines, height, pos)
+	return page
 }
 
 func (m *Model) moveCalendarDaySelection(delta int) {
@@ -5261,9 +5301,6 @@ func calendarAttachmentLabel(attachment models.CalendarAttachment) string {
 	if mimeType := strings.TrimSpace(attachment.MIMEType); mimeType != "" {
 		title += " (" + mimeType + ")"
 	}
-	if uri := strings.TrimSpace(attachment.URI); uri != "" {
-		return render.TerminalHyperlink(title, uri)
-	}
 	return title
 }
 
@@ -5279,7 +5316,7 @@ func calendarDetailNoteLines(value string, width int) []string {
 			continue
 		}
 		if render.URLRe.MatchString(line) {
-			out = append(out, calendarFit(linkifyURLs(line), width))
+			out = append(out, render.RenderEmailBodyLines(line, width)...)
 			continue
 		}
 		out = append(out, wrapText(line, width)...)

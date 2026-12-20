@@ -17,6 +17,7 @@ const (
 	dialogAccounts dialogKind = "Accounts"
 	dialogProblem  dialogKind = "Report Problem"
 	dialogPrint    dialogKind = "Print Preview"
+	dialogCitation dialogKind = "Source Mail"
 )
 
 func (m *Model) topDialog() dialogKind {
@@ -28,6 +29,8 @@ func (m *Model) topDialog() dialogKind {
 
 func (m *Model) dialogBelowHelp() dialogKind {
 	switch {
+	case m.citation != nil:
+		return dialogCitation
 	case m.showAccountSwitcher:
 		return dialogAccounts
 	case m.showProblemReport:
@@ -43,6 +46,9 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	switch m.topDialog() {
 	case dialogHelp:
 		return m.handleShortcutHelpKey(msg)
+	case dialogCitation:
+		m.handleCitationKey(msg)
+		return m, nil, true
 	case dialogAccounts:
 		return m.handleAccountSwitcherKey(msg)
 	case dialogPrint:
@@ -204,9 +210,44 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 	}
 
 	if m.focusedPanel == panelChat && m.showChat {
+		if m.chatSourceView != nil {
+			command, _ := m.scopedCommand("sources", shortcutKey(msg))
+			switch command {
+			case CommandSourceOpen:
+				v := m.chatSourceView
+				return m, m.openCitation("Chat", v.index, len(m.chatCitations), m.lastChatClaim(), v.source), true
+			case CommandPaneUp, CommandPaneDown:
+				delta := 1
+				if command == CommandPaneUp {
+					delta = -1
+				}
+				m.selectChatSource(m.chatSourceView.index + delta)
+				return m, nil, true
+			case CommandBrowseBack:
+				m.chatAnchor = m.chatSourceView.returnTo
+				m.chatSourceView = nil
+				m.chatWrappedLines = nil
+				m.syncChatTimelineHeight()
+				return m, nil, true
+			case CommandSourcePageUp:
+				m.scrollChatHistory(m.chatHistoryPageStep())
+			case CommandSourcePageDown:
+				m.scrollChatHistory(-m.chatHistoryPageStep())
+			case CommandSourceHome, CommandSourceEnd:
+				m.jumpChatHistory(command == CommandSourceHome)
+			default:
+				switch shortcutKey(msg) {
+				case "tab", "ctrl+i":
+					m.cyclePanel(true)
+				case "shift+tab":
+					m.cyclePanel(false)
+				}
+			}
+			return m, nil, true
+		}
 		switch shortcutKey(msg) {
 		case "enter":
-			if !m.chatWaiting && m.chatAgent != nil && m.chatSourceView == nil {
+			if !m.chatWaiting && m.chatAgent != nil {
 				cmd := m.submitChat()
 				m.syncChatTimelineHeight()
 				if cmd == nil {
@@ -219,13 +260,6 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			}
 			return m, nil, true
 		case "esc":
-			if m.chatSourceView != nil {
-				m.chatAnchor = m.chatSourceView.returnTo
-				m.chatSourceView = nil
-				m.chatWrappedLines = nil
-				m.syncChatTimelineHeight()
-				return m, nil, true
-			}
 			m.showChat = false
 			m.chatInput.Blur()
 			if m.windowWidth > 0 {
@@ -258,7 +292,7 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			m.jumpChatHistory(false)
 			return m, nil, true
 		}
-		if m.chatAgent == nil || m.chatSourceView != nil {
+		if m.chatAgent == nil {
 			return m, nil, true
 		}
 		var cmd tea.Cmd

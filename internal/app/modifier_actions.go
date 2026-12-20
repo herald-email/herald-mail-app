@@ -112,6 +112,9 @@ func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) [
 	}
 	if m.activeTab == tabCompose {
 		parts := m.ctrlModifierHintSegments(chrome)
+		if m.composeAIReviewActive() {
+			return expandLiteralHintActions(parts)
+		}
 		parts = append(parts, "shift+tab: previous field")
 		if len(m.composeMemoryPrep.Nudges) > 0 {
 			parts = append(parts, "alt+o: memory source", "alt+i: insert memory", "alt+d: dismiss memory", "alt+r: resolve memory", "alt+s: save memory", "alt+p: research person", "alt+c: research company")
@@ -161,6 +164,9 @@ func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) [
 		{CommandBrowseDelete, "delete", (mail || (calendar && m.calendarSelectedEventEditable())) && writable},
 		{CommandMailDeleteImmediate, "delete now", mail && writable},
 		{CommandAppRefresh, "refresh", true}, {CommandCalendarToday, "Today", calendar},
+		{CommandCalendarPageUp, "page up", calendar}, {CommandCalendarPageDown, "page down", calendar},
+		{CommandCalendarDetailHome, "top", calendar && m.calendarDetailOpen},
+		{CommandCalendarDetailEnd, "bottom", calendar && m.calendarDetailOpen},
 		{CommandPaneNext, "next panel", true}, {CommandPanePrev, "previous panel", true},
 		{CommandPaneUp, "up", true}, {CommandPaneDown, "down", true},
 		{CommandPaneLeft, "left", true}, {CommandPaneRight, "right", true},
@@ -212,9 +218,6 @@ func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) [
 		if chrome.FocusedPanel == panelTimeline && writable {
 			literal = append(literal, "shift+up: extend selection up", "shift+down: extend selection down")
 		}
-	}
-	if calendar && !m.calendarDetailOpen {
-		literal = append(literal, "ctrl+u: page up", "ctrl+d: page down")
 	}
 	for _, action := range expandLiteralHintActions(literal) {
 		if _, overridden := bindings[action.Key]; !overridden {
