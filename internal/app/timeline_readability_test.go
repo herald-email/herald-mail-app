@@ -88,6 +88,7 @@ func TestTimelineReadingAttachmentsAcrossViews(t *testing.T) {
 			t.Run(fmt.Sprintf("%d/full=%v", size[0], full), func(t *testing.T) {
 				w, h := size[0], size[1]
 				m := makeSizedModel(t, w, h)
+				m.layoutPrefs.Attachments = "expanded"
 				email := &models.EmailData{MessageID: "mail", Sender: "Casey", Subject: "Itinerary", IsStarred: true, HasAttachments: true}
 				m.timeline.emails = []*models.EmailData{email}
 				m.timeline.selectedEmail = email
@@ -145,6 +146,7 @@ func TestTimelineReadingAttachmentsAcrossViews(t *testing.T) {
 // useful part of the message, even when the selected file is off the first page.
 func TestTimelineReadingCrowdedMessage(t *testing.T) {
 	m := makeSizedModel(t, 80, 24)
+	m.layoutPrefs.Attachments = "expanded"
 	email := &models.EmailData{MessageID: "busy", Sender: "Herald Attachments", Subject: "Step 3: Open and save attachments", HasAttachments: true}
 	m.timeline.emails = []*models.EmailData{email}
 	m.timeline.selectedEmail = email

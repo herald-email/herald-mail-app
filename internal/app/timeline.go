@@ -2956,7 +2956,7 @@ func (m *Model) timelineKeyHints(chrome ChromeState) (string, bool) {
 		}
 		if m.usesDefaultKeyboardProfile() && (m.timeline.selectedEmail == nil || !m.timeline.selectedEmail.IsDraft) {
 			files := ""
-			if hasAttachments {
+			if hasAttachments && !m.compactLayout(m.windowHeight) {
 				files = "s: save attachment"
 				if hasMultipleAttachments {
 					files = joinHintSegments("[ / ]: files", files)
@@ -3986,6 +3986,8 @@ func (m *Model) handleTimelineKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool
 
 func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, tea.Cmd, bool) {
 	switch command {
+	case CommandAttachmentsToggle:
+		return m, m.toggleAttachments(), true
 	case CommandAppRefresh:
 		return m, m.refreshActiveBrowseSurface(), true
 	case CommandPaneNext, CommandPanePrev:

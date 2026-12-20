@@ -226,6 +226,82 @@ func renderPreviewHeaderLinesWithTheme(theme Theme, email *models.EmailData, bod
 	return lines
 }
 
+// Compact headers spend their first two rows on the sender and subject.
+// Keep recipients, delivery time and actual message state, omitting empty
+// tags and unrelated commands. A successful load never costs an extra row.
+func (m *Model) compactPreviewHeaderLines(email *models.EmailData, body *models.EmailBody, category string, width int, active bool) []string {
+	if email == nil {
+		return nil
+	}
+	styles := newPreviewHeaderStylesForTheme(m.theme, active)
+	var lines []string
+	appendField := func(line string) {
+		last := len(lines) - 1
+		if last >= 0 && ansi.StringWidth(lines[last])+2+ansi.StringWidth(line) <= width {
+			lines[last] += "  " + line
+		} else {
+			lines = append(lines, line)
+		}
+	}
+	from := renderPreviewHeaderLine("From:", mailHeaderText(email.Sender), width, styles, styles.from)
+	date := ""
+	if !email.Date.IsZero() {
+		date = renderPreviewHeaderLine("Date:", email.Date.Local().Format("Jan 2 3:04 PM"), width, styles, styles.date)
+		if ansi.StringWidth(from)+2+ansi.StringWidth(date) <= width {
+			from += "  " + date
+			date = ""
+		}
+	}
+	lines = append(lines, from)
+	subject := firstNonEmptyString(mailHeaderText(email.Subject), "(no subject)")
+	wrapped := strings.Split(ansi.Wrap("Subj: "+subject, width, ""), "\n")
+	lines = append(lines, stylePreviewHeaderLine(wrapped[0], "Subj:", styles, styles.subj))
+	if len(wrapped) > 1 {
+		lines = append(lines, styles.subj.Render(truncateVisual(strings.Join(wrapped[1:], " "), width)))
+	}
+	if body != nil {
+		to, cc := mailHeaderText(body.To), mailHeaderText(body.CC)
+		if to != "" {
+			lines = append(lines, renderPreviewHeaderLine("To:", to, width, styles, styles.from))
+		}
+		if cc != "" {
+			appendField(renderPreviewHeaderLine("Cc:", cc, width, styles, styles.from))
+		}
+	}
+	if date != "" {
+		appendField(date)
+	}
+	if email.IsDraft {
+		appendField(styles.action.Render(draftKindLabel(email)))
+	}
+	if email.IsStarred {
+		appendField(m.theme.Severity.Warning.Style().Bold(true).Render("Starred"))
+	}
+	if category = strings.TrimSpace(category); category != "" {
+		appendField(renderPreviewHeaderLine("AI:", mailHeaderText(category), width, styles, styles.tag))
+	}
+	if !m.timelineIsReadOnlyDiagnostic() && !m.timeline.attachmentSavePrompt && !m.calendarInvitation.Active {
+		if calendarBodyHasInvitation(body) {
+			appendField(styles.action.Render("i calendar event"))
+		}
+		if previewHasUnsubscribe(body) {
+			appendField(styles.action.Render("u unsubscribe"))
+		}
+	}
+	rule := strings.Repeat("─", width)
+	if tag := previewLoadTag(m.timeline.previewLoad, email.MessageID); tag != "" {
+		load := renderPreviewHeaderLine("Load:", tag, width, styles, styles.date)
+		if m.timeline.previewLoad.Err != "" {
+			appendField(load)
+		} else if !m.timelineHasAttachments() && width-ansi.StringWidth(load) >= 4 {
+			// Reuse the header rule for timing. The attachment controls
+			// replace that rule when the message has files.
+			rule = strings.Repeat("─", width-ansi.StringWidth(load)-1) + " " + load
+		}
+	}
+	return append(lines, rule)
+}
+
 func sameTimelineMessage(a, b *models.EmailData) bool {
 	if a == nil || b == nil {
 		return false

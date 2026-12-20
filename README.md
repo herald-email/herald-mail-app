@@ -483,6 +483,8 @@ The full tool catalog is in the [MCP docs](docs/src/content/docs/advanced/mcp.md
 | `S`                                | Open settings as a compact overlay, including Sync & Cleanup managers                       |
 | `p` / `r` in Cleanup manager       | Preview selected cleanup rule or all enabled cleanup rules                                  |
 | `s` / `E` / `R` in dry-run preview | Save disabled, enable after confirmation, or run previewed cleanup live                     |
+| `F8`                               | Pin Compact or Comfortable spacing while browsing                                          |
+| `F9`                               | Fold or expand the file list in an open message                                             |
 | `B`                                | Toggle folder sidebar                                                                       |
 | `g`                                | Toggle the AI chat panel                                                                    |
 | `L`                                | Toggle logs                                                                                 |
@@ -493,6 +495,10 @@ The full tool catalog is in the [MCP docs](docs/src/content/docs/advanced/mcp.md
 | `Alt+A`                            | Open the account switcher in Default browse contexts when multiple accounts exist           |
 | `q`                                | Quit in browse contexts only                                                                |
 | `Ctrl+C`                           | Quit from any state, including text inputs                                                  |
+
+**Short terminals.** Press `S`, type `/layout` and press Enter to adjust spacing and attachments separately. Auto uses Compact at 24 rows or fewer, regardless of width. Above 24 rows it uses Comfortable. Attachments set to Auto fold in Compact and open in Comfortable. Even with the list folded, `[` and `]` change the selected file in the reader and `s` opens the save prompt.
+
+`F8` and `F9` pin your choices through resizes and restarts. Set both fields to Auto and choose Save to follow window height again. Herald stores just these display preferences next to your profile, for example `~/.herald/conf.yaml.layout.yaml`. Demo changes last for that session. Custom keyboard profiles can remap `layout.toggle` and `mail.attachments_toggle`.
 
 Keyboard behavior is configurable:
 

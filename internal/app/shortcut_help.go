@@ -624,6 +624,7 @@ func (m *Model) shortcutHelpRoutes(context string) shortcutHelpSection {
 	add := func(task, steps string) { routes.Entries = append(routes.Entries, shortcutHelpEntry{task, steps}) }
 	inbox := "Timeline (" + global(CommandTabTimeline) + ")"
 	add("Save attachment", inbox+": open a message with files using "+mail(CommandTimelineActivate)+", then "+m.readerFocusKey()+" to the reader. Press s to save an attachment.")
+	add("Show attachments", inbox+": open mail with files. "+mail(CommandAttachmentsToggle)+" shows or hides the list. Settings → Layout restores Auto.")
 	add("Switch folder", inbox+": close preview and widen to 100+ columns. If hidden, show folders with "+global(CommandSidebarToggle)+". Use "+m.readerFocusKey()+" to focus folders, then "+mail(CommandTimelineActivate)+" to open.")
 	if context != "Timeline" && context != "Timeline Preview" {
 		add("Group by sender", inbox+": press "+mail(CommandTimelineGroupCycle)+" until Sender appears.")
@@ -670,6 +671,7 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		shortcutHelpEntry{m.commandHelpKey(keyboardScopeGlobal, CommandSidebarToggle) + " / " + m.commandHelpKey(keyboardScopeGlobal, CommandLogsToggle), "toggle sidebar or logs"},
 		m.commandHelpEntry(keyboardScopeGlobal, CommandChatToggle, "toggle the AI chat panel"),
 		m.commandHelpEntry(keyboardScopeGlobal, CommandAppSettings, "open settings"),
+		m.commandHelpEntry(keyboardScopeGlobal, CommandLayoutToggle, "switch compact / comfortable while browsing · Settings → Layout restores Auto"),
 		m.commandHelpEntry(m.activeKeyboardScope(), CommandAppRefresh, "refresh active workspace outside text fields"),
 		m.commandHelpEntry(keyboardScopeGlobal, CommandAppQuit, "request exit; Ctrl+C confirms"),
 	)
@@ -738,7 +740,11 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	case m.activeTab == tabMemories:
 		sections = append(sections, m.memoriesShortcutHelpSection())
 	default:
-		sections = append(sections, m.timelineShortcutHelpSection())
+		section := m.timelineShortcutHelpSection()
+		if m.timelineHasAttachments() && !m.timeline.quickReplyOpen {
+			section.Entries = append(section.Entries, m.commandHelpEntry("timeline", CommandAttachmentsToggle, "show or hide attachments"))
+		}
+		sections = append(sections, section)
 	}
 	if m.usesDefaultKeyboardProfile() {
 		sections = append(sections, m.defaultLegacyShortcutHelpSection())

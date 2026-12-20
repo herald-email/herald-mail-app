@@ -32,3 +32,26 @@ func heraldHuhTheme(isDark bool) *huh.Styles {
 
 	return styles
 }
+
+// The settings form and the surrounding application share the same palette.
+// Preserve Huh's cursor strings, focus border and button padding.
+func (s *Settings) settingsFormTheme(isDark bool) *huh.Styles {
+	styles := heraldHuhTheme(isDark)
+	if s.panelTheme == nil {
+		return styles
+	}
+	t := s.panelTheme
+	styles.Group.Title = t.Chrome.TitleBar.Apply(styles.Group.Title)
+	for _, field := range []*huh.FieldStyles{&styles.Focused, &styles.Blurred} {
+		field.Title = t.Chrome.TitleBar.Apply(field.Title)
+		field.NoteTitle = t.Chrome.TitleBar.Apply(field.NoteTitle)
+		field.UnselectedOption = t.Text.Primary.Apply(field.UnselectedOption)
+		field.SelectSelector = t.Chrome.TitleBar.Apply(field.SelectSelector)
+		field.SelectedOption = t.Chrome.HintBar.Apply(field.SelectedOption).Bold(true)
+		field.FocusedButton = t.Focus.SelectionActive.Apply(field.FocusedButton)
+		field.BlurredButton = t.Chrome.HintBar.Apply(field.BlurredButton)
+	}
+	styles.Focused.SelectedOption = t.Focus.SelectionActive.Apply(styles.Focused.SelectedOption)
+	styles.Focused.Base = styles.Focused.Base.BorderForeground(t.PanelBorderColor(true))
+	return styles
+}

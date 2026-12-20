@@ -669,3 +669,10 @@ The migration coordinator runs before the first writable configuration load in e
 The Memories view can display a sender when a source matches mail already loaded in the current Timeline. This keeps source inspection local and avoids inferring a sender from a list of associated people.
 
 - [x] Resolve a source by its message identity, account and folder when available. Show people separately when a sender is unavailable or ambiguous. Source inspection and Undo for hidden rows make no changes to stored memories.
+
+## Adaptive terminal layout
+
+The layout plan and the renderer share a row budget so resizing changes the reader, table and mouse targets together. A size change never writes a preference. Explicit shortcuts and the Layout panel atomically save only the mode and file-list choice in a private `<profile>.layout.yaml` file. Sessions without a configuration path keep those choices in memory.
+
+- [x] Resolve the saved layout and file list choices against the terminal height. Use the resulting file rows for rendering, text selection and inline image placement.
+- [x] Keep layout preferences independent of mail accounts and preserve the existing credentials and sharing policy on save.

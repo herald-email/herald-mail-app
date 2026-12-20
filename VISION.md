@@ -1121,3 +1121,12 @@ A returning user should be able to find an action by name, check its scope and b
 - [x] #153 and #158 Identify writing and picker state and guide users through setup, account and theme choices.
 - [x] #154 Explain a memory with its evidence and undo session hides.
 - [x] #155–156 Distinguish chat availability, work in progress, older turns and explicit result navigation.
+
+## Compact layout and Settings
+
+Keep more room for messages, drafts and calendar entries in short terminals. Explicit layout choices take precedence over automatic changes on resize.
+
+- [x] Automatically reduce the space used by navigation, reader details and shortcuts in short windows while retaining prompts and a path to Help.
+- [x] Fold and unfold message attachments with a remappable key, and keep access to the selected file and save prompt.
+- [x] Use Settings to pin or reset layout preferences. Reopen Herald with the same choices after resizing and restarting.
+- [x] Make Settings easier to scan at different heights, keep the edited category selected and isolate filter text from account actions.

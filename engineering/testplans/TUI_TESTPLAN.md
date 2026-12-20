@@ -3158,3 +3158,13 @@ Use demo mail at 80×24 and 220×50 and repeat at 260×65 where panes compete. C
 - [ ] #155 Open unavailable and configured chat. Check input guidance, scope, working and completion states without sending real mail.
 - [ ] #156 Read older turns while output arrives, return to latest, and verify an explicit action is needed to view matched mail.
 - [ ] #158 Inspect setup, account switching and theme selection, including Escape and the visible active row at both widths.
+
+## TC-UI-Compact — Short terminals and remembered layout
+
+Check both height and width with demo mail. Start with an isolated configuration, resize without changing the stored choices, then quit and relaunch with the same file.
+
+- [x] Compare 80×24 and 220×24 with 220×50, 260×65 and 50×15. Confirm Auto responds to height and the minimum-size guard still recovers the original focus and message.
+- [x] In compact mode reclaim vertical space from the footer and header details. Keep visible controls for search, text entry, confirmation, undo and errors. Match viewport, pointer and image coordinates to the actual rows.
+- [x] Fold files into a single labeled row with a count and an expand key in split and full screen. Select the second file, check the save prompt and cancel without writing. Check read-only and text-entry contexts, keyboard remaps, and a message without files.
+- [x] Pin compact or comfortable mode and a folded or expanded file list. Confirm explicit choices survive crossing the height threshold and restarting. Restore Auto in Settings. A failed save must be visible.
+- [x] In Settings compare short and tall terminals, verify filtering, cancel and category selection, save and reopen the layout controls. In the account filter, typing an edit or delete key must only edit the query.

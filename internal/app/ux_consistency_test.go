@@ -457,7 +457,7 @@ func TestRenderKeyHints_TimelineProtectedActionsStayVisibleAt80Cols(t *testing.T
 				m.timeline.body = &models.EmailBody{TextPlain: "hello world"}
 				m.setFocusedPanel(panelTimeline)
 			},
-			want: []string{"?: help", "Tab: read", "Esc: close", "Ctrl+N: new", "Ctrl+R: reply", "Del: delete", "/: search"},
+			want: []string{"?: help", "Tab: read", "Esc: close", "Ctrl+R: reply", "Del: delete", "/: search"},
 		},
 		{
 			name: "preview focus",

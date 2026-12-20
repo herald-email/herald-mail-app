@@ -80,9 +80,10 @@ func TestComposeRecipientNoRoom(t *testing.T) {
 		name          string
 		field, height int
 	}{
-		{"To", composeFieldTo, 17},
-		{"Cc", composeFieldCC, 20},
-		{"Bcc", composeFieldBCC, 20},
+		// The compact footer frees one extra line for a visible suggestion.
+		{"To", composeFieldTo, 16},
+		{"Cc", composeFieldCC, 19},
+		{"Bcc", composeFieldBCC, 19},
 	} {
 		for _, key := range []tea.KeyPressMsg{keyCode(tea.KeyTab), keyCode(tea.KeyEnter)} {
 			t.Run(tc.name+"/"+key.String(), func(t *testing.T) {

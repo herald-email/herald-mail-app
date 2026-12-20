@@ -325,6 +325,11 @@ func (m *Model) handleBrowseGlobalProfileCommand(msg tea.KeyPressMsg) (tea.Model
 		return m, m.refreshActiveBrowseSurface(), true
 	case CommandAppSettings:
 		return m, m.openSettingsPanel(), true
+	case CommandLayoutToggle:
+		if m.questionMarkBelongsToTextInput() {
+			return m, nil, false
+		}
+		return m, m.toggleLayout(), true
 	case CommandHelpOpen:
 		m.showHelp = true
 		m.helpScrollOffset = 0

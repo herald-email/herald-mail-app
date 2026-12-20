@@ -106,8 +106,8 @@ func TestComposeBlankView_FillsTerminalHeight(t *testing.T) {
 					break
 				}
 			}
-			if !dividerSeen {
-				t.Fatalf("expected status/key-hint divider near the bottom at %dx%d, got:\n%s",
+			if dividerSeen != (tc.height > 24) {
+				t.Fatalf("expected a divider only above 24 rows at %dx%d, got:\n%s",
 					tc.width, tc.height, strings.Join(lines[len(lines)-4:], "\n"))
 			}
 		})

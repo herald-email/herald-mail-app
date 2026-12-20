@@ -836,6 +836,10 @@ func writeProtectedConfig(path string, protected *Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
+	return writePrivateConfigData(path, data)
+}
+
+func writePrivateConfigData(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {

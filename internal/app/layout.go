@@ -144,6 +144,8 @@ type LayoutPlan struct {
 	Width          int
 	Height         int
 	ContentHeight  int
+	Compact        bool
+	HintRows       []string
 	SidebarVisible bool
 	ChatVisible    bool
 	Timeline       TimelineLayoutPlan
@@ -381,16 +383,12 @@ func (m *Model) reflowIfTopSyncStripChanged(wasVisible bool) {
 	}
 }
 
-func (m *Model) contentHeightForLayout(width, height int, plan LayoutPlan) int {
-	if height <= 0 {
-		return 5
+func (plan LayoutPlan) footerHeight() int {
+	rows := 1 + len(plan.HintRows) // status and controls
+	if !plan.Compact {
+		rows++ // divider
 	}
-	chromeRows := 3 // title-tabs row, status bar, status/key-hint divider
-	if m.hasTopSyncStrip() {
-		chromeRows++
-	}
-	chromeRows += len(m.keyHintRows(width, m.chromeState(plan)))
-	return clamp(height-chromeRows-2, 5)
+	return rows
 }
 
 func (m *Model) normalizeTimelineFocus() {
@@ -403,6 +401,7 @@ func (m *Model) buildLayoutPlan(width, height int) LayoutPlan {
 	plan := LayoutPlan{
 		Width:          width,
 		Height:         height,
+		Compact:        m.compactLayout(height),
 		SidebarVisible: false,
 		ChatVisible:    m.showChat,
 	}
@@ -471,7 +470,10 @@ func (m *Model) buildLayoutPlan(width, height int) LayoutPlan {
 		plan.Timeline = TimelineLayoutPlan{TableWidth: clamp(timelineWidth-3, 20)}
 	}
 
-	plan.ContentHeight = m.contentHeightForLayout(width, height, plan)
+	// Reserve exactly the rows that renderMainView will draw. Text entry
+	// and modal actions can still take a second line in compact mode.
+	plan.HintRows = m.keyHintRows(width, m.chromeState(plan), plan.Compact)
+	plan.ContentHeight = max(5, height-m.mouseContentTop()-plan.footerHeight()-2) // panel borders
 
 	return plan
 }

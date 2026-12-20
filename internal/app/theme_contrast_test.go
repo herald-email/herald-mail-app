@@ -131,12 +131,30 @@ func TestRGBReaderAttachmentContrast(t *testing.T) {
 			m.timeline.selectedEmail = &models.EmailData{MessageID: "files"}
 			m.timeline.bodyMessageID = "files"
 			m.timeline.body = &models.EmailBody{Attachments: []models.Attachment{{Filename: "first.pdf"}, {Filename: "second.txt"}}}
-			lines := m.timelineAttachmentLines(35, false)
-			screen := uv.NewScreenBuffer(35, len(lines))
-			content := theme.RenderScreen(strings.Join(lines, "\n"), 35, len(lines))
+			for width, label := range map[int]string{35: "files", 60: "Attachments"} {
+				lines := m.timelineAttachmentLines(width, false)
+				screen := uv.NewScreenBuffer(width, len(lines))
+				content := theme.RenderScreen(strings.Join(lines, "\n"), width, len(lines))
+				uv.NewStyledString(content).Draw(screen, screen.Bounds())
+				for _, field := range []string{label, "save", "hide", "first.pdf", "second.txt"} {
+					checkCellContrast(t, screen, field)
+				}
+			}
+		})
+	}
+}
+
+func TestSettingsLayoutContrast(t *testing.T) {
+	for _, theme := range selectedBuiltInThemes {
+		t.Run(theme.Name, func(t *testing.T) {
+			m := makeSizedModel(t, 80, 24)
+			m.theme = theme
+			panel := m.newSettingsPanel(settingsPanelSectionLayout, "")
+			content := theme.RenderScreen(panel.View().Content, 80, 24)
+			screen := uv.NewScreenBuffer(80, 24)
 			uv.NewStyledString(content).Draw(screen, screen.Bounds())
-			for _, field := range []string{"Attachments", "save", "first.pdf", "second.txt"} {
-				checkCellContrast(t, screen, field)
+			for _, text := range []string{"Spacing", "Attachments", "Auto", "Save", "Cancel"} {
+				checkCellContrast(t, screen, text)
 			}
 		})
 	}

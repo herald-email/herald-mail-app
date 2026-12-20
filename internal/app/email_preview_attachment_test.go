@@ -60,6 +60,7 @@ func TestRenderEmailPreview_AttachmentsHaveDividerAndBodyGap(t *testing.T) {
 
 func TestReaderFileControlsFollowFocus(t *testing.T) {
 	m := makeSizedModel(t, 80, 24)
+	m.layoutPrefs.Attachments = "expanded"
 	m.activeTab = tabTimeline
 	m.theme = ThemeByName("sonokai-signal")
 	m.timeline.selectedEmail = &models.EmailData{MessageID: "files"}

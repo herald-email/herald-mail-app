@@ -881,23 +881,28 @@ func (m *Model) timelinePreviewHeaderRows(innerW int, active bool) []previewSele
 	if bodyMatchesSelected {
 		headerBody = m.timeline.body
 	}
-	loadTag := ""
-	if email != nil {
-		loadTag = previewLoadTag(m.timeline.previewLoad, email.MessageID)
-	}
-	// A large distribution list must not displace the file picker, body
-	// and footer. Keep ordinary To/Cc lists intact at both reader widths.
-	if headerBody != nil && innerW >= 52 {
-		limit := max(2, m.windowHeight/6)
-		recipients := *headerBody
-		for _, value := range []*string{&recipients.To, &recipients.CC} {
-			if ansi.StringWidth(*value) > innerW*limit-4 {
-				*value = truncateVisual(mailHeaderText(*value), innerW-4)
-			}
+	var lines []string
+	if m.compactLayout(m.windowHeight) {
+		lines = m.compactPreviewHeaderLines(email, headerBody, category, innerW, active)
+	} else {
+		loadTag := ""
+		if email != nil {
+			loadTag = previewLoadTag(m.timeline.previewLoad, email.MessageID)
 		}
-		headerBody = &recipients
+		// A large distribution list must not displace the file picker, body
+		// and footer. Keep ordinary To/Cc lists intact at both reader widths.
+		if headerBody != nil && innerW >= 52 {
+			limit := max(2, m.windowHeight/6)
+			recipients := *headerBody
+			for _, value := range []*string{&recipients.To, &recipients.CC} {
+				if ansi.StringWidth(*value) > innerW*limit-4 {
+					*value = truncateVisual(mailHeaderText(*value), innerW-4)
+				}
+			}
+			headerBody = &recipients
+		}
+		lines = renderPreviewHeaderLinesWithTheme(m.theme, email, headerBody, category, bodyMatchesSelected && previewHasUnsubscribe(m.timeline.body), loadTag, innerW, active)
 	}
-	lines := renderPreviewHeaderLinesWithTheme(m.theme, email, headerBody, category, bodyMatchesSelected && previewHasUnsubscribe(m.timeline.body), loadTag, innerW, active)
 	// The file heading takes the place of the standard header rule.
 	if m.timelineHasAttachments() {
 		lines = lines[:len(lines)-1]

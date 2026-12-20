@@ -74,6 +74,7 @@ func TestStatusChrome_UTF8SafeAt80Cols(t *testing.T) {
 
 func TestKeyHints_WrapToTwoLinesWhenNeeded(t *testing.T) {
 	m := makeSizedModel(t, 80, 24)
+	m.layoutPrefs.Mode = "comfortable"
 	m.activeTab = tabTimeline
 	m.timeline.emails = mockEmails()
 	m.updateTimelineTable()
@@ -294,6 +295,8 @@ func TestChromeHeightBudget_TopSyncStripReflowsTimelineWithoutResize(t *testing.
 
 func TestBottomChromeDividerSeparatesStatusAndKeyHints(t *testing.T) {
 	m := makeSizedModel(t, 80, 24)
+	m.layoutPrefs.Mode = "comfortable"
+	m.updateTableDimensions(80, 24)
 	m.activeTab = tabTimeline
 	m.timeline.emails = mockEmails()
 	m.updateTimelineTable()

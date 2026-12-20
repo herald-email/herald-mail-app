@@ -88,6 +88,7 @@ const (
 	settingsPanelSectionThemeSelection settingsPanelSection = "theme-selection"
 	settingsPanelSectionThemeEditor    settingsPanelSection = "theme-editor"
 	settingsPanelSectionSign           settingsPanelSection = "signature"
+	settingsPanelSectionLayout         settingsPanelSection = "layout"
 
 	settingsThemeForegroundKey       = "theme.foreground"
 	settingsThemeForegroundPickerKey = "theme.foreground_picker"
@@ -189,6 +190,11 @@ type Settings struct {
 	panelSection                  settingsPanelSection
 	panelMenuChoice               string
 	panelStatus                   string
+	layoutPrefs                   config.LayoutPreferences
+	savedLayoutPrefs              config.LayoutPreferences
+	layoutKeyboard                *KeyboardResolver
+	panelTheme                    *Theme
+	panelLists                    []*huh.Select[string]
 	accountsMenuChoice            string
 	identity                      settingsIdentityState
 	selectedAccountID             string
@@ -467,6 +473,19 @@ type settingsPanelLayout struct {
 	themePreview bool
 }
 
+// setLayoutPreferences keeps the saved choices separate from the open form.
+// Escape and a Cancel selection both rebuild from the saved copy.
+func (s *Settings) setLayoutPreferences(p config.LayoutPreferences) {
+	if p.Mode == "" {
+		p.Mode = "auto"
+	}
+	if p.Attachments == "" {
+		p.Attachments = "auto"
+	}
+	s.savedLayoutPrefs = p
+	s.layoutPrefs = p
+}
+
 // NewSettings creates a Settings component, pre-filling fields from an existing config.
 // If existing is nil, a zero-value config is used.
 func NewSettings(mode SettingsMode, existing *config.Config) *Settings {
@@ -504,6 +523,7 @@ func NewSettingsWithPathAndOptions(mode SettingsMode, existing *config.Config, c
 		firstRunPreferenceAction:      firstRunPreferenceEnter,
 	}
 
+	s.setLayoutPreferences(config.LayoutPreferences{})
 	if existing != nil {
 		// Deep copy the relevant fields.
 		s.cfg = existing
@@ -1295,6 +1315,7 @@ func (s *Settings) formLabel(render func() string) func() string {
 // buildForm constructs the huh.Form with groups for account, AI provider, and sync preferences.
 func (s *Settings) buildForm() {
 	s.refreshLabels = nil
+	s.panelLists = nil
 	if s.isIdentitySection() {
 		s.buildIdentityForm()
 		return
@@ -2426,6 +2447,8 @@ func (s *Settings) buildForm() {
 			groups = []*huh.Group{themeEditorGroup}
 		case settingsPanelSectionSign:
 			groups = []*huh.Group{panelSignatureGroup}
+		case settingsPanelSectionLayout:
+			groups = []*huh.Group{s.layoutGroup()}
 		}
 	}
 	if s.mode == SettingsModeWizard && s.firstRunAccountOnly {
@@ -2480,7 +2503,7 @@ func (s *Settings) buildForm() {
 	}
 
 	s.form = huh.NewForm(groups...).
-		WithTheme(huh.ThemeFunc(heraldHuhTheme)).
+		WithTheme(huh.ThemeFunc(s.settingsFormTheme)).
 		WithShowHelp(true).
 		WithShowErrors(true).
 		WithKeyMap(settingsFormKeyMap())
@@ -2494,31 +2517,49 @@ func (s *Settings) buildForm() {
 	s.prepareFormForView()
 }
 
+func (s *Settings) layoutGroup() *huh.Group {
+	modeKey := displayShortcutKey(s.layoutKeyboard.PrimaryKey(keyboardScopeGlobal, keyboardModeNormal, CommandLayoutToggle), keyDisplayHelp)
+	fileKey := displayShortcutKey(s.layoutKeyboard.PrimaryKey("timeline", keyboardModeNormal, CommandAttachmentsToggle), keyDisplayHelp)
+	spacing := huh.NewSelect[string]().
+		Title("Spacing   ·   "+modeKey+" switches between Compact and Comfortable").
+		Options(
+			huh.NewOption("Auto · Compact at 24 rows or less", "auto"),
+			huh.NewOption("Compact", "compact"),
+			huh.NewOption("Comfortable", "comfortable"),
+		).Value(&s.layoutPrefs.Mode)
+	files := huh.NewSelect[string]().
+		Title("Attachments   ·   "+fileKey+" folds or expands the file list").
+		Options(
+			huh.NewOption("Auto · Fold files in Compact mode", "auto"),
+			huh.NewOption("Folded", "folded"),
+			huh.NewOption("Expanded", "expanded"),
+		).Value(&s.layoutPrefs.Attachments)
+	s.panelLists = []*huh.Select[string]{spacing, files}
+	return huh.NewGroup(spacing, files,
+		huh.NewConfirm().Affirmative("Save").Negative("Cancel").Value(&s.saveButton),
+	).Title("Layout")
+}
+
 func (s *Settings) buildPanelMenuForm() {
-	fields := []huh.Field{}
-	description := "Choose one area to edit. Save returns here; Esc closes without saving."
-	if status := strings.TrimSpace(s.panelStatus); status != "" {
-		description = status + "\n" + description
-	}
-	fields = append(fields,
-		huh.NewSelect[string]().
-			Title("Settings").
-			Description(description).
-			Options(
-				huh.NewOption("Accounts", string(settingsPanelSectionAccounts)),
-				huh.NewOption("AI", string(settingsPanelSectionAI)),
-				huh.NewOption("Sync & Cleanup", string(settingsPanelSectionSync)),
-				huh.NewOption("Memories", string(settingsPanelSectionMemories)),
-				huh.NewOption("Calendar", string(settingsPanelSectionCalendar)),
-				huh.NewOption("Keyboard", string(settingsPanelSectionKeyboard)),
-				huh.NewOption("Theme Selection", string(settingsPanelSectionThemeSelection)),
-				huh.NewOption("Theme Editor", string(settingsPanelSectionThemeEditor)),
-				huh.NewOption("Signature", string(settingsPanelSectionSign)),
-			).
-			Value(&s.panelMenuChoice),
-	)
-	s.form = huh.NewForm(huh.NewGroup(fields...).Title("Settings")).
-		WithTheme(huh.ThemeFunc(heraldHuhTheme)).
+	menu := huh.NewSelect[string]().
+		Title("Settings").
+		Description(strings.TrimSpace(s.panelStatus)).
+		Options(
+			huh.NewOption("Accounts", string(settingsPanelSectionAccounts)),
+			huh.NewOption("AI", string(settingsPanelSectionAI)),
+			huh.NewOption("Sync & Cleanup", string(settingsPanelSectionSync)),
+			huh.NewOption("Memories", string(settingsPanelSectionMemories)),
+			huh.NewOption("Calendar", string(settingsPanelSectionCalendar)),
+			huh.NewOption("Keyboard", string(settingsPanelSectionKeyboard)),
+			huh.NewOption("Theme Selection", string(settingsPanelSectionThemeSelection)),
+			huh.NewOption("Theme Editor", string(settingsPanelSectionThemeEditor)),
+			huh.NewOption("Signature", string(settingsPanelSectionSign)),
+			huh.NewOption("Layout", string(settingsPanelSectionLayout)),
+		).
+		Value(&s.panelMenuChoice)
+	s.panelLists = []*huh.Select[string]{menu}
+	s.form = huh.NewForm(huh.NewGroup(menu)).
+		WithTheme(huh.ThemeFunc(s.settingsFormTheme)).
 		WithShowHelp(true).
 		WithShowErrors(true).
 		WithKeyMap(settingsPanelMenuKeyMap())
@@ -2544,14 +2585,14 @@ func (s *Settings) buildAccountsListForm() {
 	if status := strings.TrimSpace(s.panelStatus); status != "" {
 		description = status + "\n" + description
 	}
-	s.form = huh.NewForm(huh.NewGroup(
-		huh.NewSelect[string]().
-			Title("Accounts").
-			Description(description).
-			Options(options...).
-			Value(&s.accountsMenuChoice),
-	).Title("Accounts")).
-		WithTheme(huh.ThemeFunc(heraldHuhTheme)).
+	accounts := huh.NewSelect[string]().
+		Title("Accounts").
+		Description(description).
+		Options(options...).
+		Value(&s.accountsMenuChoice)
+	s.panelLists = []*huh.Select[string]{accounts}
+	s.form = huh.NewForm(huh.NewGroup(accounts)).
+		WithTheme(huh.ThemeFunc(s.settingsFormTheme)).
 		WithShowHelp(true).
 		WithShowErrors(true).
 		WithKeyMap(settingsPanelMenuKeyMap())
@@ -2689,6 +2730,11 @@ func (s *Settings) setSize(width, height int) {
 	s.width = width
 	s.height = height
 	if s.form != nil {
+		// Huh caps oversized selects when the panel shrinks, but doesn't
+		// grow those fields again. Release the previous cap before measuring.
+		for _, list := range s.panelLists {
+			list.Height(0)
+		}
 		s.form = s.form.WithWidth(s.formWidth()).WithHeight(s.formHeight())
 		s.prepareFormForView()
 	}
@@ -3557,20 +3603,26 @@ func (s *Settings) keyHints() string {
 		case "clear filter":
 			return "↑/↓: move  │  enter: open category  │  /: filter  │  esc: clear filter"
 		default:
-			return "↑/↓: move  │  enter: open category  │  /: filter  │  esc: exit settings"
+			return "enter: open category  │  /: filter  │  esc: exit settings"
 		}
-	}
-	if s.panelSection == settingsPanelSectionAccounts {
-		return "enter/e: edit │ d/\\: disconnect │ D/|: delete │ esc: back"
-	}
-	if s.panelSection == settingsPanelSectionAccount {
-		return "tab: fields  │  enter: edit/select  │  esc: back to accounts"
 	}
 	if escHelp == "exit filter" {
 		return "type: filter  │  esc: exit filter  │  enter: select"
 	}
 	if escHelp == "clear filter" {
 		return "↑/↓: move  │  enter: select  │  /: filter  │  esc: clear filter"
+	}
+	if s.panelSection == settingsPanelSectionAccounts {
+		if !strings.HasPrefix(s.accountsMenuChoice, "account:") {
+			return "enter: add  │  /: filter  │  esc: back"
+		}
+		return "enter/e: edit │ /: filter │ d/\\: disconnect │ D/|: delete now │ esc: back"
+	}
+	if s.panelSection == settingsPanelSectionAccount {
+		return "tab: fields  │  enter: edit/select  │  esc: back to accounts"
+	}
+	if s.panelSection == settingsPanelSectionLayout {
+		return "Tab / Shift+Tab: fields  │  Esc: discard and back"
 	}
 	return "tab: fields  │  enter: edit/select  │  esc: back to settings menu"
 }
@@ -3586,6 +3638,9 @@ func (s *Settings) returnToPanelMenu() tea.Cmd {
 		s.configPath,
 		SettingsOptions{ShowExperimentalEmailServices: s.showExperimentalEmailServices},
 	)
+	next.setLayoutPreferences(s.savedLayoutPrefs)
+	next.layoutKeyboard = s.layoutKeyboard
+	next.panelTheme = s.panelTheme
 	next.width = s.width
 	next.height = s.height
 	next.panelMenuChoice = choice
@@ -3603,6 +3658,9 @@ func (s *Settings) returnToAccountsList() tea.Cmd {
 		s.configPath,
 		SettingsOptions{ShowExperimentalEmailServices: s.showExperimentalEmailServices},
 	)
+	next.setLayoutPreferences(s.savedLayoutPrefs)
+	next.layoutKeyboard = s.layoutKeyboard
+	next.panelTheme = s.panelTheme
 	next.width = s.width
 	next.height = s.height
 	next.panelSection = settingsPanelSectionAccounts
@@ -3656,6 +3714,14 @@ func (s *Settings) panelLayout() settingsPanelLayout {
 		panelH = 6
 	}
 
+	// These short, fixed forms don't need a full-height scrolling panel.
+	// Allow room for a save notice without hiding the last category.
+	switch s.panelSection {
+	case settingsPanelSectionMenu:
+		panelH = min(panelH, 18+len(wrapLines(strings.TrimSpace(s.panelStatus), max(20, panelW-10))))
+	case settingsPanelSectionLayout:
+		panelH = min(panelH, 20)
+	}
 	formW := panelW - 6
 	if formW < 20 {
 		formW = 20
@@ -3779,19 +3845,24 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return s, s.form.Init()
 			}
 		}
+		// While filtering, printable shortcuts are part of the query. In
+		// particular, D and | must never remove the highlighted source.
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAccounts && s.form.State != huh.StateCompleted {
-			switch shortcutKey(msg) {
-			case "e":
-				if s.openSelectedAccountFromList() {
-					return s, s.form.Init()
-				}
-			case "d", "\\":
-				if s.openSelectedAccountDeleteConfirm() {
-					return s, s.form.Init()
-				}
-			case "D", "|":
-				if cmd := s.deleteSelectedAccountImmediately(); cmd != nil {
-					return s, cmd
+			selectField, ok := s.form.GetFocusedField().(*huh.Select[string])
+			if ok && !selectField.GetFiltering() {
+				switch shortcutKey(msg) {
+				case "e":
+					if s.openSelectedAccountFromList() {
+						return s, s.form.Init()
+					}
+				case "d", "\\":
+					if s.openSelectedAccountDeleteConfirm() {
+						return s, s.form.Init()
+					}
+				case "D", "|":
+					if cmd := s.deleteSelectedAccountImmediately(); cmd != nil {
+						return s, cmd
+					}
 				}
 			}
 		}
@@ -3899,6 +3970,14 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			s.done = false
 			s.buildForm()
 			return s, tea.Batch(cmd, s.form.Init())
+		}
+		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionLayout {
+			if !s.saveButton {
+				return s, tea.Batch(cmd, s.returnToPanelMenu())
+			}
+			s.done = true
+			prefs := s.layoutPrefs
+			return s, tea.Batch(cmd, func() tea.Msg { return LayoutSavedMsg{Preferences: prefs} })
 		}
 		s.done = true
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAccount && s.accountDeletePending {
@@ -4024,6 +4103,13 @@ func (s *Settings) View() tea.View {
 }
 
 func (s *Settings) renderPanel() string {
+	// The embedded lists already have an action bar below the panel.
+	// Render their natural height and keep just movement next to the list.
+	if s.panelSection == settingsPanelSectionMenu || s.panelSection == settingsPanelSectionAccounts {
+		list := s.form.GetFocusedField().View()
+		movement := defaultTheme.Chrome.FormHelp.Style().Render("↑ up • ↓ down")
+		return s.renderPanelBox(strings.Join([]string{list, s.panelDivider(), movement}, "\n"))
+	}
 	currentFormView := s.form.View()
 	if s.ensureProviderDefaults() || s.needsPresetFieldRefresh(currentFormView) {
 		s.refreshFormPreservingVisibleGroup(s.visibleSettingsGroupTarget(currentFormView))
@@ -4033,12 +4119,19 @@ func (s *Settings) renderPanel() string {
 }
 
 func (s *Settings) renderPanelWithFormView(currentFormView string) string {
-	formView := s.panelFormViewFrom(currentFormView)
+	return s.renderPanelBox(s.panelFormViewFrom(currentFormView))
+}
+
+func (s *Settings) renderPanelBox(formView string) string {
 	layout := s.panelLayout()
+	border := defaultTheme.Setup.Border.ForegroundColor()
+	if s.panelTheme != nil {
+		border = s.panelTheme.PanelBorderColor(true)
+	}
 	box := lipgloss.NewStyle().
 		Width(layout.panelWidth).
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(defaultTheme.Setup.Border.ForegroundColor()).
+		BorderForeground(border).
 		Padding(1, 2)
 
 	rendered := strings.TrimRight(box.Render(formView), "\n")
@@ -4124,6 +4217,10 @@ func (s *Settings) panelFormViewLinkifyCalendarProviderHelp(rendered string) str
 	return rendered
 }
 
+func (s *Settings) panelDivider() string {
+	return strings.Repeat("─", max(20, s.panelLayout().formWidth-6))
+}
+
 func (s *Settings) panelFormViewWithFooterDivider(formView string) string {
 	lines := strings.Split(formView, "\n")
 	footerIdx := -1
@@ -4138,6 +4235,9 @@ func (s *Settings) panelFormViewWithFooterDivider(formView string) string {
 	}
 
 	if hint := strings.TrimSpace(s.keyHints()); hint != "" && s.panelSection == settingsPanelSectionAccounts {
+		if s.focusedFieldEscHelp() == "" && !strings.HasPrefix(s.accountsMenuChoice, "account:") && len(s.cfg.AccountGroups()) > 0 {
+			hint = "Saved: enter/e: edit │ d/\\: disconnect │ D/|: delete now │ esc: back"
+		}
 		hintLine := defaultTheme.Chrome.FormHelp.Style().Render(hint)
 		footerText := strings.TrimSpace(ansi.Strip(lines[footerIdx]))
 		if settingsLooksLikeFooterHint(footerText) {
@@ -4160,11 +4260,7 @@ func (s *Settings) panelFormViewWithFooterDivider(formView string) string {
 		}
 	}
 
-	dividerWidth := s.panelLayout().formWidth - 6
-	if dividerWidth < 20 {
-		dividerWidth = 20
-	}
-	divider := strings.Repeat("─", dividerWidth)
+	divider := s.panelDivider()
 	next := make([]string, 0, len(lines)+1)
 	next = append(next, lines[:footerIdx]...)
 	next = append(next, divider, lines[footerIdx])

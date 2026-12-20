@@ -11,44 +11,66 @@ func (m *Model) timelineHasAttachments() bool {
 	return !m.timeline.bodyLoading && m.timelineBodyLoadedFor(m.timeline.selectedEmail) && len(m.timeline.body.Attachments) != 0
 }
 
-// Place file controls above the filenames, away from the first sentence.
+// Keep the toggle next to the file count. The focused folded row tracks
+// bracket-key navigation even while the filenames are hidden.
 func (m *Model) attachmentHeading(width, count int, full bool) string {
-	label := fmt.Sprintf(" Attachments (%d)", count)
+	focused := full || m.focusedPanel == panelPreview
+	shortLabel := countLabel(count, "file", "files")
+	label := fmt.Sprintf("Attachments (%d)", count)
+	toggle := m.attachmentToggleKey()
+	action := "hide"
+	if m.attachmentsFolded() {
+		action = "show"
+		if focused && count > 1 {
+			shortLabel = fmt.Sprintf("Files %d/%d", m.timeline.selectedAttachment+1, count)
+		}
+		label = shortLabel
+	}
+
 	var keys, compact string
 	switch {
-	case m.timelineIsReadOnlyDiagnostic():
-		keys = "read only"
-	case full:
-		// The footer shows file and save controls in this layout.
 	case m.timeline.attachmentSavePrompt:
-		keys, compact = "Enter: save  Esc: cancel", "Enter save Esc cancel"
-	case m.focusedPanel == panelTimeline:
-		key := m.readerFocusKey()
-		keys, compact = key+": focus reader", key+": read"
-	case m.focusedPanel == panelPreview && count > 1:
-		keys, compact = "[ / ]: select   s: save", "[/] pick  s save"
-	case m.focusedPanel == panelPreview:
-		keys = "s: save"
+		label, toggle = shortLabel, ""
+		keys, compact = "Enter save  Esc cancel", "Esc cancel"
+	case m.timelineIsReadOnlyDiagnostic():
+		keys, compact = "read only", "read only"
+		if focused && count > 1 {
+			keys = "[/]  read only"
+		}
+	case !focused:
+		keys, compact = m.readerFocusKey()+": read", m.readerFocusKey()+" read"
+	case count > 1:
+		keys, compact = "[/] select  s: save", "[/] pick  s save"
+	default:
+		keys, compact = "s: save", "s save"
 	}
-	fits := func() bool { return ansi.StringWidth(label+"  "+keys) <= width }
-	if compact != "" && !fits() {
+	if toggle != "" {
+		keys = toggle + " " + action + "  " + keys
+		compact = toggle + " " + action + " " + compact
+	}
+	if ansi.StringWidth(label+"  "+keys) > width {
 		keys = compact
 	}
-	if keys != "" && !fits() {
-		label = " " + countLabel(count, "file", "files")
-		if !fits() {
-			return m.theme.Chrome.HintBar.Style().Bold(true).Width(width).Render(truncateVisual(keys, width))
-		}
+	if ansi.StringWidth(label+" "+keys) > width {
+		label = shortLabel
+	}
+	if ansi.StringWidth(label+" "+keys) > width {
+		keys = strings.ReplaceAll(keys, "  ", " ")
+	}
+	if ansi.StringWidth(label+" "+keys) > width {
+		keys = strings.Replace(keys, "[/] pick", "[/]", 1)
+	}
+	if toggle != "" && ansi.StringWidth(label+" "+keys) > width {
+		keys = strings.Replace(keys, toggle+" "+action, toggle, 1)
 	}
 	title := m.theme.Chrome.TitleBar.Style().Render(truncateVisual(label, width))
-	remaining := width - ansi.StringWidth(title)
-	if remaining < 1 {
+	space := width - ansi.StringWidth(title)
+	if space <= 0 {
 		return title
 	}
-	if keys != "" {
-		keys = "  " + keys
-	}
-	return title + m.theme.Chrome.HintBar.Style().Width(remaining).Bold(true).Render(truncateVisual(keys, remaining))
+	padding := min(2, max(0, space-ansi.StringWidth(keys)))
+	hint := strings.Repeat(" ", padding) + keys
+	return title + m.theme.Chrome.HintBar.Style().Width(space).Bold(true).Render(truncateVisual(hint, space))
 }
 
 // Use the same attachment window and save prompt in both readers, including
@@ -58,15 +80,21 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 		return nil
 	}
 	files := m.timeline.body.Attachments
+	lines := []string{m.attachmentHeading(width, len(files), full)}
+	if m.attachmentsFolded() && !m.timeline.attachmentSavePrompt {
+		return lines
+	}
 
 	limit := 2
 	if m.windowHeight >= 32 {
 		limit = 4
 	}
-	selected := m.timeline.selectedAttachment
+	if m.timeline.attachmentSavePrompt && (m.attachmentsFolded() || m.windowHeight < 24) {
+		limit = 1
+	}
+	selected := clampInt(m.timeline.selectedAttachment, 0, len(files)-1)
 	start := max(0, selected-limit+1)
 	end := min(len(files), start+limit)
-	lines := []string{m.attachmentHeading(width, len(files), full)}
 	for i := start; i < end; i++ {
 		att := files[i]
 		prefix := "  "
@@ -103,23 +131,50 @@ func (m *Model) timelineAttachmentLines(width int, full bool) []string {
 	if m.timeline.attachmentSavePrompt {
 		style := m.theme.Severity.Info.Style()
 		if warning := m.timeline.attachmentSaveWarning; warning != "" {
-			lines = append(lines, style.Render(truncateVisual(warning, width)))
+			if ansi.StringWidth(warning) > width && strings.Contains(warning, " already exists. Suggested: ") {
+				warning = "File already exists. Suggested path:"
+			}
+			lines = append(lines, m.theme.Severity.Warning.Style().Render(truncateVisual(mailHeaderText(warning), width)))
 		}
 		const prompt = "Save to: "
 		input := m.timeline.attachmentSaveInput
 		input.Prompt = ""
-		input.SetWidth(max(1, width-ansi.StringWidth(prompt)-1))
+		// Show ordinary destinations across two rows. For longer paths,
+		// follow the cursor and indicate hidden text at either edge.
+		input.SetWidth(0)
 		input.SetCursor(input.Position())
-		lines = append(lines, style.Render(prompt)+input.View())
+		field := input.View()
+		available := max(1, 2*width-ansi.StringWidth(prompt)-1)
+		if total := ansi.StringWidth(field); total > available {
+			cursor := ansi.StringWidth(string([]rune(input.Value())[:input.Position()]))
+			span := max(1, available-2)
+			start := clampInt(cursor-span/2, 0, total-span)
+			field = ansi.Cut(field, start, start+span)
+			if start > 0 {
+				field = "…" + field
+			}
+			if start+span < total {
+				field += "…"
+			}
+		}
+		wrapped := ansi.Hardwrap(style.Render(prompt)+field, width, true)
+		lines = append(lines, strings.Split(wrapped, "\n")...)
+		// In a very short pane the path can consume the last line of mail.
+		if limit == 1 && m.windowHeight < 20 {
+			return lines
+		}
 	}
 	lines = append(lines, m.theme.Chrome.TitleBar.Style().Render(strings.Repeat("─", width)))
-	if !full && width >= 52 {
+	if !full && width >= 52 && !m.compactLayout(m.windowHeight) {
 		lines = append(lines, "")
 	}
 	return lines
 }
 
 func (m *Model) timelineFullScreenFooter(width, total, visible int) string {
+	if !m.timeline.attachmentSavePrompt && m.statusMessage == layoutSaveFailed {
+		return truncateVisual(" esc: exit  "+layoutSaveFailed, width)
+	}
 	hints := " z/esc: exit full-screen"
 	if m.timeline.attachmentSavePrompt {
 		hints = " Enter: save  Esc: cancel"

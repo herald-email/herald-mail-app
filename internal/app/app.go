@@ -999,6 +999,7 @@ type Model struct {
 	// Config
 	cfg          *config.Config
 	configPath   string
+	layoutPrefs  config.LayoutPreferences
 	keyboard     *KeyboardResolver
 	keyboardWarn string
 	theme        Theme
@@ -1316,6 +1317,11 @@ func New(b backend.Backend, mailer *appsmtp.Client, fromAddress string, classifi
 // persist changes back to disk.
 func (m *Model) SetConfigPath(path string) {
 	m.configPath = path
+	prefs, err := config.LoadLayout(path)
+	if err != nil {
+		m.statusMessage = "Could not read layout preferences. Using Auto."
+	}
+	m.layoutPrefs = prefs
 }
 
 // SetConfig stores the loaded config so the settings panel can pre-fill fields.
@@ -1785,6 +1791,14 @@ func accountEmailAddress(cfg *config.Config) string {
 
 func (m *Model) newSettingsPanel(section settingsPanelSection, status string) *Settings {
 	panel := NewSettingsWithPath(SettingsModePanel, m.cfg, m.configPath)
+	panel.layoutKeyboard = m.keyboard
+	// Keep the menu on the saved palette while previewing another one.
+	theme := m.theme
+	panel.panelTheme = &theme
+	panel.setLayoutPreferences(m.layoutPrefs)
+	if section == "" && m.settingsPanel != nil {
+		panel.panelMenuChoice = m.settingsPanel.panelMenuChoice
+	}
 	panel.aiModelWarning = m.aiModelWarning
 	if section != "" {
 		panel.panelSection = section
@@ -2275,6 +2289,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+
+	case LayoutSavedMsg:
+		clear := m.applyLayoutPreferences(msg.Preferences, "Layout applied.")
+		m.showSettings = true
+		m.settingsPanel = m.newSettingsPanel("", m.statusMessage)
+		return m, tea.Batch(clear, m.settingsPanel.Init())
 
 	case SettingsSavedMsg:
 		if msg.ValidateAccount {
@@ -4293,6 +4313,11 @@ func (m *Model) renderMainView() string {
 	if m.showLogs {
 		mainContent = m.baseStyle.Width(m.logViewer.viewport.Width() + 2).Render(m.logViewer.View().Content)
 	} else if m.activeTab == tabTimeline {
+		// Search, modifiers and other transient controls can change the footer
+		// height between resizes. Keep the cached table viewport in sync.
+		if m.timelineTable.Height()+1 != plan.ContentHeight {
+			m.timelineTable.SetHeight(plan.ContentHeight + 1)
+		}
 		timelineFrame := m.renderTimelineViewFrame(mainContentTopRow)
 		mainContent = timelineFrame.Content
 		nativeImageTail = timelineFrame.NativeImageTail
@@ -4318,13 +4343,14 @@ func (m *Model) renderMainView() string {
 	}
 
 	// An empty or short result table must not pull the command area up.
-	hints := m.renderKeyHints()
-	if missing := m.windowHeight - strings.Count(content.String(), "\n") - 2 - lipgloss.Height(hints); missing > 0 {
+	if missing := m.windowHeight - strings.Count(content.String(), "\n") - plan.footerHeight(); missing > 0 {
 		content.WriteString(strings.Repeat("\n", missing))
 	}
 	content.WriteString(m.renderStatusBar() + "\n")
-	content.WriteString(m.renderStatusHintDivider() + "\n")
-	content.WriteString(hints)
+	if !plan.Compact {
+		content.WriteString(m.renderStatusHintDivider() + "\n")
+	}
+	content.WriteString(renderChromeLines(plan.HintRows, plan.Width, m.theme.Chrome.HintBar))
 
 	return appendNativeImageOverlayTailToLastLine(content.String(), nativeImageTail)
 }

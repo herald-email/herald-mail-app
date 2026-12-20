@@ -148,9 +148,10 @@ func (m *Model) handleMouseTabClick(msg tea.Mouse) (tea.Cmd, bool) {
 	if !m.canInteractWithVisibleData() {
 		return nil, true
 	}
-	x := m.titleTabStartX()
-	for _, item := range m.visibleTopLevelTabNavigation() {
-		w := m.tabMouseWidth(item)
+	prefix, tabs := m.titleBarParts(m.windowWidth)
+	x := ansi.StringWidth(prefix)
+	for i, item := range m.visibleTopLevelTabNavigation() {
+		w := ansi.StringWidth(tabs[i])
 		if msg.X >= x && msg.X < x+w {
 			switch item.tab {
 			case tabTimeline:
@@ -262,14 +263,11 @@ func (m *Model) handleSidebarMouse(msg tea.Mouse, rect mouseRect) (tea.Model, te
 	}
 	items := m.visibleSidebarItems()
 	rowOffset := msg.Y - (rect.y + 1)
-	if rowOffset < 0 {
+	maxRows := rect.h - 2
+	if rowOffset < 0 || rowOffset >= maxRows {
 		return m, nil, true
 	}
 	startIdx := 0
-	maxRows := m.windowHeight - 7
-	if maxRows < 5 {
-		maxRows = 5
-	}
 	if len(items) > maxRows {
 		startIdx = m.sidebarCursor - maxRows + 1
 		if startIdx < 0 {

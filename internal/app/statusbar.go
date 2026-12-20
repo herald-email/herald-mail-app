@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
 	"github.com/herald-email/herald-mail-app/internal/printing"
@@ -164,43 +163,57 @@ func (m *Model) renderTitleBar(width int) string {
 	if width <= 0 {
 		width = 80
 	}
-	title := m.headerStyle.Render("Herald")
-	prefix := title + titleTabGap
-	if account := m.activeAccountLabel(); account != "" {
-		prefix += m.theme.Chrome.TabInactive.Style().Padding(0, 1).Render(account) + titleTabGap
-	}
-	line := truncateVisual(prefix+m.renderTabBar(), width)
+	prefix, tabs := m.titleBarParts(width)
+	line := truncateVisual(prefix+strings.Join(tabs, ""), width)
 	if missing := width - ansi.StringWidth(line); missing > 0 {
 		line += strings.Repeat(" ", missing)
 	}
 	return line
 }
 
-func (m *Model) titleTabStartX() int {
-	start := ansi.StringWidth(m.headerStyle.Render("Herald")) + ansi.StringWidth(titleTabGap)
-	if account := m.activeAccountLabel(); account != "" {
-		start += ansi.StringWidth(m.theme.Chrome.TabInactive.Style().Padding(0, 1).Render(account)) + ansi.StringWidth(titleTabGap)
-	}
-	return start
+func (m *Model) renderTabBar() string {
+	_, tabs := m.titleBarParts(m.windowWidth)
+	return strings.Join(tabs, "")
 }
 
-func (m *Model) renderTabBar() string {
-	inactive := m.theme.Chrome.TabInactive.Style().Padding(0, 2)
-	active := m.theme.Chrome.TabActive.Style().Padding(0, 2)
-
-	tab := func(item tabNavigationItem) string {
-		label := m.tabBarLabel(item)
-		if m.activeTab == item.tab {
-			return active.Render(label)
-		}
-		return inactive.Render(label)
+// The mouse uses these same rendered spans, including any remapped keys.
+// Reduce padding before shortening an account name or clipping a tab.
+func (m *Model) titleBarParts(width int) (string, []string) {
+	if width <= 0 {
+		width = 80
 	}
+	prefix := m.headerStyle.Render("Herald") + titleTabGap
+	account := m.activeAccountLabel()
 	tabs := m.visibleTopLevelTabNavigation()
-	rendered := make([]string, 0, len(tabs))
-	for _, item := range tabs {
-		rendered = append(rendered, tab(item))
+	labels := make([]string, len(tabs))
+	free := width - ansi.StringWidth(prefix)
+	for i, item := range tabs {
+		labels[i] = m.tabBarLabel(item)
+		free -= ansi.StringWidth(labels[i]) + 4
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, rendered...)
+	left, right := 2, 2
+	if free < 0 || (account != "" && free < ansi.StringWidth(account)+3) {
+		left, right = 1, 1
+		for i, label := range labels {
+			labels[i] = strings.Replace(label, "  ", " ", 1)
+			free += 3
+		}
+		if free < 0 || (account != "" && free < 7) {
+			left = 0
+			free += len(tabs)
+		}
+	}
+	if account != "" && free >= 5 {
+		prefix += m.theme.Chrome.TabInactive.Style().Padding(0, 1).Render(truncateVisual(account, free-3)) + titleTabGap
+	}
+	for i, item := range tabs {
+		role := m.theme.Chrome.TabInactive
+		if m.activeTab == item.tab {
+			role = m.theme.Chrome.TabActive
+		}
+		labels[i] = role.Style().Padding(0, right, 0, left).Render(labels[i])
+	}
+	return prefix, labels
 }
 
 func (m *Model) renderTopSyncStrip() string {
@@ -321,6 +334,18 @@ func (m *Model) renderStatusBar() string {
 	if msg := strings.TrimSpace(m.statusMessageForActiveTab()); msg != "" && !(m.demoMode && msg == "Demo data loaded") {
 		parts = append(parts, chromeBarPart(statusRole, m.theme.Severity.Info.Style().Render(msg)))
 	}
+	var badges []string
+	if m.demoMode {
+		badges = append(badges, chromeBarPart(statusRole, m.theme.Badges.Demo.Style().Render("[DEMO]")))
+	}
+	if m.dryRun {
+		badges = append(badges, chromeBarPart(statusRole, m.theme.Badges.DryRun.Style().Render("[DRY RUN]")))
+	}
+	compact := m.compactLayout(m.windowHeight)
+	if compact {
+		parts = append(parts, badges...)
+	}
+	primary := len(parts)
 	if account := m.activeAccountLabel(); account != "" {
 		parts = append(parts, account)
 	}
@@ -376,14 +401,8 @@ func (m *Model) renderStatusBar() string {
 		}
 	}
 
-	// Demo mode indicator
-	if m.demoMode {
-		parts = append(parts, chromeBarPart(statusRole, m.theme.Badges.Demo.Style().Render("[DEMO]")))
-	}
-
-	// Dry-run mode indicator
-	if m.dryRun {
-		parts = append(parts, chromeBarPart(statusRole, m.theme.Badges.DryRun.Style().Render("[DRY RUN]")))
+	if !compact {
+		parts = append(parts, badges...)
 	}
 
 	if m.vimFieldProfileActive() && m.activeTab == tabCompose {
@@ -410,6 +429,24 @@ func (m *Model) renderStatusBar() string {
 	}
 
 	line := filterPrefix + strings.Join(parts, "  │  ")
+	if compact && ansi.StringWidth(line) > w-2 {
+		// Keep messages and mode badges first, then fit whole details.
+		// appendTimelineStatusParts prepends the mouse-mode notice.
+		if m.timeline.mouseMode {
+			primary++
+		}
+		line = filterPrefix + strings.Join(parts[:primary], " │ ")
+		for _, part := range parts[primary:] {
+			next := line
+			if line != "" && line != filterPrefix {
+				next += " │ "
+			}
+			next += strings.TrimSpace(part)
+			if ansi.StringWidth(next) <= w-2 || line == filterPrefix {
+				line = next
+			}
+		}
+	}
 	return statusRole.Style().
 		Width(w).
 		Padding(0, 1).
@@ -532,19 +569,14 @@ func (m *Model) renderStatusHintDivider() string {
 // renderKeyHints renders the context-sensitive key hint line
 func (m *Model) renderKeyHints() string {
 	plan := m.buildLayoutPlan(m.windowWidth, m.windowHeight)
-	chrome := m.chromeState(plan)
-	w := m.windowWidth
-	if w <= 0 {
-		w = 80
-	}
-	return renderChromeLines(m.keyHintRows(w, chrome), w, m.theme.Chrome.HintBar)
+	return renderChromeLines(plan.HintRows, plan.Width, m.theme.Chrome.HintBar)
 }
 
 func (m *Model) rawKeyHints(chrome ChromeState) string {
 	return m.rawKeyHintsForWidth(m.windowWidth, chrome)
 }
 
-func (m *Model) keyHintRows(width int, chrome ChromeState) []string {
+func (m *Model) keyHintRows(width int, chrome ChromeState, compact bool) []string {
 	if m.quitConfirmationActive() {
 		return []string{"Esc: cancel"}
 	}
@@ -584,7 +616,40 @@ func (m *Model) keyHintRows(width int, chrome ChromeState) []string {
 		hints = m.modifierHintText(layer, chrome, hints)
 		return wrapModifierSegments(hints, width-2, 2)
 	}
+	if compact && chrome.ActiveTab == tabTimeline && !chrome.ShowLogs {
+		if line := m.compactTimelineHints(hints, width-2, chrome.FocusedPanel); line != "" {
+			return []string{line}
+		}
+	}
 	return wrapChromeSegments(hints, width-2, 2)
+}
+
+func (m *Model) compactTimelineHints(hints string, width, focus int) string {
+	separator := "  │  "
+	line := hints
+	if ansi.StringWidth(line) > width {
+		separator = "  "
+		line = strings.ReplaceAll(hints, "  │  ", separator)
+	}
+	if ansi.StringWidth(line) > width && m.timeline.selectedEmail != nil && !m.timeline.searchMode {
+		if focus == panelPreview {
+			line = strings.Replace(line, "z: full-screen", "z: full", 1)
+		} else if focus == panelTimeline {
+			// With a reader open, prioritize moving to it and closing it.
+			if action := m.timelineAction(CommandComposeNew, "new"); action != "" {
+				line = strings.Replace(line, separator+action+separator, separator, 1)
+			}
+		}
+	}
+	if ansi.StringWidth(line) > width {
+		return "" // retain the regular two rows for longer sets of controls
+	}
+	if key := m.commandHelpKey(keyboardScopeGlobal, CommandLayoutToggle); key != "" && !m.timeline.searchMode {
+		if extra := separator + key + ": layout"; ansi.StringWidth(line+extra) <= width {
+			line += extra
+		}
+	}
+	return line
 }
 
 func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {

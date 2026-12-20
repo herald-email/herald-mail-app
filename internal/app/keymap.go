@@ -64,12 +64,14 @@ const (
 	CommandMailUnsubscribeImmediate = "mail.unsubscribe_immediate"
 	CommandMailHideFuture           = "mail.hide_future"
 
-	CommandHelpOpen        = "help.open"
-	CommandHelpSearch      = "help.search"
-	CommandLogsToggle      = "logs.toggle"
-	CommandChatToggle      = "chat.toggle"
-	CommandAccountSwitcher = "account.switcher"
-	CommandAccountSignIn   = "account.sign_in"
+	CommandHelpOpen          = "help.open"
+	CommandLayoutToggle      = "layout.toggle"
+	CommandAttachmentsToggle = "mail.attachments_toggle"
+	CommandHelpSearch        = "help.search"
+	CommandLogsToggle        = "logs.toggle"
+	CommandChatToggle        = "chat.toggle"
+	CommandAccountSwitcher   = "account.switcher"
+	CommandAccountSignIn     = "account.sign_in"
 
 	CommandMemoryRestore = "memory.restore"
 	CommandSidebarToggle = "sidebar.toggle"
@@ -148,12 +150,14 @@ var commandCatalog = map[string]struct{}{
 	CommandMailUnsubscribeImmediate: {},
 	CommandMailHideFuture:           {},
 
-	CommandHelpOpen:        {},
-	CommandHelpSearch:      {},
-	CommandLogsToggle:      {},
-	CommandChatToggle:      {},
-	CommandAccountSwitcher: {},
-	CommandAccountSignIn:   {},
+	CommandHelpOpen:          {},
+	CommandLayoutToggle:      {},
+	CommandAttachmentsToggle: {},
+	CommandHelpSearch:        {},
+	CommandLogsToggle:        {},
+	CommandChatToggle:        {},
+	CommandAccountSwitcher:   {},
+	CommandAccountSignIn:     {},
 
 	CommandSidebarToggle: {},
 
@@ -357,6 +361,8 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	prefer(keyboardScopeGlobal, keyboardModeNormal, "q", CommandAppQuit)
 	add(keyboardScopeGlobal, keyboardModeNormal, "?", CommandHelpOpen)
 	add(keyboardScopeGlobal, keyboardModeNormal, "f12", CommandHelpOpen)
+	add(keyboardScopeGlobal, keyboardModeNormal, "f8", CommandLayoutToggle)
+	add("timeline", keyboardModeNormal, "f9", CommandAttachmentsToggle)
 	add(keyboardScopeGlobal, keyboardModeNormal, "S", CommandAppSettings)
 	prefer(keyboardScopeGlobal, keyboardModeNormal, "alt+r", CommandAppRefresh)
 	add(keyboardScopeGlobal, keyboardModeNormal, "ctrl+r", CommandAppRefresh)
@@ -674,6 +680,10 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "/"
 	case CommandHelpOpen:
 		return "?"
+	case CommandLayoutToggle:
+		return "f8"
+	case CommandAttachmentsToggle:
+		return "f9"
 	case CommandAccountSwitcher:
 		return "alt+A"
 	}
@@ -722,6 +732,10 @@ func shortcutKeyPressMsg(key string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyF3}
 	case "f4":
 		return tea.KeyPressMsg{Code: tea.KeyF4}
+	case "f8":
+		return tea.KeyPressMsg{Code: tea.KeyF8}
+	case "f9":
+		return tea.KeyPressMsg{Code: tea.KeyF9}
 	case "f6":
 		return tea.KeyPressMsg{Code: tea.KeyF6}
 	case "shift+f6":
