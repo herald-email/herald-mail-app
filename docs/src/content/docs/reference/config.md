@@ -253,7 +253,7 @@ chmod 600 ~/.herald/conf.yaml
 
 **Mail symbols and emoji** in **Settings → Theme Selection** controls decorative markers. It defaults to On. Choose **Plain text** or set `theme.symbols: false` for text markers including `[S]` for stars, `!` for unread and `[file]` for attachments.
 
-**Wide emoji in Timeline** defaults to **Auto**. Terminals that report Unicode grapheme support show original emoji. Otherwise Timeline uses `+` for attachments, `[emoji]` in the list and `[]` in the split header to keep columns aligned. The full reader and copied text keep the originals. If your terminal displays emoji in two cells, select **Wide** or set `theme.wide_emoji: true`. The separate plain-text marker preference still applies.
+**Wide emoji in Timeline** defaults to **Auto**. Terminals that report Unicode grapheme support show original emoji. Otherwise Timeline uses `+` for attachments and `[emoji]` in the list. The Timeline and Contacts split readers use `[]` for two-cell emoji, including in Save. Open Help while editing a path to identify each marker by its Unicode value, such as `[U+1F4EC]`. Full-screen mail, copied text, link targets and saved filenames keep the originals. If your terminal displays emoji in two cells, select **Wide** or set `theme.wide_emoji: true`. The separate plain-text marker preference still applies.
 
 Local theme files can be installed from Settings. A validated theme is copied to `~/.herald/themes/<name>.yaml` with private permissions.
 

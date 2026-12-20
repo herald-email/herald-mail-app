@@ -3250,6 +3250,7 @@ Use synthetic mail and a disposable Downloads folder. Compare tmux with two term
 - [x] Save the second attachment to an existing 512-character CSV path. Check the numbered alternative ends in ` (1).csv` before and after resizing. Repeat with a file created during the write. Accept the suggestion and check the extension in the success message, the original bytes and the new file at the exact displayed destination.
 - [x] Grow the same inbox from 18 to 26 rows at 80, 120 and 220 columns. Never lose a visible message on growth. Preserve short hints, active reading position, selected file and pinned layout after resizing or restart. Check long paragraphs, code and tables at wide sizes.
 - [x] Mix CJK, emoji, plain text, stars, unread, selection and attachment markers in light, dark and unstyled views. Compare borders on redraw, resize and focus change in two width modes and a native terminal where available. Check the accessible focus label and optional symbols.
+- [x] In Auto, compare an 80×24 split message and a 120×40 wrapped Save path on Unicode 6 and 11. Check one right edge and no extra dash through edits, Help and resizing. Keep literal copy, links, saved names, full-screen mail and Wide mode. Verify Help identifies each emoji by its Unicode value and preserves repeated spaces. Select and edit joined characters as a unit in Timeline and Contacts.
 
 ## TC-UI-Interruptions — Resume a file save or Chat after an interruption
 

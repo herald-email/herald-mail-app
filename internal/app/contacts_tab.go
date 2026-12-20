@@ -764,7 +764,11 @@ func (m *Model) renderContactsTab(width, height int) string {
 	// --- Right panel: contact detail ---
 	rightRows := m.contactsRightPanelSelectableRows(rightW, contentH)
 	rightLines := renderPreviewSelectableRows(m.theme, rightRows, previewSelectionContacts, m.previewSelection, 0)
-	rightPanel := makePanel(rightBorderColor, rightW).Render(strings.Join(rightLines, "\n"))
+	content := strings.Join(rightLines, "\n")
+	if m.contactPreviewEmail != nil {
+		content = m.splitReaderText(content)
+	}
+	rightPanel := makePanel(rightBorderColor, rightW).Render(content)
 
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftPanel, panelGap, rightPanel)
 }

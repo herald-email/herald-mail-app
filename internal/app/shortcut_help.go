@@ -603,7 +603,12 @@ func (m *Model) shortcutHelpLines(width int) []string {
 			if descWidth < 12 {
 				descWidth = 12
 			}
-			descLines := wrapLines(entry.Desc, descWidth)
+			var descLines []string
+			if section.Title == "Save attachment" && entry.Key == "Path" {
+				descLines = strings.Split(ansi.Hardwrap(entry.Desc, descWidth, true), "\n")
+			} else {
+				descLines = wrapLines(entry.Desc, descWidth)
+			}
 			if len(descLines) == 0 {
 				descLines = []string{""}
 			}
@@ -793,12 +798,31 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 			{"Enter", "Save attachment to the displayed path"},
 			{"Esc", "Cancel and return to the same file"},
 		}
+		marked := m.savePathHasEmojiMarker()
+		if marked {
+			entries = append(entries, shortcutHelpEntry{"[]", "Auto shows [] for emoji. The path below identifies each by its Unicode value. Save keeps the original name."})
+		}
 		if files.detail != "" {
 			entries = append(entries, shortcutHelpEntry{"Problem", files.attachmentSaveWarning})
 			if files.component != "" {
 				entries = append(entries, shortcutHelpEntry{"Component", mailHeaderText(files.component)})
 			}
-			entries = append(entries, shortcutHelpEntry{"Details", mailHeaderText(files.detail)}, shortcutHelpEntry{"Path", mailHeaderText(files.attachmentSaveInput.Value())})
+			entries = append(entries, shortcutHelpEntry{"Details", mailHeaderText(files.detail)})
+		}
+		if marked || files.detail != "" {
+			path := mailSingleLine(files.attachmentSaveInput.Value())
+			if marked {
+				// Distinguish filenames that look alike in the two-cell editor.
+				path = replaceUncertainEmoji(path, func(cluster string) string {
+					return fmt.Sprintf("%U", []rune(cluster))
+				})
+			}
+			entries = append(entries, shortcutHelpEntry{"Path", path})
+		}
+		if !m.timelineWideEmoji() && (m.activeTab == tabContacts || !m.timeline.fullScreen) {
+			for i := range entries {
+				entries[i].Desc = m.splitReaderText(entries[i].Desc)
+			}
 		}
 		return []shortcutHelpSection{{"Save attachment", entries}}
 	}

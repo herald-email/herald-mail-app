@@ -453,11 +453,6 @@ func (m *Model) renderEmailPreviewFrame() emailPreviewRender {
 	renderedHeaderLines := renderPreviewSelectableRows(m.theme, headerRows, previewSelectionTimeline, m.previewSelection, 0)
 	selectionRowOffset := len(headerRows)
 	for _, line := range renderedHeaderLines {
-		if !m.timelineWideEmoji() {
-			// Retain two cells and copy offsets in this bordered header.
-			// Selection, the full reader and the message keep the original.
-			line = timelineCompatibleText(line, "[]")
-		}
 		sb.WriteString(line + "\n")
 	}
 
@@ -561,8 +556,9 @@ func (m *Model) renderEmailPreviewFrame() emailPreviewRender {
 		BorderForeground(borderColor).
 		PaddingLeft(1)
 
+	content := fitPanelContentHeight(sb.String(), panelHeight)
 	return emailPreviewRender{
-		Panel:             panelStyle.Render(fitPanelContentHeight(sb.String(), panelHeight)),
+		Panel:             panelStyle.Render(m.splitReaderText(content)),
 		NativeOverlays:    nativeOverlays,
 		DocumentStartLine: documentStartLine,
 		PanelInnerHeight:  panelHeight,

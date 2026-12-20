@@ -728,7 +728,11 @@ func (m *Model) rawKeyHintsForWidth(w int, chrome ChromeState) string {
 	} else if m.activeTab == tabCompose && m.attachmentInputActive {
 		return m.composeAttachmentHints()
 	} else if m.activeReaderAttachments().attachmentSavePrompt {
-		return "Enter: save attachment  │  Esc: cancel"
+		hints := "Enter: save attachment  │  Esc: cancel"
+		if m.savePathHasEmojiMarker() {
+			hints = joinHintSegments(hints, "[] = emoji")
+		}
+		return hints
 	} else if chrome.ShowLogs {
 		hints = joinHintSegments(
 			fmt.Sprintf("%s/esc: close logs", displayShortcutKey(m.commandKey(keyboardScopeGlobal, CommandLogsToggle), keyDisplayHint)),

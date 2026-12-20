@@ -1099,6 +1099,7 @@ Starred state should stand out without shifting sender alignment or relying sole
 
 - [x] Reserve stable read/star marker cells and show a textual Starred cue in message details.
 - [x] Add a saved Mail symbols and emoji toggle with ASCII marker/attachment/thread fallbacks and grapheme-aware subject truncation.
+- [x] Use a two-cell emoji marker in split readers and Save when Auto cannot verify terminal widths. Keep the original message, copied characters and filename.
 
 ## Provider labels — UI review #90
 Mail provider labels represent multiple mailbox memberships independently of AI tags. The label picker preserves Inbox membership and changes only labels explicitly toggled by the user.

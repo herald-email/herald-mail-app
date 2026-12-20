@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -45,7 +46,7 @@ func (f *readerAttachments) openSave(email *models.EmailData, body *models.Email
 	}
 	f.saveRef = email.MessageRef()
 	f.saveFile = &body.Attachments[f.selectedAttachment]
-	name := filepath.Base(strings.ReplaceAll(mailHeaderText(f.saveFile.Filename), "\\", "/"))
+	name := filepath.Base(strings.ReplaceAll(strings.TrimSpace(mailSingleLine(f.saveFile.Filename)), "\\", "/"))
 	if name == "." || name == ".." || name == "/" {
 		name = "attachment"
 	}
@@ -57,6 +58,14 @@ func (f *readerAttachments) openSave(email *models.EmailData, body *models.Email
 	f.attachmentSaveInput.Focus()
 	f.attachmentSaveIssue = issue
 	f.attachmentSavePrompt = true
+}
+
+func (m *Model) savePathHasEmojiMarker() bool {
+	if m.activeTab == tabTimeline && m.timeline.fullScreen {
+		return false
+	}
+	path := m.activeReaderAttachments().attachmentSaveInput.Value()
+	return m.splitReaderText(path) != path
 }
 
 func (m *Model) handleReaderAttachmentSave(msg tea.KeyPressMsg) tea.Cmd {
@@ -111,12 +120,57 @@ func (m *Model) handleReaderAttachmentSave(msg tea.KeyPressMsg) tea.Cmd {
 
 func (f *readerAttachments) editDestination(msg tea.Msg) tea.Cmd {
 	before := f.attachmentSaveInput.Value()
+	// Bubbles edits one rune per key. A joined filename character needs a
+	// single caret stop and a single delete, including the Ctrl aliases.
+	if k, ok := msg.(tea.KeyPressMsg); ok {
+		input := &f.attachmentSaveInput
+		keys := input.KeyMap
+		back := key.Matches(k, keys.CharacterBackward, keys.DeleteCharacterBackward)
+		if back || key.Matches(k, keys.CharacterForward, keys.DeleteCharacterForward) {
+			pos := input.Position()
+			if back {
+				pos--
+			}
+			start, end := previewGraphemeBounds(before, pos)
+			if pos >= 0 && end-start > 1 {
+				switch {
+				case key.Matches(k, keys.CharacterBackward):
+					input.SetCursor(start)
+				case key.Matches(k, keys.CharacterForward):
+					input.SetCursor(end)
+				default:
+					runes := []rune(before)
+					input.SetValue(string(runes[:start]) + string(runes[end:]))
+					input.SetCursor(start)
+					f.attachmentSaveIssue = attachmentSaveIssue{}
+				}
+				return nil
+			}
+		}
+	}
 	var cmd tea.Cmd
 	f.attachmentSaveInput, cmd = f.attachmentSaveInput.Update(msg)
 	if f.attachmentSaveInput.Value() != before {
 		f.attachmentSaveIssue = attachmentSaveIssue{}
 	}
 	return cmd
+}
+
+// Render the complete character under the virtual cursor. Styling its first
+// rune alone breaks emoji joins and changes the width before wrapping.
+func attachmentInputView(input textinput.Model) string {
+	value := input.Value()
+	start, end := previewGraphemeBounds(value, input.Position())
+	if end-start <= 1 {
+		return input.View()
+	}
+	runes := []rune(value)
+	// Use a copy so the cursor keeps its style and blink state while the
+	// real field, clipboard text and save destination stay literal.
+	input.SetValue(" ")
+	input.CursorStart()
+	cursor := strings.Replace(input.View(), " ", string(runes[start:end]), 1)
+	return string(runes[:start]) + cursor + string(runes[end:])
 }
 
 func (m *Model) contactsHasAttachments() bool {
@@ -234,7 +288,7 @@ func (m *Model) readerAttachmentLines(width int, full bool, f *readerAttachments
 		if len(files) > limit {
 			prefix += fmt.Sprintf("%d/%d ", i+1, len(files))
 		}
-		name := mailHeaderText(att.Filename)
+		name := strings.TrimSpace(mailSingleLine(att.Filename))
 		size := fmt.Sprintf("%.1f KB", float64(att.Size)/1024)
 		if att.Size >= 1024*1024 {
 			size = fmt.Sprintf("%.1f MB", float64(att.Size)/(1024*1024))
@@ -271,7 +325,7 @@ func (m *Model) readerAttachmentLines(width int, full bool, f *readerAttachments
 		// follow the cursor and indicate hidden text at either edge.
 		input.SetWidth(0)
 		input.SetCursor(input.Position())
-		field := input.View()
+		field := attachmentInputView(input)
 		available := max(1, 2*width-ansi.StringWidth(prompt)-1)
 		if total := ansi.StringWidth(field); total > available {
 			cursor := ansi.StringWidth(string([]rune(input.Value())[:input.Position()]))

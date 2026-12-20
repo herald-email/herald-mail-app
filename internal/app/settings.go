@@ -1990,7 +1990,7 @@ func (s *Settings) buildForm() {
 			huh.NewOption("Haunted Broadcast", "haunted-broadcast"),
 		).Value(&s.imageStyle),
 		huh.NewConfirm().Title("Mail symbols and emoji").Description("Stars, unread, attachment and thread markers. Off uses plain text for limited fonts.").Affirmative("On").Negative("Plain text").Value(&s.mailSymbols),
-		huh.NewConfirm().Title("Wide emoji in Timeline").Description("Choose Wide if emoji take two columns. Auto uses [emoji] on unverified terminals.").Affirmative("Wide").Negative("Auto").Value(&s.wideEmoji),
+		huh.NewConfirm().Title("Wide emoji in Timeline").Description("Auto may show [emoji] in lists and [] in split readers and Save. Choose Wide for two-cell emoji.").Affirmative("Wide").Negative("Auto").Value(&s.wideEmoji),
 		huh.NewInput().
 			Title("Install local theme YAML").
 			Description("Validated and copied into ~/.herald/themes. Leave blank to skip install.").

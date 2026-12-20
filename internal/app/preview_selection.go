@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -458,7 +459,7 @@ func (s *previewSelectionState) begin(surface previewSelectionSurface, row, col 
 		return
 	}
 	row = clampInt(row, 0, len(rows)-1)
-	col = clampInt(col, 0, previewSelectableRowLen(rows[row]))
+	col, _ = previewGraphemeBounds(rows[row].Plain, col)
 	p := previewSelectionPoint{Row: row, Col: col}
 	*s = previewSelectionState{
 		Active:       true,
@@ -484,26 +485,36 @@ func (s *previewSelectionState) toggleSelecting() {
 }
 
 func previewSelectableRowLen(row previewSelectableRow) int {
-	return len([]rune(row.Plain))
+	return utf8.RuneCountInString(row.Plain)
+}
+
+// Selection and reflow store rune offsets. Keep cursor and selection edges
+// on complete characters even when a glyph consists of several runes.
+func previewGraphemeBounds(text string, col int) (start, end int) {
+	for len(text) > 0 {
+		cluster, _ := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		end = start + utf8.RuneCountInString(cluster)
+		if col < end {
+			return start, end
+		}
+		start = end
+		text = text[len(cluster):]
+	}
+	return start, start
 }
 
 func previewColumnToRuneIndex(text string, colCells int) int {
-	if colCells <= 0 {
-		return 0
-	}
-	runes := []rune(text)
-	cells := 0
-	for i, r := range runes {
-		w := ansi.StringWidth(string(r))
-		if w < 1 {
-			w = 1
+	index := 0
+	for len(text) > 0 {
+		cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		if colCells < width {
+			break
 		}
-		if colCells < cells+w {
-			return i
-		}
-		cells += w
+		colCells -= width
+		index += utf8.RuneCountInString(cluster)
+		text = text[len(cluster):]
 	}
-	return len(runes)
+	return index
 }
 
 func (s *previewSelectionState) move(rows []previewSelectableRow, dRow, dCol int) {
@@ -511,13 +522,16 @@ func (s *previewSelectionState) move(rows []previewSelectableRow, dRow, dCol int
 		return
 	}
 	row := clampInt(s.Cursor.Row+dRow, 0, len(rows)-1)
+	text := rows[row].Plain
 	col := s.Cursor.Col
-	if dRow != 0 {
-		col = s.PreferredCol
-	} else {
-		col += dCol
+	switch {
+	case dRow != 0:
+		col, _ = previewGraphemeBounds(text, s.PreferredCol)
+	case dCol > 0:
+		_, col = previewGraphemeBounds(text, col+dCol-1)
+	default:
+		col, _ = previewGraphemeBounds(text, col+dCol)
 	}
-	col = clampInt(col, 0, previewSelectableRowLen(rows[row]))
 	s.Cursor = previewSelectionPoint{Row: row, Col: col}
 	if dRow == 0 {
 		s.PreferredCol = col
@@ -578,8 +592,7 @@ func previewSelectionRowInterval(sel previewSelectionState, row int, rowLen int)
 }
 
 func renderPreviewSelectionText(theme Theme, text string, row int, sel previewSelectionState) string {
-	runes := []rune(text)
-	rowLen := len(runes)
+	rowLen := utf8.RuneCountInString(text)
 	start, end, selected := previewSelectionRowInterval(sel, row, rowLen)
 	cursorCol := sel.Cursor.Col
 	cursorOnRow := sel.Active && sel.Cursor.Row == row
@@ -597,16 +610,19 @@ func renderPreviewSelectionText(theme Theme, text string, row int, sel previewSe
 	selectionStyle := theme.Focus.VisualSelection.Style()
 	cursorStyle := theme.Focus.SelectionActive.Style()
 	var sb strings.Builder
-	for i, r := range runes {
-		ch := string(r)
+	for i := 0; len(text) > 0; {
+		ch, _ := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		next := i + utf8.RuneCountInString(ch)
 		switch {
-		case cursorOnRow && i == cursorCol:
+		case cursorOnRow && i <= cursorCol && cursorCol < next:
 			sb.WriteString(cursorStyle.Render(ch))
-		case selected && i >= start && i < end:
+		case selected && i < end && next > start:
 			sb.WriteString(selectionStyle.Render(ch))
 		default:
 			sb.WriteString(ch)
 		}
+		i = next
+		text = text[len(ch):]
 	}
 	if cursorOnRow && cursorCol >= rowLen {
 		sb.WriteString(cursorStyle.Render(" "))
@@ -626,24 +642,7 @@ func previewSelectionPlain(rows []previewSelectableRow, sel previewSelectionStat
 	hi.Row = clampInt(hi.Row, 0, len(rows)-1)
 	var out []string
 	for row := lo.Row; row <= hi.Row; row++ {
-		text := rows[row].Plain
-		runes := []rune(text)
-		start, end := 0, len(runes)
-		switch {
-		case lo.Row == hi.Row:
-			start, end = lo.Col, hi.Col+1
-		case row == lo.Row:
-			start = lo.Col
-		case row == hi.Row:
-			end = hi.Col + 1
-		}
-		start = clampInt(start, 0, len(runes))
-		end = clampInt(end, start, len(runes))
-		if len(runes) == 0 && rows[row].Image != nil {
-			out = append(out, rows[row].Plain)
-			continue
-		}
-		out = append(out, string(runes[start:end]))
+		out = append(out, previewSelectionPlainForRow(rows[row], row, lo, hi))
 	}
 	return strings.Join(out, "\n")
 }
@@ -665,7 +664,7 @@ func previewSelectionHTML(rows []previewSelectableRow, sel previewSelectionState
 			parts = append(parts, html.EscapeString(firstNonEmptyString(plain, rows[row].Plain)))
 			continue
 		}
-		if previewSelectionCoversWholeRow(rows[row], row, lo, hi) && strings.TrimSpace(rows[row].HTML) != "" {
+		if plain == rows[row].Plain && strings.TrimSpace(rows[row].HTML) != "" {
 			parts = append(parts, rows[row].HTML)
 			continue
 		}
@@ -678,34 +677,17 @@ func previewSelectionHTML(rows []previewSelectableRow, sel previewSelectionState
 }
 
 func previewSelectionPlainForRow(row previewSelectableRow, rowIdx int, lo, hi previewSelectionPoint) string {
-	text := row.Plain
-	runes := []rune(text)
-	start, end := 0, len(runes)
-	switch {
-	case lo.Row == hi.Row:
-		start, end = lo.Col, hi.Col+1
-	case rowIdx == lo.Row:
-		start = lo.Col
-	case rowIdx == hi.Row:
-		end = hi.Col + 1
+	if rowIdx != lo.Row && rowIdx != hi.Row {
+		return row.Plain
 	}
-	start = clampInt(start, 0, len(runes))
-	end = clampInt(end, start, len(runes))
-	return string(runes[start:end])
-}
-
-func previewSelectionCoversWholeRow(row previewSelectableRow, rowIdx int, lo, hi previewSelectionPoint) bool {
-	rowLen := previewSelectableRowLen(row)
-	switch {
-	case lo.Row == hi.Row:
-		return lo.Col <= 0 && hi.Col >= maxInt(0, rowLen-1)
-	case rowIdx == lo.Row:
-		return lo.Col <= 0
-	case rowIdx == hi.Row:
-		return hi.Col >= maxInt(0, rowLen-1)
-	default:
-		return true
+	start, end := 0, previewSelectableRowLen(row)
+	if rowIdx == lo.Row && lo.Col > 0 {
+		start, _ = previewGraphemeBounds(row.Plain, lo.Col)
 	}
+	if rowIdx == hi.Row && hi.Col < end {
+		_, end = previewGraphemeBounds(row.Plain, hi.Col)
+	}
+	return string([]rune(row.Plain)[start:max(start, end)])
 }
 
 func previewAllPlain(rows []previewSelectableRow) string {

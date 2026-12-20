@@ -43,7 +43,12 @@ func timelineFitText(text string, width int) string {
 // mailHeaderText keeps user-authored graphemes, including emoji joins and
 // accents, but never lets a header introduce terminal styling or new rows.
 func mailHeaderText(raw string) string {
-	clean := strings.Map(func(r rune) rune {
+	return strings.Join(strings.Fields(mailSingleLine(raw)), " ")
+}
+
+// Filenames can contain repeated spaces that are significant on disk.
+func mailSingleLine(raw string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
 			return ' '
@@ -52,7 +57,6 @@ func mailHeaderText(raw string) string {
 		}
 		return r
 	}, ansi.Strip(raw))
-	return strings.Join(strings.Fields(clean), " ")
 }
 
 func mailCursorMark(theme Theme) string {
@@ -62,9 +66,22 @@ func mailCursorMark(theme Theme) string {
 	return "›"
 }
 
+// Apply the two-cell marker only to the final bordered pane, after wrapping
+// and selection. Clipboard rows, editor values and full-screen mail stay literal.
+func (m *Model) splitReaderText(content string) string {
+	if m.timelineWideEmoji() {
+		return content
+	}
+	return timelineCompatibleText(content, "[]")
+}
+
 // timelineCompatibleText substitutes only pictographs with uncertain cell
 // widths. Never alter the stored row, message or selectable reader text.
 func timelineCompatibleText(value, replacement string) string {
+	return replaceUncertainEmoji(value, func(string) string { return replacement })
+}
+
+func replaceUncertainEmoji(value string, replacement func(string) string) string {
 	if !strings.ContainsFunc(value, func(r rune) bool {
 		return r >= 0x1f000 && r <= 0x1faff || r >= 0x2300 && r <= 0x27ff || r == 0xfe0f
 	}) {
@@ -72,10 +89,19 @@ func timelineCompatibleText(value, replacement string) string {
 	}
 	var out strings.Builder
 	for len(value) > 0 {
+		// Control sequences can contain Unicode, especially OSC 8 link targets.
+		if value[0] == '\x1b' {
+			seq, _, n, _ := ansi.DecodeSequence(value, 0, nil)
+			if n > 0 {
+				out.WriteString(seq)
+				value = value[n:]
+				continue
+			}
+		}
 		cluster, width := ansi.FirstGraphemeCluster(value, ansi.GraphemeWidth)
 		r, _ := utf8.DecodeRuneInString(cluster)
 		if width == 2 && (r >= 0x1f000 && r <= 0x1faff || r >= 0x2300 && r <= 0x27ff || strings.ContainsRune(cluster, 0xfe0f)) {
-			out.WriteString(replacement)
+			out.WriteString(replacement(cluster))
 		} else {
 			out.WriteString(cluster)
 		}

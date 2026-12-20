@@ -40,7 +40,7 @@ func isAllowedUISymbol(r rune) bool {
 
 // StripInvisibleChars removes zero-width and formatting Unicode characters
 // (U+200B, U+FEFF, U+034F, etc.) that appear as visible noise in terminal
-// output. Regular whitespace (space, tab, newline) is preserved.
+// output. Keep whitespace and join controls used in scripts and emoji.
 func StripInvisibleChars(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -49,6 +49,8 @@ func StripInvisibleChars(s string) string {
 			b.WriteRune(r)
 		case r == '\u00a0' || r == '\u202f':
 			b.WriteRune(' ')
+		case r == '\u200c' || r == '\u200d':
+			b.WriteRune(r)
 		case unicode.Is(unicode.Cf, r):
 			// skip format characters (zero-width, BOM, etc.)
 		case r == '\u034f':
