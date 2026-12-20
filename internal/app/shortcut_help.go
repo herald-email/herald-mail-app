@@ -589,6 +589,28 @@ func (m *Model) shortcutHelpContextTitle() string {
 	}
 }
 
+// Wrap the displayed path without cleaning separators or collapsing spaces.
+// Only the last two rows need adjustment, so Help keeps its scroll range.
+func wrapSaveHelpPath(path string, width int) []string {
+	lines := strings.Split(ansi.Hardwrap(path, width, true), "\n")
+	last := len(lines) - 1
+	if last == 0 || strings.ContainsAny(lines[last], "/\\") {
+		return lines // The whole filename already fits on the final row.
+	}
+
+	tail := lines[last-1] + lines[last]
+	cut := strings.LastIndexAny(tail, "/\\") + 1
+	if cut > 0 && ansi.StringWidth(tail[cut:]) <= width {
+		// Keep the entire basename, including numbered suffixes, together.
+		lines[last-1], lines[last] = tail[:cut], tail[cut:]
+	} else if ansi.StringWidth(lines[last]) < width/2 {
+		// A name wider than one row still needs a readable ending.
+		left := ansi.Truncate(tail, (ansi.StringWidth(tail)+1)/2, "")
+		lines[last-1], lines[last] = left, tail[len(left):]
+	}
+	return lines
+}
+
 func (m *Model) shortcutHelpLines(width int) []string {
 	sections := m.shortcutHelpFilteredSections()
 	lines := make([]string, 0, 40)
@@ -605,7 +627,7 @@ func (m *Model) shortcutHelpLines(width int) []string {
 			}
 			var descLines []string
 			if section.Title == "Save attachment" && entry.Key == "Path" {
-				descLines = strings.Split(ansi.Hardwrap(entry.Desc, descWidth, true), "\n")
+				descLines = wrapSaveHelpPath(entry.Desc, descWidth)
 			} else {
 				descLines = wrapLines(entry.Desc, descWidth)
 			}

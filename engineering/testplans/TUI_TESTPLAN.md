@@ -3251,6 +3251,7 @@ Use synthetic mail and a disposable Downloads folder. Compare tmux with two term
 - [x] Grow the same inbox from 18 to 26 rows at 80, 120 and 220 columns. Never lose a visible message on growth. Preserve short hints, active reading position, selected file and pinned layout after resizing or restart. Check long paragraphs, code and tables at wide sizes.
 - [x] Mix CJK, emoji, plain text, stars, unread, selection and attachment markers in light, dark and unstyled views. Compare borders on redraw, resize and focus change in two width modes and a native terminal where available. Check the accessible focus label and optional symbols.
 - [x] In Auto, compare an 80×24 split message and a 120×40 wrapped Save path on Unicode 6 and 11. Check one right edge and no extra dash through edits, Help and resizing. Keep literal copy, links, saved names, full-screen mail and Wide mode. Verify Help identifies each emoji by its Unicode value and preserves repeated spaces. Select and edit joined characters as a unit in Timeline and Contacts.
+- [x] In Timeline and Contacts, open Save Help on an edited path that exceeds the row by one letter. At 80, 120 and 220 columns keep the whole filename together when it fits, including emoji codes, double spaces and numbered extensions. Check a name wider than one line and return through the small-window guard with the same path and caret.
 
 ## TC-UI-Interruptions — Resume a file save or Chat after an interruption
 
