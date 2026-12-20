@@ -101,7 +101,7 @@ Press `2` to open Contacts. Herald loads contacts from the backend and, on macOS
 
 Contacts reads and stores sender addresses, display names, company/topic metadata, message counts, recent email references, and optional embeddings. On macOS, read-only Apple Contacts import can add address book contacts through the backend using Contacts.framework. Enrichment sends selected contact and email-derived context to the configured AI backend. Herald Memories dossiers read local memory records and source evidence without writing contact fields.
 
-The macOS address book belongs to the OS user. Changing the profile, cache or home directory does not isolate it. Set `HERALD_DISABLE_APPLE_CONTACTS=1` before launching the TUI or SSH server to prevent future imports. Demo mode skips the import. Existing cached entries can remain after disconnecting mail. Review [retained data](/advanced/account-disconnect/#review-retained-data) before disposing of a profile.
+The macOS address book belongs to the OS user. Changing the profile, cache or home directory does not isolate it. The v0.10 and v0.13 betas ignore this switch. In [v0.14.0-beta.1](/whats-new-in-v0-14/), set `HERALD_DISABLE_APPLE_CONTACTS=1` before launching the TUI or SSH server to prevent future imports. Demo mode skips the import. Existing cached entries can remain after disconnecting mail. Review [retained data](/advanced/account-disconnect/#review-retained-data) before disposing of a profile.
 
 ## Troubleshooting
 

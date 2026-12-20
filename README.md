@@ -7,7 +7,7 @@
 </p>
 
 > [!NOTE]
-> Herald v0.7.4-beta.1 is the current beta: Herald Memories, Compose Radar, Gollem-backed chat, macOS preview printing, Timeline range selection, and AI role assignment controls build on the Gmail API and Calendar source platform from v0.6, with safer multi-account mail cleanup, preview unsubscribe, archive, non-ASCII header, and forwarded-attachment handling.
+> [Herald v0.14.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.14.0-beta.1) is the current beta. Search shows which messages it covers, the reader keeps your place as you resize, and attachment saves let you correct a failed path. Read [What's New in v0.14](https://docs.herald-mail.app/whats-new-in-v0-14/) for the full list and [upgrade instructions](https://docs.herald-mail.app/whats-new-in-v0-14/#before-you-upgrade) before opening an existing profile.
 
 **Email and calendar in your terminal, without turning setup into a project.** Herald gives you a GUI-like, terminal-native workspace with mouse-friendly controls, full keyboard flow, and context help when you press `?`. Try demo mode before connecting an inbox; keep AI optional and local-first when you want classification, semantic search, quick replies, or chat; and use MCP or SSH when your terminal workflow wants to reach further.
 
@@ -212,7 +212,7 @@ Nightly artifacts expire after 14 days. Use Homebrew or beta releases for normal
 
 ```bash
 # Install the primary CLI from source (Go 1.26+ required)
-go install github.com/herald-email/herald-mail-app/cmd/herald@latest
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.14.0-beta.1
 herald --demo
 
 # Or build from a checkout
@@ -231,8 +231,8 @@ MCP and SSH surfaces. The legacy wrapper packages remain installable only for
 existing configs and scripts that still call the old binary names:
 
 ```bash
-go install github.com/herald-email/herald-mail-app/cmd/herald-mcp-server@latest
-go install github.com/herald-email/herald-mail-app/cmd/herald-ssh-server@latest
+go install github.com/herald-email/herald-mail-app/cmd/herald-mcp-server@v0.14.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald-ssh-server@v0.14.0-beta.1
 ```
 
 ---
@@ -351,7 +351,7 @@ Herald exposes an MCP server over stdio through `herald mcp`, so AI tools can re
 ![Herald MCP server demo](assets/demo/mcp-demo.gif)
 
 ```bash
-go install github.com/herald-email/herald-mail-app/cmd/herald@latest
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.14.0-beta.1
 
 # Or build from a checkout:
 go build -o bin/herald ./cmd/herald

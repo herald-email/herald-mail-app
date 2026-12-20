@@ -5,7 +5,7 @@ description: Configure Herald the first time it starts without an existing confi
 
 The first-run wizard appears when Herald cannot find a usable config at the default path or at the path passed with `-config`. It connects a mail account first, applies safe defaults, and lets people customize optional preferences only when they choose to.
 
-On macOS, a separate profile can still import the system address book if Contacts access is granted. To prevent this, launch with `HERALD_DISABLE_APPLE_CONTACTS=1 herald` and keep that setting on future launches. Demo mode skips this import.
+On macOS, a separate profile can still import the system address book if Contacts access is granted. In [v0.14.0-beta.1](/whats-new-in-v0-14/), prevent future imports by launching with `HERALD_DISABLE_APPLE_CONTACTS=1 herald` and keeping that setting on future launches. The v0.10 and v0.13 betas lack this switch. Demo mode skips this import.
 
 ## Overview
 

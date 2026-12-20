@@ -50,3 +50,7 @@ herald --demo
 ## Previous Release
 
 The v0.12 line added refreshes for calendar changes made outside Herald during an open session. See [What's New in v0.12](/whats-new-in-v0-12/) for details.
+
+## Next Release
+
+[What's New in v0.14](/whats-new-in-v0-14/) covers reader and attachment fixes, profile migration, and the new privacy controls.

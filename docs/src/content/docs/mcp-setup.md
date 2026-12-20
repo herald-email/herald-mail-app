@@ -8,7 +8,7 @@ Herald exposes MCP through the primary `herald mcp` subcommand. It reads the con
 ## Install or Build
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@latest
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.14.0-beta.1
 ```
 
 From a local checkout, you can also build the same primary CLI:

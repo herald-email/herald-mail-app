@@ -38,7 +38,7 @@ herald
 For source installs or development:
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@latest
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.14.0-beta.1
 herald --demo
 
 # Or build from a checkout:
@@ -58,9 +58,9 @@ configure AI, and save the generated config.
 
 Nightly builds are available as short-lived GitHub Actions artifacts for testers who want the latest successful `main` build before the next beta tag. See [Nightly Builds](/nightly-builds/) for download steps and channel rules.
 
-## New in v0.13
+## New in v0.14
 
-Resume drafts, edit Gmail labels, and navigate a clearer calendar. See [What's New in v0.13](/whats-new-in-v0-13/) for the fixes and upgrade instructions.
+[Herald v0.14.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.14.0-beta.1) keeps your place as you resize the reader, helps you recover an attachment save and shows which messages a bulk action will affect. Read [What's New in v0.14](/whats-new-in-v0-14/) before upgrading an existing profile.
 
 ![Chat panel open beside Timeline](/screenshots/chat-panel-open.png)
 
