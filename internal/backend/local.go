@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
+	"github.com/herald-email/herald-mail-app/internal/unsubscribe"
 	"net/mail"
 	"os/exec"
 	"runtime"
@@ -39,6 +39,14 @@ type LocalBackend struct {
 	rawProgressCh    chan models.ProgressInfo
 	syncEventsCh     chan models.FolderSyncEvent
 	closed           atomic.Bool
+	closeOnce        sync.Once
+	closeErr         error
+	lifetimeOnce     sync.Once
+	lifetimeCtx      context.Context
+	stopWorkers      context.CancelFunc
+	workers          sync.WaitGroup
+	publishMu        sync.RWMutex
+	idleMu           sync.Mutex
 	loadCoordinator  *latestWinsLoadCoordinator
 	activeLoadMu     sync.RWMutex
 	activeLoad       folderLoadRequest
@@ -340,9 +348,15 @@ func NewLocal(cfg *config.Config, configPath string, classifier ai.AIClient) (*L
 			b.memoryService = service
 		}
 	}
-	go b.fanoutProgressLoop()
-	go b.loadWorker()
+	b.workers.Go(b.fanoutProgressLoop)
+	b.workers.Go(b.loadWorker)
 	return b, nil
+}
+
+// lifetime also supports small backends constructed directly by tests.
+func (b *LocalBackend) lifetime() context.Context {
+	b.lifetimeOnce.Do(func() { b.lifetimeCtx, b.stopWorkers = context.WithCancel(context.Background()) })
+	return b.lifetimeCtx
 }
 
 // Load schedules a folder sync and immediately emits a generation-tagged
@@ -350,6 +364,10 @@ func NewLocal(cfg *config.Config, configPath string, classifier ai.AIClient) (*L
 // reaches the IMAP lane.
 func (b *LocalBackend) Load(folder string) {
 	b.reconcileMu.Lock()
+	if b.closed.Load() {
+		b.reconcileMu.Unlock()
+		return
+	}
 	req := b.loadCoordinator.Submit(folder)
 	b.latestLoadGeneration = req.Generation
 	if b.reconcileCancel != nil {
@@ -372,19 +390,21 @@ func (b *LocalBackend) Load(folder string) {
 }
 
 func (b *LocalBackend) sendProgress(p models.ProgressInfo) {
+	b.publishMu.RLock()
+	defer b.publishMu.RUnlock()
 	if b.progressCh == nil || b.closed.Load() {
 		return
 	}
 	b.tracef("forward progress: phase=%s current=%d total=%d message=%q", p.Phase, p.Current, p.Total, summarizeTraceMessage(p.Message))
-	defer func() {
-		if recover() != nil {
-			// Close() can race with an in-flight send during TUI/SSH shutdown.
-		}
-	}()
-	b.progressCh <- p
+	select {
+	case b.progressCh <- p:
+	case <-b.lifetime().Done():
+	}
 }
 
 func (b *LocalBackend) emitSyncEvent(event models.FolderSyncEvent) {
+	b.publishMu.RLock()
+	defer b.publishMu.RUnlock()
 	if b.syncEventsCh == nil || b.closed.Load() {
 		return
 	}
@@ -400,11 +420,6 @@ func (b *LocalBackend) emitSyncEvent(event models.FolderSyncEvent) {
 		event.Error,
 		summarizeTraceMessage(event.Message),
 	)
-	defer func() {
-		if recover() != nil {
-			// Close() can race with an in-flight send during shutdown.
-		}
-	}()
 	select {
 	case b.syncEventsCh <- event:
 	default:
@@ -440,9 +455,16 @@ func (b *LocalBackend) currentActiveLoad() (folderLoadRequest, bool) {
 }
 
 func (b *LocalBackend) fanoutProgressLoop() {
-	for info := range b.rawProgressCh {
-		if b.closed.Load() {
+	for {
+		var info models.ProgressInfo
+		select {
+		case <-b.lifetime().Done():
 			return
+		case p, ok := <-b.rawProgressCh:
+			if !ok {
+				return
+			}
+			info = p
 		}
 		req, ok := b.currentActiveLoad()
 		if !ok {
@@ -508,8 +530,13 @@ func (b *LocalBackend) syncEventFromProgress(req folderLoadRequest, info models.
 }
 
 func (b *LocalBackend) loadWorker() {
-	for range b.loadCoordinator.Wake() {
-		for {
+	for {
+		select {
+		case <-b.lifetime().Done():
+			return
+		case <-b.loadCoordinator.Wake():
+		}
+		for !b.closed.Load() {
 			req, ok := b.loadCoordinator.DrainPending()
 			if !ok {
 				break
@@ -520,7 +547,7 @@ func (b *LocalBackend) loadWorker() {
 }
 
 func (b *LocalBackend) runLoad(req folderLoadRequest) {
-	ctx := context.Background()
+	ctx := b.lifetime()
 	start := time.Now()
 	b.setActiveLoad(req)
 	defer b.clearActiveLoad(req)
@@ -530,7 +557,11 @@ func (b *LocalBackend) runLoad(req folderLoadRequest) {
 		Phase:   "connecting",
 		Message: "Connecting to mail server...",
 	})
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(200 * time.Millisecond):
+	}
 
 	b.tracef("connecting IMAP: folder=%s generation=%d", req.Folder, req.Generation)
 	if err := b.mailSource.Connect(ctx); err != nil {
@@ -1264,7 +1295,14 @@ func (b *LocalBackend) SetAIClient(classifier ai.AIClient) {
 
 // Close shuts down the IMAP connection and the cache database.
 func (b *LocalBackend) Close() error {
+	b.closeOnce.Do(func() { b.closeErr = b.shutdown() })
+	return b.closeErr
+}
+
+func (b *LocalBackend) shutdown() error {
 	b.closed.Store(true)
+	b.lifetime()
+	b.stopWorkers()
 	b.reconcileMu.Lock()
 	if b.reconcileCancel != nil {
 		b.reconcileCancel()
@@ -1272,6 +1310,15 @@ func (b *LocalBackend) Close() error {
 	b.reconcileMu.Unlock()
 	b.StopIDLE()
 	b.StopPolling()
+	b.workers.Wait()
+	// Synchronize with any provider or memory refresh already writing to
+	// disk. No later refresh may start against a disconnected account.
+	b.calendarSyncMu.Lock()
+	b.calendarSyncMu.Unlock()
+	b.memoryRefreshMu.Lock()
+	b.memoryRefreshMu.Unlock()
+	// Load can also publish from a caller outside the worker group.
+	b.publishMu.Lock()
 	if b.progressCh != nil {
 		close(b.progressCh)
 	}
@@ -1281,6 +1328,7 @@ func (b *LocalBackend) Close() error {
 	if b.newEmailsCh != nil {
 		close(b.newEmailsCh)
 	}
+	b.publishMu.Unlock()
 	if b.messageService != nil {
 		b.messageService.Close()
 	}
@@ -1288,7 +1336,10 @@ func (b *LocalBackend) Close() error {
 	if b.mailSource != nil {
 		sourceErr = b.mailSource.Close()
 	}
-	cacheErr := b.cache.Close()
+	var cacheErr error
+	if b.cache != nil {
+		cacheErr = b.cache.Close()
+	}
 	if sourceErr != nil {
 		return sourceErr
 	}
@@ -1609,10 +1660,17 @@ func (b *LocalBackend) NewEmailsCh() <-chan models.NewEmailsNotification {
 }
 
 func (b *LocalBackend) StartIDLE(folder string) error {
-	return b.mailSource.StartIDLE(context.Background(), folder, b.newEmailsCh)
+	b.idleMu.Lock()
+	defer b.idleMu.Unlock()
+	if b.closed.Load() {
+		return context.Canceled
+	}
+	return b.mailSource.StartIDLE(b.lifetime(), folder, b.newEmailsCh)
 }
 
 func (b *LocalBackend) StopIDLE() {
+	b.idleMu.Lock()
+	defer b.idleMu.Unlock()
 	if b.mailSource != nil {
 		b.mailSource.StopIDLE()
 	}
@@ -1634,9 +1692,9 @@ func (b *LocalBackend) startPollingFolder(folder string, interval int, offset ti
 	if b.pollWorkers == nil {
 		b.pollWorkers = make(map[string]context.CancelFunc)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(b.lifetime())
 	b.pollWorkers[folder] = cancel
-	go func() {
+	b.workers.Go(func() {
 		lastDate := time.Now()
 		if offset > 0 {
 			delay := time.NewTimer(offset)
@@ -1697,7 +1755,7 @@ func (b *LocalBackend) startPollingFolder(folder string, interval int, offset ti
 				}
 			}
 		}
-	}()
+	})
 }
 
 func (b *LocalBackend) stopPollingFolder(folder string) {
@@ -1856,7 +1914,7 @@ func (b *LocalBackend) GetContactEmails(contactEmail string, limit int) ([]*mode
 }
 
 func (b *LocalBackend) UpsertContacts(addrs []models.ContactAddr, direction string) error {
-	return b.cache.UpsertContacts(addrs, direction)
+	return b.cache.UpsertAddressBookContacts(addrs, direction)
 }
 
 // --- Herald Memories ---
@@ -2069,7 +2127,7 @@ func (b *LocalBackend) DismissMemoryNudge(ctx context.Context, req memory.NudgeD
 func (b *LocalBackend) refreshMemoriesAfterSuccessfulSync() {
 	switch b.memoryUpdateCadence() {
 	case "after_sync", "background_idle":
-		go b.ensureMemoryRefresh(context.Background(), ai.PriorityBackground, true)
+		go b.ensureMemoryRefresh(b.lifetime(), ai.PriorityBackground, true)
 	}
 }
 
@@ -2099,6 +2157,13 @@ func (b *LocalBackend) ensureMemoryRefresh(ctx context.Context, priority ai.Prio
 	err := ai.Schedule(classifier, priority, ai.TaskKindMemoryExtraction, "memory", func() error {
 		b.memoryRefreshMu.Lock()
 		defer b.memoryRefreshMu.Unlock()
+		if b.closed.Load() {
+			return context.Canceled
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(b.lifetime(), cancel)
+		defer stop()
+		defer cancel()
 		if b.memoryRefreshRan && !force {
 			return b.memoryRefreshErr
 		}
@@ -2547,6 +2612,20 @@ func (b *LocalBackend) BulkMove(messageIDs []string, toFolder string) error {
 }
 
 func (b *LocalBackend) UnsubscribeSender(messageID string) error {
+	return b.UnsubscribeSenderContext(b.lifetime(), messageID)
+}
+
+func (b *LocalBackend) UnsubscribeSenderContext(parent context.Context, messageID string) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stop := context.AfterFunc(b.lifetime(), cancel)
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if b.closed.Load() {
+		return context.Canceled
+	}
 	email, err := b.cache.GetEmailByID(messageID)
 	if err != nil {
 		return fmt.Errorf("UnsubscribeSender lookup: %w", err)
@@ -2554,7 +2633,7 @@ func (b *LocalBackend) UnsubscribeSender(messageID string) error {
 	if email == nil {
 		return fmt.Errorf("UnsubscribeSender: message %s not found", messageID)
 	}
-	result, err := b.GetMessage(context.Background(), email.MessageRef())
+	result, err := b.GetMessage(ctx, email.MessageRef())
 	if err != nil {
 		return fmt.Errorf("UnsubscribeSender fetch body: %w", err)
 	}
@@ -2583,18 +2662,19 @@ func (b *LocalBackend) UnsubscribeSender(messageID string) error {
 	}
 
 	// One-click POST (RFC 8058)
-	if body.ListUnsubscribePost == "List-Unsubscribe=One-Click" && httpsURL != "" {
-		resp, err := http.Post(httpsURL, "application/x-www-form-urlencoded",
-			strings.NewReader("List-Unsubscribe=One-Click"))
+	if body.ListUnsubscribePost == "List-Unsubscribe=One-Click" {
+		err := unsubscribe.Default.Post(ctx, httpsURL)
 		if err != nil {
 			return fmt.Errorf("UnsubscribeSender POST failed: %w", err)
 		}
-		resp.Body.Close()
 		_ = b.RecordUnsubscribe(email.Sender, "one-click", httpsURL)
 		return nil
 	}
 
 	// Browser fallback
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	webURL := httpsURL
 	if webURL == "" {
 		webURL = httpURL

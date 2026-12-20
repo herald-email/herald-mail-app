@@ -7,6 +7,8 @@ The Herald daemon is a local HTTP server that owns a backend connection, cache a
 
 ## Commands
 
+Use the same configuration file for each command.
+
 ```sh
 ./bin/herald serve -config ~/.herald/conf.yaml
 ./bin/herald status
@@ -17,7 +19,7 @@ The Herald daemon is a local HTTP server that owns a backend connection, cache a
 
 | Command | Result |
 | --- | --- |
-| `serve` | Starts the daemon in the foreground, writes pidfile, initializes backend, and listens on configured bind/port. |
+| `serve` | Starts the daemon in the foreground, writes pidfile, initializes backend, and listens on the configured socket or HTTPS endpoint. |
 | `status` | Reads pidfile, checks process state, and calls `/v1/status`. |
 | `stop` | Sends SIGTERM to the pidfile process and waits for pidfile removal. |
 | `sync` | Calls `/v1/sync` for `INBOX` by default or a folder argument when provided. |
@@ -35,7 +37,7 @@ The daemon exposes local endpoints for:
 
 Dry-run planning is available through `POST /v1/rules/dry-run` for automation rules and `POST /v1/cleanup-rules/dry-run` for cleanup rules. These endpoints return matched messages and planned actions without mutating IMAP mail or updating rule metadata; live cleanup execution still goes through `POST /v1/cleanup-rules/run`.
 
-The default bind address is `127.0.0.1` and the default port is `7272`.
+The default endpoint is a private Unix socket with a bearer token. Stop old daemons, upgrade clients together and use the same profile. TCP requires `daemon.tcp: true`, a literal bind IP, a private token file, a matching TLS key and a certificate valid for that IP. See [daemon migration](https://github.com/herald-email/herald-mail-app/blob/main/engineering/DAEMON_AUTH.md).
 
 ## TUI and MCP Behavior
 
@@ -43,13 +45,13 @@ The local TUI tries to connect to a running daemon first and falls back to direc
 
 ## Data And Privacy
 
-The daemon keeps IMAP/SMTP access on the machine where it runs. It exposes a local HTTP API, writes a pidfile and log file according to config, uses the same SQLite cache, and can mutate mail through HTTP requests. Keep the bind address on loopback unless you intentionally protect and expose it.
+Treat the socket and its adjacent bearer file as full mailbox access. Keep them private. A local client with those credentials can change mail and calendars. Use separate OS users and profiles to isolate clients.
 
 ## Troubleshooting
 
 If `status` reports a stale pidfile, remove it through `stop` behavior or delete the configured pidfile after verifying no daemon is running.
 
-If `sync` fails, confirm the daemon is running and that `daemon.bind`/`daemon.port` match the config used by the command.
+If `sync` fails, compare the profile path, file ownership and permissions used by each process.
 
 If MCP write tools fail, start the daemon before starting the MCP client.
 

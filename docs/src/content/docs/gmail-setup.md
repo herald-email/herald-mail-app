@@ -23,7 +23,7 @@ Gmail OAuth is the recommended Gmail setup path. Herald opens a browser authoriz
 
 Homebrew and release binaries include the desktop OAuth defaults needed by the wizard.
 
-OAuth stores refresh token data in the Herald config only after validation succeeds and you finish setup so it can refresh access tokens later. Treat the config file like a credential.
+After validation and setup, Herald saves Google tokens in a protected credential store. The config holds references. See [Disconnect an account](/advanced/account-disconnect/) for upgrade steps, headless storage, Google revocation and local cleanup.
 
 If you keep Google Calendar enabled during setup, Herald also creates a Google Calendar source from the same OAuth flow. You can add or remove calendar sources later from Settings > Accounts.
 

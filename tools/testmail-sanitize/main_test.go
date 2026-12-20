@@ -25,6 +25,15 @@ func TestRunSanitizesAndValidatesFixture(t *testing.T) {
 	if err := run([]string{"-in", in, "-out", out}); err != nil {
 		t.Fatalf("run sanitize: %v", err)
 	}
+	if err := os.Chmod(out, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"-in", in, "-out", out}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(out); err != nil || info.Mode().Perm() != 0600 {
+		t.Error("sanitized output should always be private")
+	}
 	data, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatalf("read sanitized output: %v", err)

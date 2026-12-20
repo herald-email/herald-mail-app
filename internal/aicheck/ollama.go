@@ -4,17 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/config"
 )
 
 const (
-	defaultOllamaHost           = "http://localhost:11434"
+	defaultOllamaHost           = aipolicy.Ollama
 	defaultOllamaModel          = "gemma3:4b"
 	defaultOllamaEmbeddingModel = "nomic-embed-text-v2-moe"
 	defaultOllamaTimeout        = 6 * time.Second
@@ -123,6 +123,9 @@ func ValidateOllamaModels(ctx context.Context, cfg *config.Config) Result {
 	if !OllamaConfigured(cfg) {
 		return result
 	}
+	if err := aipolicy.Validate(host); err != nil {
+		return Result{Host: "[invalid endpoint]", Failure: err}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -131,30 +134,24 @@ func ValidateOllamaModels(ctx context.Context, cfg *config.Config) Result {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+"/api/tags", nil)
 	if err != nil {
-		result.Failure = err
+		result.Failure = aipolicy.RequestError(err)
 		return result
 	}
-	client := &http.Client{Timeout: defaultOllamaTimeout}
+	client := aipolicy.NewClient(host, defaultOllamaTimeout, nil)
 	resp, err := client.Do(req)
 	if err != nil {
-		result.Failure = err
+		result.Failure = aipolicy.RequestError(err)
 		return result
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		body := strings.TrimSpace(string(payload))
-		if body != "" {
-			result.Failure = fmt.Errorf("ollama /api/tags returned %d: %s", resp.StatusCode, body)
-		} else {
-			result.Failure = fmt.Errorf("ollama /api/tags returned %d", resp.StatusCode)
-		}
+		result.Failure = fmt.Errorf("ollama /api/tags returned %d", resp.StatusCode)
 		return result
 	}
 
 	var tags tagsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&tags); err != nil {
-		result.Failure = fmt.Errorf("decode Ollama model list: %w", err)
+		result.Failure = fmt.Errorf("invalid Ollama model list")
 		return result
 	}
 	installed := make(map[string]bool)

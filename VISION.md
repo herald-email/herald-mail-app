@@ -92,7 +92,12 @@ The app is designed in three phases so that each phase's work is additive and no
 Single process. The Bubble Tea model talks only to a `Backend` interface, never to IMAP or SQLite directly. All processing (IMAP, cache, AI) lives behind that interface. The discipline means the UI can be swapped or multiplied without touching the backend.
 
 ### Phase 2 — daemon server (Ollama-style)
-The backend becomes a standalone daemon: `herald serve`. It runs as a persistent background process, holds the IMAP connection, owns the SQLite cache, and exposes a local HTTP + WebSocket API on a configurable port (default `localhost:7272`). Clients connect to it — they do not touch IMAP or the database directly.
+Herald serves a private HTTP API over a Unix socket with bearer authentication. The daemon owns its backend connection and streams server-sent events.
+
+- [x] Default to a per-profile socket and check bearer credentials for status, events, reads and mutations.
+- [x] Require explicit HTTPS configuration for TCP clients.
+- [x] Separate AI, background, MCP read and MCP action permissions. Ask a local reviewer to approve MCP actions.
+- [x] Check account and recipient changes when saving and before using consent.
 
 CLI mirrors Ollama's UX:
 ```
@@ -102,7 +107,7 @@ herald stop           # graceful shutdown
 herald sync           # trigger incremental IMAP sync
 ```
 
-All existing client modes (TUI, SSH, MCP) become thin clients of the daemon. A `RemoteBackend` struct implements the same `Backend` interface over HTTP/WebSocket — TUI code is unchanged, only the backend wiring differs.
+The TUI and SSH can use the daemon through `RemoteBackend`. MCP reads the cache directly and uses the authenticated daemon for live tools.
 
 ### Phase 3 — native app
 A native desktop client (macOS-first via SwiftUI; cross-platform alternative via Wails) connects to the same daemon API. The server and client are distributed separately, just like Ollama and its frontends. Multiple clients can run simultaneously against one daemon with no data races.
@@ -704,6 +709,8 @@ Notifications should bring attention back to the right mailbox context without t
 ## Multi-Account Support
 
 The app currently supports one IMAP account per config file. Multi-account support will allow managing several inboxes (e.g. personal + work) in a single session.
+
+- [x] Disconnect removes account-derived search and contact data, stops the old mailbox workers and retries Google revocation only for grants no service still uses.
 
 - [x] `sources:` list in `~/.herald/conf.yaml` supports multiple mail sources while the current single-account format still works
 - [x] Active account switching uses one backend connection per mail source and restores an account-scoped folder tree

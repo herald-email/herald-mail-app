@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 	"github.com/zalando/go-keyring"
 )
 
@@ -23,6 +24,7 @@ const TokenStoreKeyEnv = "HERALD_TOKEN_STORE_KEY"
 
 var keyringSet = keyring.Set
 var keyringGet = keyring.Get
+var keyringDelete = keyring.Delete
 
 const tokenService = "Herald OAuth"
 
@@ -43,13 +45,20 @@ func tokenCipher() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func storeTokens(path, identity, access, refresh string) (string, error) {
+func tokenStoreID(path, identity string) (string, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256([]byte(absolute + "\x00" + identity))
-	id := hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func storeTokens(path, identity, access, refresh string) (string, error) {
+	id, err := tokenStoreID(path, identity)
+	if err != nil {
+		return "", err
+	}
 	data, err := json.Marshal(tokenPair{access, refresh})
 	if err != nil {
 		return "", err
@@ -70,6 +79,9 @@ func storeTokens(path, identity, access, refresh string) (string, error) {
 	}
 	ciphertext := aead.Seal(nonce, nonce, data, []byte(id))
 	dir := path + ".tokens"
+	if err := storageguard.Check(dir); err != nil {
+		return "", err
+	}
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -92,6 +104,14 @@ func storeTokens(path, identity, access, refresh string) (string, error) {
 }
 
 func readTokens(path, ref string) (tokenPair, error) {
+	pair, err := readStoredPair(path, ref)
+	if pair.Refresh == serviceMarker {
+		return tokenPair{}, errors.New("invalid OAuth credential type")
+	}
+	return pair, err
+}
+
+func readStoredPair(path, ref string) (tokenPair, error) {
 	var pair tokenPair
 	kind, id, ok := strings.Cut(ref, ":")
 	raw, err := hex.DecodeString(id)
@@ -148,12 +168,12 @@ func (c *Config) protectedCopy(path string) (*Config, error) {
 		*refresh = ""
 		return nil
 	}
-	if err := protect("legacy-gmail", &copy.Gmail.AccessToken, &copy.Gmail.RefreshToken, &copy.Gmail.TokenRef); err != nil {
+	if err := protect(googleSlot("legacy-gmail", copy.Gmail.Email), &copy.Gmail.AccessToken, &copy.Gmail.RefreshToken, &copy.Gmail.TokenRef); err != nil {
 		return nil, err
 	}
 	for i := range copy.Sources {
 		s := &copy.Sources[i]
-		if err := protect(fmt.Sprintf("source:%s:%d", s.ID, i), &s.Google.AccessToken, &s.Google.RefreshToken, &s.Google.TokenRef); err != nil {
+		if err := protect(googleSlot(fmt.Sprintf("source:%s:%d", s.ID, i), s.Google.Email), &s.Google.AccessToken, &s.Google.RefreshToken, &s.Google.TokenRef); err != nil {
 			return nil, err
 		}
 	}
@@ -185,4 +205,68 @@ func (c *Config) hydrateTokens(path string) (bool, error) {
 		}
 	}
 	return legacy, nil
+}
+
+// Keys are independent of the source position so deleting a sibling cannot
+// change the identity of the token being compared.
+func (c *Config) googleVersions() map[string]string {
+	versions := map[string]string{}
+	for slot, g := range c.googleBySlot() {
+		data, _ := json.Marshal([]string{g.AccessToken, g.RefreshToken, g.TokenExpiry})
+		versions[slot] = googleDigest(string(data))
+	}
+	return versions
+}
+
+func (c *Config) googleBySlot() map[string]GoogleConfig {
+	slots := map[string]GoogleConfig{}
+	if c.Gmail.Email != "" || c.Gmail.TokenRef != "" || c.Gmail.RefreshToken != "" {
+		slots[googleSlot("legacy-gmail", c.Gmail.Email)] = GoogleConfig{AccessToken: c.Gmail.AccessToken, RefreshToken: c.Gmail.RefreshToken, TokenExpiry: c.Gmail.TokenExpiry, TokenRef: c.Gmail.TokenRef}
+	}
+	for _, s := range c.Sources {
+		if s.Google.Email != "" || s.Google.TokenRef != "" || s.Google.RefreshToken != "" {
+			slots[googleSlot("source:"+s.ID, s.Google.Email)] = s.Google
+		}
+	}
+	return slots
+}
+
+// Compare all grants before writing any slot. A stale settings edit may
+// preserve a newer refresh, but two different refreshes require a reload.
+func (c *Config) mergeGoogleUpdates(path string) (*Config, error) {
+	if len(c.googleBase) == 0 {
+		return c, nil
+	}
+	disk, err := readProtectedConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := disk.hydrateTokens(path); err != nil {
+		return nil, err
+	}
+	latest := disk.googleVersions()
+	values := disk.googleBySlot()
+	merged := *c
+	merged.Sources = append([]SourceConfig(nil), c.Sources...)
+	for slot, want := range c.googleVersions() {
+		before, ok := c.googleBase[slot]
+		if !ok || latest[slot] == before || latest[slot] == want {
+			continue
+		}
+		current, exists := values[slot]
+		if !exists || before != want {
+			return nil, errors.New("Google credentials changed in another session, reload before saving")
+		}
+		if slot == googleSlot("legacy-gmail", c.Gmail.Email) {
+			merged.Gmail.AccessToken, merged.Gmail.RefreshToken, merged.Gmail.TokenExpiry = current.AccessToken, current.RefreshToken, current.TokenExpiry
+			continue
+		}
+		for i := range merged.Sources {
+			s := &merged.Sources[i]
+			if slot == googleSlot("source:"+s.ID, s.Google.Email) {
+				s.Google.AccessToken, s.Google.RefreshToken, s.Google.TokenExpiry = current.AccessToken, current.RefreshToken, current.TokenExpiry
+			}
+		}
+	}
+	return &merged, nil
 }

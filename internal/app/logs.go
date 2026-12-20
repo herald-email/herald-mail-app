@@ -21,6 +21,7 @@ type LogEntry struct {
 type LogViewer struct {
 	viewport viewport.Model
 	logs     []LogEntry
+	dirty    bool
 	mutex    sync.RWMutex
 	styles   LogStyles
 }
@@ -53,10 +54,13 @@ func (lv *LogViewer) ApplyTheme(theme Theme) {
 		error: lipgloss.NewStyle().Foreground(theme.Logs.Error.ForegroundColor()),
 		debug: lipgloss.NewStyle().Foreground(theme.Logs.Debug.ForegroundColor()),
 	}
-	lv.updateContent()
+	lv.mutex.Lock()
+	lv.dirty = true
+	lv.mutex.Unlock()
 }
 
-// AddLog adds a new log entry
+// AddLog accepts worker callbacks. Only the Bubble Tea loop touches the
+// viewport, including its styles and scroll position.
 func (lv *LogViewer) AddLog(level, message string) {
 	lv.mutex.Lock()
 	defer lv.mutex.Unlock()
@@ -74,14 +78,22 @@ func (lv *LogViewer) AddLog(level, message string) {
 		lv.logs = lv.logs[len(lv.logs)-1000:]
 	}
 
-	lv.updateContent()
+	lv.dirty = true
 }
 
-// updateContent refreshes the viewport content
+// Snapshot the batch once per refresh so rendering cannot block workers.
 func (lv *LogViewer) updateContent() {
-	var content strings.Builder
+	lv.mutex.Lock()
+	if !lv.dirty {
+		lv.mutex.Unlock()
+		return
+	}
+	logs := append([]LogEntry(nil), lv.logs...)
+	lv.dirty = false
+	lv.mutex.Unlock()
 
-	for _, entry := range lv.logs {
+	var content strings.Builder
+	for _, entry := range logs {
 		timestamp := entry.Timestamp.Format("15:04:05")
 
 		var styledLine string
@@ -110,6 +122,7 @@ func (lv *LogViewer) Init() tea.Cmd {
 
 // Update handles viewport updates
 func (lv *LogViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	lv.updateContent()
 	var cmd tea.Cmd
 	lv.viewport, cmd = lv.viewport.Update(msg)
 	return lv, cmd
@@ -117,8 +130,7 @@ func (lv *LogViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View renders the log viewer
 func (lv *LogViewer) View() tea.View {
-	lv.mutex.RLock()
-	defer lv.mutex.RUnlock()
+	lv.updateContent()
 	return newHeraldView(lv.viewport.View())
 }
 

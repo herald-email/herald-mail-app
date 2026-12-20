@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 const composeExternalEditorShortcut = "ctrl+x"
@@ -30,7 +32,7 @@ func composeExternalEditorCommand() (string, []string) {
 func (m *Model) openComposeExternalEditorCmd() tea.Cmd {
 	body := m.composeBody.Value()
 	editor, args := composeExternalEditorCommand()
-	tmpFile, err := os.CreateTemp("", "herald-compose-*.md")
+	tmpFile, err := storageguard.CreateTemp("herald-compose-*.md")
 	if err != nil {
 		return func() tea.Msg {
 			return composeExternalEditorFinishedMsg{Err: err}

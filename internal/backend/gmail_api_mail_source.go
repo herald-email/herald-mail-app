@@ -71,6 +71,11 @@ func (GmailAPISourcePlugin) Open(ctx context.Context, source config.SourceConfig
 }
 
 type GmailAPIMailSource struct {
+	lifetimeOnce sync.Once
+	lifetime     context.Context
+	cancel       context.CancelFunc
+	requestMu    sync.RWMutex
+
 	// Serialize cursor reads and commits across foreground sync and polling.
 	syncMu       sync.Mutex
 	pollBaseline map[string]map[string]bool // guarded by syncMu
@@ -109,9 +114,7 @@ func (s *GmailAPIMailSource) Connect(ctx context.Context) error {
 	if s == nil {
 		return fmt.Errorf("Gmail API source unavailable")
 	}
-	s.authMu.Lock()
-	_, err := oauth.RefreshGoogleConfigIfNeeded(ctx, &s.google)
-	s.authMu.Unlock()
+	_, err := s.accessToken(ctx)
 	if err != nil {
 		return err
 	}
@@ -119,7 +122,45 @@ func (s *GmailAPIMailSource) Connect(ctx context.Context) error {
 	return err
 }
 
-func (s *GmailAPIMailSource) Close() error { return nil }
+func (s *GmailAPIMailSource) initLifetime() {
+	s.lifetimeOnce.Do(func() { s.lifetime, s.cancel = context.WithCancel(context.Background()) })
+}
+
+// Join both token refresh and API requests, including direct actions whose
+// caller uses context.Background. A closed source cannot issue a new request.
+func (s *GmailAPIMailSource) Close() error {
+	s.initLifetime()
+	s.cancel()
+	s.requestMu.Lock()
+	s.requestMu.Unlock()
+	return nil
+}
+
+func (s *GmailAPIMailSource) requestContext(ctx context.Context) (context.Context, func(), error) {
+	s.initLifetime()
+	s.requestMu.RLock()
+	if err := s.lifetime.Err(); err != nil {
+		s.requestMu.RUnlock()
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.lifetime, cancel)
+	return ctx, func() { stop(); cancel(); s.requestMu.RUnlock() }, nil
+}
+
+func (s *GmailAPIMailSource) accessToken(ctx context.Context) (string, error) {
+	ctx, done, err := s.requestContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return oauth.RefreshGoogleConfigIfNeeded(ctx, &s.google)
+}
 
 func (s *GmailAPIMailSource) ListFolders(ctx context.Context) ([]string, error) {
 	labels, err := s.loadLabels(ctx)
@@ -183,7 +224,11 @@ func (s *GmailAPIMailSource) processEmailsIncremental(ctx context.Context, folde
 		updated, err := s.applyHistoryDelta(ctx, folder, cursor)
 		if err == nil {
 			if progress && s.progressCh != nil {
-				s.progressCh <- models.ProgressInfo{SourceID: s.id, AccountID: s.accountID, Phase: models.SyncPhaseRowsCached, Current: updated, Total: updated, ProcessedEmails: updated, Message: fmt.Sprintf("Applied %d Gmail API history updates", updated)}
+				select {
+				case s.progressCh <- models.ProgressInfo{SourceID: s.id, AccountID: s.accountID, Phase: models.SyncPhaseRowsCached, Current: updated, Total: updated, ProcessedEmails: updated, Message: fmt.Sprintf("Applied %d Gmail API history updates", updated)}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 			}
 			return nil
 		}
@@ -204,7 +249,11 @@ func (s *GmailAPIMailSource) processEmailsIncremental(ctx context.Context, folde
 		}
 	}
 	if progress && s.progressCh != nil {
-		s.progressCh <- models.ProgressInfo{SourceID: s.id, AccountID: s.accountID, Phase: models.SyncPhaseRowsCached, Current: len(emails), Total: len(emails), ProcessedEmails: len(emails), Message: fmt.Sprintf("Cached %d Gmail API messages", len(emails))}
+		select {
+		case s.progressCh <- models.ProgressInfo{SourceID: s.id, AccountID: s.accountID, Phase: models.SyncPhaseRowsCached, Current: len(emails), Total: len(emails), ProcessedEmails: len(emails), Message: fmt.Sprintf("Cached %d Gmail API messages", len(emails))}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	return nil
 }
@@ -1093,9 +1142,7 @@ func (s *GmailAPIMailSource) newRequest(ctx context.Context, method, u string, b
 	if err != nil {
 		return nil, err
 	}
-	s.authMu.Lock()
-	token, err := oauth.RefreshGoogleConfigIfNeeded(ctx, &s.google)
-	s.authMu.Unlock()
+	token, err := s.accessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1106,6 +1153,12 @@ func (s *GmailAPIMailSource) newRequest(ctx context.Context, method, u string, b
 }
 
 func (s *GmailAPIMailSource) doJSON(req *http.Request, out any) error {
+	ctx, done, err := s.requestContext(req.Context())
+	if err != nil {
+		return err
+	}
+	defer done()
+	req = req.WithContext(ctx)
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {

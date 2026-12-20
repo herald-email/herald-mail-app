@@ -31,19 +31,20 @@ func webhook(url, bodyTmpl string, headers map[string]string, ctx models.RuleCon
 	body := renderTemplate(bodyTmpl, ctx)
 	req, err := http.NewRequest("POST", url, strings.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("webhook: create request: %w", err)
+		return fmt.Errorf("webhook: invalid request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	// The reviewed URL is the only authorized recipient.
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("webhook: send: %w", err)
+		return fmt.Errorf("webhook: send failed")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook: server returned %d", resp.StatusCode)
 	}
 	return nil
@@ -61,8 +62,8 @@ func runCommand(cmd string, ctx models.RuleContext) error {
 		"HERALD_FOLDER="+ctx.Folder,
 		"HERALD_PROMPT_RESULT="+ctx.PromptResult,
 	)
-	if out, err := c.CombinedOutput(); err != nil {
-		return fmt.Errorf("run command: %w: %s", err, string(out))
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("run command: %w", err)
 	}
 	return nil
 }

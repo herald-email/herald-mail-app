@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 var ErrMemoryExists = errors.New("memory already exists")
@@ -31,6 +33,9 @@ type StoreStats struct {
 func NewFileStore(root string) (*FileStore, error) {
 	expanded, err := ExpandDirectory(root)
 	if err != nil {
+		return nil, err
+	}
+	if err := storageguard.Check(expanded); err != nil {
 		return nil, err
 	}
 	return &FileStore{
@@ -91,6 +96,9 @@ func (s *FileStore) Append(ctx context.Context, memory Memory) (Memory, string, 
 		return Memory{}, "", err
 	}
 	path := s.pathFor(memory)
+	if err := storageguard.Check(path); err != nil {
+		return Memory{}, "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return Memory{}, "", fmt.Errorf("create memory directory: %w", err)
 	}
@@ -136,6 +144,9 @@ func (s *FileStore) List(ctx context.Context) ([]Memory, error) {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := storageguard.Check(path); err != nil {
 			return err
 		}
 		data, err := os.ReadFile(path)

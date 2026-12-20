@@ -19,6 +19,7 @@ type NotificationActivatedMsg struct {
 
 func (m *Model) SetNotifier(notifier notifications.Notifier) {
 	m.notifier = notifier
+	m.refreshRuleEngine()
 }
 
 func (m *Model) SetInitialDeepLink(raw string) error {

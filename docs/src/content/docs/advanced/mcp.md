@@ -5,7 +5,19 @@ description: Connect Herald's cached mail, AI, contacts, drafts, rules, and daem
 
 Herald exposes its MCP server through the primary `herald mcp` subcommand. It speaks JSON-RPC over stdio, reads the configured SQLite cache, and uses the daemon for tools that must mutate mail or talk to IMAP/SMTP live. The legacy `herald-mcp-server` binary remains available only as a compatibility wrapper for older MCP configs.
 
+## Authorize a client
+
+Choose **Settings → AI** and review the complete set of accounts. Read permission lets attached clients see cached data and history. Stdio does not identify individual client applications. Run separate profiles with separate caches when only one account should be visible.
+
+For actions, first install a trusted local approval program. Set `mcp_approval_command` in your profile to its absolute executable path, restart Herald, then grant MCP read and action access. Changing the path invalidates the action grant. Leave actions disabled if no trusted reviewer is available.
+
+Herald passes a JSON object with `accounts`, `tool` and `arguments` on standard input. These may contain private content. The reviewer should display the operation and targets safely, obtain a fresh local decision, avoid logging and exit zero only on approval. Denial, missing executables, cancellation, timeouts after 90 seconds and revoked consent block dispatch. Only a minimal PATH is supplied. Keep the helper and its directory private. A client-provided approval flag has no effect.
+
+[Example local reviewer](https://github.com/herald-email/herald-mail-app/blob/main/tools/security/review-mcp.py) uses a controlling terminal. Detached clients need a local reviewer with an independent trusted user interface. Never use an unconditional success command.
+
 ## Install or Build
+
+Use the same profile as the TUI and daemon.
 
 ```sh
 go install github.com/herald-email/herald-mail-app/cmd/herald@latest
@@ -95,7 +107,7 @@ Read-only cache tools can work without the daemon after the TUI has populated th
 
 ## Daemon Interaction
 
-At startup, the MCP server probes the configured daemon port, defaulting to `127.0.0.1:7272`. If the daemon is running, daemon-backed tools call local HTTP endpoints. If it is not running, those tools fail gracefully with a daemon-not-running message.
+At startup, the MCP server probes the authenticated Unix socket or the explicitly configured HTTPS endpoint. Start the daemon with the same profile for live tools.
 
 Start the daemon when you want MCP tools to mutate mail:
 

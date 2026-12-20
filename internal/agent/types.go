@@ -1,6 +1,10 @@
 package agent
 
-import "context"
+import (
+	"context"
+
+	"github.com/herald-email/herald-mail-app/internal/models"
+)
 
 const (
 	TimelineModeExplicitIDs = "explicit_ids"
@@ -22,6 +26,9 @@ type ChatInput struct {
 	SelectedIDs     []string
 	ComposeSnapshot *ComposeSnapshot
 	History         []ChatTurn
+	// Local authority only. Neither is serialized into the prompt.
+	MessageRefs  map[string]models.MessageRef `json:"-"`
+	ScopeCurrent func() bool                  `json:"-"`
 }
 
 type ChatTurn struct {

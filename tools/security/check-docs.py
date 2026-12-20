@@ -1,0 +1,29 @@
+"""Check the user-facing security contract without accessing private profiles."""
+import pathlib
+import sys
+
+required = {
+    "README.md": ["mcp_approval_command", "HERALD_TOKEN_STORE_KEY", "Unix socket"],
+    "docs/src/content/docs/security-privacy.md": [
+        "HERALD_TOKEN_STORE_KEY", "password.command", "mcp_approval_command",
+        "HERALD_ALLOW_UNVERIFIED_STORAGE", "Settings", "background", "revok", "disconnect"
+    ],
+    "docs/src/content/docs/advanced/mcp.md": ["mcp_approval_command", "Unix socket", "read"],
+    "docs/src/content/docs/advanced/ssh-mode.md": ["-daemon auto"],
+    "docs/src/content/docs/advanced/daemon.md": ["daemon.tcp", "Unix socket", "bearer"],
+    "docs/src/content/docs/reference/config.md": ["service_ref", "daemon.tcp", "mcp_approval_command"],
+    "engineering/security/GOOGLE_DATA_CONTROLS.md": ["mcp_approval_command", "service_ref", "background"],
+}
+errors = []
+for file, words in required.items():
+    body = pathlib.Path(file).read_text()
+    for word in words:
+        if word.lower() not in body.lower():
+            errors.append(f"{file} missing {word}")
+    for stale in ("-daemon http://", "unused secure-store records are not automatically deleted",
+                  "The default bind address is", "defaulting to `127.0.0.1:7272`"):
+        if stale in body:
+            errors.append(f"{file} contains an obsolete migration instruction")
+if errors:
+    sys.exit("\n".join(errors))
+print("Security documentation checks passed")

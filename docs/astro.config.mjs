@@ -106,6 +106,7 @@ export default defineConfig({
             { label: 'Daemon Commands', slug: 'advanced/daemon' },
             { label: 'Demo GIF Workflow', slug: 'advanced/demo-gifs' },
             { label: 'Privacy and Security', slug: 'security-privacy' },
+            { label: 'Disconnect an Account', slug: 'advanced/account-disconnect' },
           ],
         },
         {

@@ -399,8 +399,8 @@ func (s *IMAPMailSource) StartIDLE(ctx context.Context, folder string, newEmails
 }
 
 func (s *IMAPMailSource) StopIDLE() {
-	if client, err := s.ensureClient(); err == nil {
-		client.StopIDLE()
+	if s != nil && s.client != nil {
+		s.client.StopIDLE()
 	}
 }
 

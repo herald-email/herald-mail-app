@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +27,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/cleanup"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/daemon"
+	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	demodata "github.com/herald-email/herald-mail-app/internal/demo"
 	"github.com/herald-email/herald-mail-app/internal/imagefx"
 	"github.com/herald-email/herald-mail-app/internal/logger"
@@ -33,6 +37,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/printing"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
 	"github.com/herald-email/herald-mail-app/internal/sshserver"
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 	buildversion "github.com/herald-email/herald-mail-app/internal/version"
 )
 
@@ -364,7 +369,7 @@ func newWizardPreferencesSettings(existing *config.Config, configPath string, ex
 
 // runDemo starts the app with synthetic data and no real IMAP connection.
 func runDemo(imageStyle string, imageMode app.PreviewImageMode, dryRun bool, demoKeys bool, demoMultiAccount bool, themeValue string, unsafeLogs bool, openDeepLink string, configPath string) {
-	if err := logger.Init(false, logger.WithUnsafeLogs(unsafeLogs)); err != nil {
+	if err := logger.Init(false, logger.WithUnsafeLogs(unsafeLogs)); err != nil && !errors.Is(err, storageguard.ErrUnverified) {
 		log.Fatalf("Failed to initialize logging: %v", err)
 	}
 	defer logger.Close()
@@ -515,23 +520,27 @@ func rootCommandFromArgs(args []string) (rootCommand, []string) {
 	}
 }
 
-// loadConfig loads and returns the app config using the default config path logic.
-// It expands ~ and handles the backwards-compat proton.yaml check.
-// Returns nil cfg on error (prints to stderr and exits).
-func loadConfig() (*config.Config, string) {
-	const defaultConfig = "~/.herald/conf.yaml"
-	configPath := defaultConfig
-
-	resolvedConfig, err := config.ExpandPath(configPath)
+func daemonClient(command string, args []string) (*config.Config, *http.Client, string, []string) {
+	fs := flag.NewFlagSet(command, flag.ExitOnError)
+	configPath := fs.String("config", "~/.herald/conf.yaml", "Path to configuration file")
+	_ = fs.Parse(args)
+	path, err := config.ExpandPath(*configPath)
 	if err != nil {
-		log.Fatalf("Failed to resolve config path: %v", err)
+		log.Fatal(err)
 	}
-
-	cfg, err := config.Load(resolvedConfig)
+	cfg, err := config.Load(path)
 	if err != nil {
-		log.Fatalf("Failed to load config: %v", err)
+		log.Fatal(err)
 	}
-	return cfg, resolvedConfig
+	endpoint, err := daemonapi.Resolve(cfg, path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	client, err := endpoint.Client(10 * time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return cfg, client, endpoint.BaseURL(), fs.Args()
 }
 
 func configNeedsOnboarding(path string) (bool, error) {
@@ -575,18 +584,13 @@ func ensurePrivateConfigDir(dir string) error {
 
 // tryConnectDaemon attempts to connect to a running daemon and returns a
 // RemoteBackend if the daemon is reachable, or nil if not.
-func tryConnectDaemon(cfg *config.Config) backend.Backend {
-	url := fmt.Sprintf("http://%s:%d", cfg.Daemon.BindAddr, cfg.Daemon.Port)
-	client := &http.Client{Timeout: 200 * time.Millisecond}
-	resp, err := client.Get(url + "/v1/status")
-	if err != nil || resp.StatusCode != 200 {
-		if resp != nil {
-			resp.Body.Close()
-		}
+func tryConnectDaemon(cfg *config.Config, configPath string) backend.Backend {
+	endpoint, err := daemonapi.Resolve(cfg, configPath)
+	if err != nil {
+		logger.Warn("Invalid daemon configuration: %v", err)
 		return nil
 	}
-	resp.Body.Close()
-	b, err := backend.NewRemote(url)
+	b, err := backend.NewRemote(endpoint)
 	if err != nil {
 		return nil
 	}
@@ -654,58 +658,65 @@ func runServe(args []string) {
 		log.Fatalf("daemon: %v", err)
 	}
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-stop
+	stop, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stopSignals()
+	result := make(chan error, 1)
+	go func() { result <- srv.Start() }()
+	// Keep the PID visible until streams have closed and the backend has
+	// finished stopping its workers. HTTP Serve returns earlier than Shutdown.
+	select {
+	case <-stop.Done():
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Printf("daemon shutdown error: %v", err)
 		}
-	}()
-
-	addr := fmt.Sprintf("%s:%d", cfg.Daemon.BindAddr, cfg.Daemon.Port)
-	log.Printf("herald daemon listening on %s", addr)
-	if err := srv.Start(); err != nil && err != http.ErrServerClosed {
+		err = <-result
+	case err = <-result:
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}
+	if err != nil && err != http.ErrServerClosed {
 		daemon.RemovePID(cfg.Daemon.PidFile)
 		log.Fatalf("server: %v", err)
 	}
 }
 
 func runStatus(args []string) {
-	cfg, _ := loadConfig()
-	pid, err := daemon.ReadPID(cfg.Daemon.PidFile)
+	_, client, baseURL, _ := daemonClient("status", args)
+	resp, err := client.Get(baseURL + "/v1/status")
 	if err != nil {
-		fmt.Println("daemon: not running (no pidfile)")
-		return
-	}
-	if !daemon.IsRunning(cfg.Daemon.PidFile) {
-		fmt.Printf("daemon: stale pidfile (pid %d not running)\n", pid)
-		return
-	}
-	// Call /v1/status
-	url := fmt.Sprintf("http://%s:%d/v1/status", cfg.Daemon.BindAddr, cfg.Daemon.Port)
-	resp, err := http.Get(url)
-	if err != nil {
-		fmt.Printf("daemon: running (pid %d) but HTTP unreachable: %v\n", pid, err)
+		fmt.Printf("daemon unavailable: %v\n", err)
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("daemon status failed (HTTP %d)\n", resp.StatusCode)
+		return
+	}
 	io.Copy(os.Stdout, resp.Body)
 	fmt.Println()
 }
 
 func runStop(args []string) {
-	cfg, _ := loadConfig()
+	cfg, client, baseURL, _ := daemonClient("stop", args)
 	pid, err := daemon.ReadPID(cfg.Daemon.PidFile)
-	if err != nil {
-		fmt.Println("daemon: not running")
+	if err != nil || pid <= 1 {
+		fmt.Println("daemon: not running or invalid pidfile")
 		return
 	}
-	if !daemon.IsRunning(cfg.Daemon.PidFile) {
-		fmt.Printf("daemon: stale pidfile (pid %d not running), removing\n", pid)
-		daemon.RemovePID(cfg.Daemon.PidFile)
+	// Only signal the local process identified by both the PID file and
+	// the authenticated endpoint for this profile.
+	resp, err := client.Get(baseURL + "/v1/status")
+	if err != nil {
+		fmt.Printf("cannot verify daemon: %v\n", err)
+		return
+	}
+	defer resp.Body.Close()
+	var status struct{ PID int }
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&status) != nil || status.PID != pid {
+		fmt.Println("cannot verify daemon pid")
 		return
 	}
 	proc, err := os.FindProcess(pid)
@@ -717,8 +728,8 @@ func runStop(args []string) {
 		fmt.Printf("signal failed: %v\n", err)
 		return
 	}
-	// Wait for pidfile removal (up to 5s)
-	for i := 0; i < 50; i++ {
+	// Wait through the server shutdown timeout.
+	for i := 0; i < 120; i++ {
 		time.Sleep(100 * time.Millisecond)
 		if _, err := os.Stat(cfg.Daemon.PidFile); os.IsNotExist(err) {
 			fmt.Println("daemon stopped")
@@ -729,18 +740,21 @@ func runStop(args []string) {
 }
 
 func runSync(args []string) {
-	cfg, _ := loadConfig()
+	_, client, baseURL, rest := daemonClient("sync", args)
 	folder := "INBOX"
-	if len(args) > 0 {
-		folder = args[0]
+	if len(rest) > 0 {
+		folder = rest[0]
 	}
-	url := fmt.Sprintf("http://%s:%d/v1/sync?folder=%s", cfg.Daemon.BindAddr, cfg.Daemon.Port, folder)
-	resp, err := http.Post(url, "application/json", nil)
+	resp, err := client.Post(baseURL+"/v1/sync?folder="+url.QueryEscape(folder), "application/json", nil)
 	if err != nil {
 		fmt.Printf("sync failed: %v\n", err)
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		fmt.Printf("sync failed (HTTP %d)\n", resp.StatusCode)
+		return
+	}
 	fmt.Printf("sync started for %s\n", folder)
 }
 
@@ -837,6 +851,9 @@ func runTUI() {
 		log.Fatalf("Failed to resolve config path: %v", err)
 	}
 
+	if err := storageguard.Check(resolvedConfig); err != nil {
+		log.Fatal(err)
+	}
 	if usingDefault {
 		// Backwards-compat: if proton.yaml exists in CWD and ~/.herald/conf.yaml is absent, guide migration
 		if _, statErr := os.Stat("proton.yaml"); statErr == nil {
@@ -966,7 +983,7 @@ func runTUI() {
 
 	// Try to connect to the daemon first; fall back to direct LocalBackend.
 	var b backend.Backend
-	if remoteB := tryConnectDaemon(cfg); remoteB != nil {
+	if remoteB := tryConnectDaemon(cfg, resolvedConfig); remoteB != nil {
 		logger.Info("Connected to Herald daemon")
 		b = remoteB
 	} else {

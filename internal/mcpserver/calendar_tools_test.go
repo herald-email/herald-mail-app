@@ -134,7 +134,7 @@ func TestMCPSearchAndGetCalendarEventUseScopedRefs(t *testing.T) {
 func TestMCPCalendarMutationToolsForwardToDaemon(t *testing.T) {
 	localID := "calendar:work-calendar:work:primary:planning-123:"
 	var calls []string
-	withTestDaemonURL(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	daemon := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/status" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -171,7 +171,7 @@ func TestMCPCalendarMutationToolsForwardToDaemon(t *testing.T) {
 			t.Fatalf("unexpected daemon call: %s %s", r.Method, r.URL.String())
 		}
 	}))
-	s := newConsentedTestMCPServer(newScopedMutationTestMCP(t), nil)
+	s := newConsentedTestMCPWithDaemon(newScopedMutationTestMCP(t), nil, daemon)
 
 	created := callVirtualLabTool(t, s, 10, "create_calendar_event", map[string]any{
 		"source_id":      "work-calendar",

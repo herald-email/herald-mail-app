@@ -15,7 +15,7 @@ continue with [Global UI](/using-herald/global-ui/) and the tab pages.
 - No AI runtime is required for the core app. Mail sync, reading, compose, search, cleanup, Calendar, and settings work without Ollama or cloud model keys.
 - Optional after setup: Ollama for local semantic search, classification, chat, quick replies, and AI draft help. External AI providers are opt-in.
 - Recommended: a modern terminal with mouse events and OSC 8 hyperlinks for clickable navigation and hardened email links. Common OSC 8-capable terminals include iTerm2, Kitty, WezTerm, GNOME Terminal and other VTE-based terminals, and Windows Terminal; see the [full OSC 8 adoption list](https://github.com/Alhadis/OSC8-Adoption/) for current compatibility. For inline image rendering, use a Kitty-protocol terminal such as Ghostty on macOS or Kitty itself; iTerm2 is also supported through its inline image protocol. Other terminals still get safe placeholders or local `open image` links when available.
-- For source builds only: Go 1.25 or newer and a C compiler such as `clang` or `gcc` for SQLite CGO support
+- For source builds only: Go 1.26 or newer and a C compiler such as `clang` or `gcc` for SQLite CGO support
 
 ## macOS with Homebrew
 
@@ -60,7 +60,7 @@ Nightly builds are short-lived GitHub Actions artifacts for testing the latest s
 
 Starting with `v0.8.0-beta.1`, Homebrew and GitHub releases include native Linux x86_64 and arm64 archives with embedded OAuth defaults. Use the same tap, trust, and install commands shown above, or download an archive from [GitHub Releases](https://github.com/herald-email/herald-mail-app/releases/tag/beta-latest).
 
-Linux binaries are built on Ubuntu 24.04 and require glibc 2.39 or newer. Older glibc distributions and musl-based systems should build from source using Go 1.25+ and a C compiler.
+Linux binaries are built on Ubuntu 24.04 and require glibc 2.39 or newer. Older glibc distributions and musl-based systems should build from source using Go 1.26+ and a C compiler.
 
 ## Install from source with Go
 

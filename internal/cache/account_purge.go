@@ -3,89 +3,176 @@ package cache
 import (
 	"database/sql"
 	"fmt"
+	"net/mail"
+	"strings"
 
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
-// PurgeAccountCache removes local cached data for one Herald account. It never
-// talks to providers and therefore cannot delete provider-side mail or calendars.
+// PurgeAccountCache only affects this cache. It never calls a provider.
 func (c *Cache) PurgeAccountCache(accountID models.AccountID, sourceIDs []models.SourceID) error {
 	if c == nil || c.db == nil || accountID == "" {
 		return nil
 	}
-	account := string(models.NormalizeAccountID(accountID))
-	sourceSet := make(map[string]struct{}, len(sourceIDs))
-	for _, id := range sourceIDs {
-		if id != "" {
-			sourceSet[string(id)] = struct{}{}
-		}
+	return c.purgeScope(models.NormalizeAccountID(accountID), sourceIDs)
+}
+
+// PurgeSourceCache handles unpairing one service from a retained account.
+func (c *Cache) PurgeSourceCache(sourceID models.SourceID) error {
+	if sourceID == "" {
+		return nil
 	}
+	return c.purgeScope("", []models.SourceID{sourceID})
+}
+
+func (c *Cache) purgeScope(account models.AccountID, sourceIDs []models.SourceID) error {
+	var args []any
+	var scopes []string
+	if account != "" {
+		scopes = append(scopes, "account_id = ?")
+		args = append(args, account)
+	}
+	for _, id := range sourceIDs {
+		if id == "" {
+			continue
+		}
+		if account != "" {
+			// Legacy rows may only have source scope. A supplied source ID
+			// must never override a different explicit owner.
+			scopes = append(scopes, "(source_id = ? AND COALESCE(account_id,'') IN ('','default'))")
+		} else {
+			scopes = append(scopes, "source_id = ?")
+		}
+		args = append(args, id)
+	}
+	scope := strings.Join(scopes, " OR ")
 
 	tx, err := c.db.Begin()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	scopedTables := []string{
-		"emails",
-		"email_classifications",
-		"email_preview_bodies",
-		"email_embeddings",
-		"email_embedding_chunks",
-		"folder_sync_state",
-		"calendar_collections",
-		"calendar_events",
-		"cleanup_rules",
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.Exec("PRAGMA secure_delete=ON"); err != nil {
+		return err
 	}
-	for _, table := range scopedTables {
-		hasAccountID, err := txTableHasColumn(tx, table, "account_id")
-		if err != nil {
-			return fmt.Errorf("inspect %s: %w", table, err)
-		}
-		hasSourceID, err := txTableHasColumn(tx, table, "source_id")
-		if err != nil {
-			return fmt.Errorf("inspect %s source scope: %w", table, err)
-		}
-		if hasAccountID {
-			if _, err := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE COALESCE(account_id, 'default') = ?", table), account); err != nil {
-				return fmt.Errorf("purge %s: %w", table, err)
-			}
-		}
-		if hasSourceID && len(sourceSet) > 0 {
-			for source := range sourceSet {
-				if _, err := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE COALESCE(source_id, 'default-mail') = ?", table), source); err != nil {
-					return fmt.Errorf("purge %s source %s: %w", table, source, err)
-				}
-			}
+	if err := purgeContactContributions(tx, scope, args); err != nil {
+		return fmt.Errorf("purge contacts: %w", err)
+	}
+	// Older builds only cached folder names. Remove names associated
+	// exclusively with the removed mail, preserving common names like INBOX.
+	for _, table := range []string{"folder_list_cache", "folder_sync_state"} {
+		if _, err := tx.Exec("DELETE FROM "+table+` WHERE folder IN (
+			SELECT folder FROM emails GROUP BY folder HAVING MIN(`+scope+`) = 1)`, args...); err != nil {
+			return fmt.Errorf("purge %s: %w", table, err)
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO emails_fts(emails_fts) VALUES('rebuild')`); err != nil {
-		// Some builds lack FTS5. The regular row deletes above already removed data.
+	for _, table := range []string{"custom_categories", "rule_action_log"} {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE message_id IN (SELECT message_id FROM emails WHERE "+scope+")", args...); err != nil {
+			return fmt.Errorf("purge %s: %w", table, err)
+		}
 	}
-	return tx.Commit()
+	for _, id := range sourceIDs {
+		if id == "" {
+			continue
+		}
+		prefix := "gmail_api_history:" + string(id) + ":"
+		if account != "" {
+			prefix += string(account) + ":"
+		}
+		if _, err := tx.Exec("DELETE FROM cache_metadata WHERE instr(key,?)=1", prefix); err != nil {
+			return err
+		}
+	}
+	for _, table := range []string{
+		"emails", "email_classifications", "email_preview_bodies", "email_embeddings",
+		"email_embedding_chunks", "folder_sync_state", "calendar_collections",
+		"calendar_events", "cleanup_rules",
+	} {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+scope, args...); err != nil {
+			return fmt.Errorf("purge %s: %w", table, err)
+		}
+	}
+	var fts bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name='emails_fts')").Scan(&fts); err != nil {
+		return err
+	}
+	if fts {
+		if _, err := tx.Exec(`INSERT INTO emails_fts(emails_fts) VALUES('rebuild')`); err != nil {
+			return fmt.Errorf("purge search index: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	var busy, log, checkpointed int
+	if err := c.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
+		return fmt.Errorf("checkpoint account purge: %w", err)
+	}
+	if busy != 0 {
+		return fmt.Errorf("records removed, close other cache readers to finish WAL cleanup")
+	}
+	return nil
 }
 
-func txTableHasColumn(tx *sql.Tx, table, column string) (bool, error) {
-	rows, err := tx.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+// Legacy contacts did not track origin. Recover sender contributions from
+// retained envelopes before deleting them. Scoped IMAP counts take priority.
+func recoverContactSources(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT account_id,source_id,sender,MIN(date),MAX(date),COUNT(*)
+		FROM emails WHERE sender IS NOT NULL AND sender != '' GROUP BY account_id,source_id,sender`)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer rows.Close()
-
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO contact_sources
+		(email, account_id, source_id, display_name, first_seen, last_seen, email_count, sent_count)
+		SELECT email, ?, ?, ?, COALESCE(?,first_seen), COALESCE(?,last_seen), ?, 0 FROM contacts WHERE email=?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
 	for rows.Next() {
-		var cid int
-		var name string
-		var typ string
-		var notNull int
-		var defaultValue any
-		var pk int
-		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
-			return false, err
+		var account, source, sender string
+		var first, last sql.NullString
+		var n int
+		if err := rows.Scan(&account, &source, &sender, &first, &last, &n); err != nil {
+			return err
 		}
-		if name == column {
-			return true, nil
+		email, name := extractEmailAddress(sender), ""
+		if parsed, err := mail.ParseAddress(sender); err == nil {
+			email, name = parsed.Address, parsed.Name
+		}
+		if _, err := stmt.Exec(account, source, name, first, last, n, strings.ToLower(email)); err != nil {
+			return err
 		}
 	}
-	return false, rows.Err()
+	return rows.Err()
+}
+
+func purgeContactContributions(tx *sql.Tx, scope string, args []any) error {
+	if err := recoverContactSources(tx); err != nil {
+		return err
+	}
+	// Keep user annotations, but invalidate all enrichment built from the
+	// removed account, even when another source still owns this address.
+	if _, err := tx.Exec(`UPDATE contacts SET
+		company='',topics='[]',enriched_at=NULL,embedding=NULL,
+		display_name='',email_count=0,sent_count=0,
+		first_seen=CURRENT_TIMESTAMP,last_seen=CURRENT_TIMESTAMP
+		WHERE email IN (SELECT email FROM contact_sources WHERE `+scope+")", args...); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM contacts WHERE notes='' AND COALESCE(carddav_uid,'')=''
+		AND email IN (SELECT email FROM contact_sources WHERE `+scope+`)
+		AND NOT EXISTS (SELECT 1 FROM contact_sources WHERE contact_sources.email=contacts.email AND NOT (`+scope+"))", append(args, args...)...); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE contacts SET (display_name,first_seen,last_seen,email_count,sent_count)=(
+		SELECT MAX(display_name),MIN(first_seen),MAX(last_seen),SUM(email_count),SUM(sent_count)
+		FROM contact_sources WHERE contact_sources.email=contacts.email AND NOT (`+scope+`))
+		WHERE email IN (SELECT email FROM contact_sources WHERE `+scope+`)
+		AND EXISTS (SELECT 1 FROM contact_sources WHERE contact_sources.email=contacts.email AND NOT (`+scope+"))", append(append(args, args...), args...)...); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM contact_sources WHERE "+scope, args...)
+	return err
 }

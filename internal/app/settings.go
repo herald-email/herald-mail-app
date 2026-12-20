@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/agent"
 	"github.com/herald-email/herald-mail-app/internal/aicheck"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/memory"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -165,6 +166,7 @@ type Settings struct {
 	allowAISharing         bool
 	allowBackgroundSharing bool
 	allowMCPSharing        bool
+	allowMCPWrites         bool
 	mode                   SettingsMode
 	form                   *huh.Form
 	cfg                    *config.Config // working copy
@@ -220,6 +222,7 @@ type Settings struct {
 	claudeAPIKey         string
 	claudeModel          string
 	openAIAPIKey         string
+	openAIKeyInputs      [2]*huh.Input
 	openAIBaseURL        string
 	openAIModel          string
 	openAIEmbeddingModel string
@@ -324,6 +327,14 @@ func (n *settingsTitleNote) View() string {
 
 func hideSettingsFieldWhen(field huh.Field, hide func() bool) huh.Field {
 	return &conditionalSettingsField{field: field, hide: hide}
+}
+
+func validateAIEndpoint(raw string) error {
+	// Empty fields use the provider default displayed by the form.
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return aipolicy.Validate(strings.TrimSpace(raw))
 }
 
 func requiredSettingsValue(label string) func(string) error {
@@ -1421,13 +1432,14 @@ func (s *Settings) buildForm() {
 
 	sharingFields := []huh.Field{
 		huh.NewConfirm().Title("Allow AI data sharing?").DescriptionFunc(func() string {
-			return "Allow enables AI using mail, contacts, calendar, attachments and prompts, including retained history from all accounts. Sent to:\n" + s.sharingPreviewConfig().SharingRecipients() + "\nLocal hosts process locally; remote providers apply their policies. No keeps AI off. Revoking stops future sharing, not prior use."
+			return "AI uses mail, contacts, calendar, attachments, prompts and retained history. Accounts — " + s.sharingPreviewConfig().SharingAccounts() + "\nDestinations\n" + s.sharingPreviewConfig().SharingRecipients() + "\nProviders may retain data. Revoking stops future calls."
 		}, []any{&s.aiProvider, &s.ollamaHost, &s.openAIBaseURL, &s.embeddingProvider}).Affirmative("Allow").Negative("No").Value(&s.allowAISharing),
 		huh.NewConfirm().Title("Allow background AI processing?").Description("Optional: index, classify and enrich mail and contacts automatically, even while you are not using AI. Uses destinations above; requires AI permission.").Affirmative("Allow").Negative("No").Value(&s.allowBackgroundSharing),
-		huh.NewConfirm().Title("Allow attached MCP clients access?").Description("Separate permission: attached clients can read cached mail/history, contacts, calendar and memories, request changes, and forward results to their AI providers. Only allow clients you trust.").Affirmative("Allow").Negative("No").Value(&s.allowMCPSharing),
+		huh.NewConfirm().Title("Allow MCP clients to read all accounts?").Description("Clients may forward mail, contacts, calendars and history to their providers. Accounts — " + s.cfg.SharingAccounts()).Affirmative("Allow").Negative("No").Value(&s.allowMCPSharing),
+		huh.NewConfirm().Title("Also allow MCP actions?").Description("Send, delete, save files, sync, use AI and change calendars. Each action requires local approval via mcp_approval_command.").Affirmative("Allow").Negative("No").Value(&s.allowMCPWrites),
 	}
 	if s.mode == SettingsModePanel {
-		sharingFields = append(sharingFields, huh.NewConfirm().Title(s.sharingSaveTitle()).TitleFunc(s.sharingSaveTitle, []any{&s.allowAISharing, &s.allowBackgroundSharing, &s.allowMCPSharing, &s.aiProvider}).Affirmative("Save").Negative("Cancel").Value(&s.saveButton))
+		sharingFields = append(sharingFields, huh.NewConfirm().Title(s.sharingSaveTitle()).TitleFunc(s.sharingSaveTitle, []any{&s.allowAISharing, &s.allowBackgroundSharing, &s.allowMCPSharing, &s.allowMCPWrites, &s.aiProvider}).Affirmative("Save").Negative("Cancel").Value(&s.saveButton))
 	}
 	sharingGroup := huh.NewGroup(sharingFields...).Title("AI stays off until you allow access")
 
@@ -1451,7 +1463,7 @@ func (s *Settings) buildForm() {
 
 	// Group 3a — Ollama settings (shown only when provider = custom Ollama)
 	ollamaFields := []huh.Field{
-		huh.NewInput().Title("Ollama Host").Inline(true).Value(&s.ollamaHost).Placeholder(defaultOllamaHost),
+		huh.NewInput().Title("Ollama Host").Inline(true).Value(&s.ollamaHost).Placeholder(defaultOllamaHost).Validate(validateAIEndpoint),
 		huh.NewNote().
 			Title("Model recommendations").
 			Description("Chat default: gemma3:4b.\nLower RAM: qwen3.5:0.8b or llama3.2:1b/3b.\nAvoid llama3.x for translation-heavy work.\nEmbedding default: nomic-embed-text-v2-moe.\nSmaller embeddings: nomic-embed-text, all-minilm.\nMore embeddings: mxbai-embed-large or bge-m3."),
@@ -1498,10 +1510,14 @@ func (s *Settings) buildForm() {
 		huh.NewInput().Title("Claude Model").Inline(true).Placeholder(defaultClaudeModel).Value(&s.claudeModel),
 	).WithHideFunc(func() bool { return configAIProvider(s.aiProvider) != "claude" })
 
-	// Group 3c — OpenAI settings (shown only when provider = openai)
+	// Group 3c — ask for the destination first. Each password field owns
+	// an input buffer in addition to the shared settings value.
+	for i, label := range []string{"OpenAI API Key", "Embedding API Key"} {
+		s.openAIKeyInputs[i] = huh.NewInput().Title(label).Inline(true).EchoMode(huh.EchoModePassword).Value(&s.openAIAPIKey).Validate(requiredSettingsValue(label))
+	}
 	openAIGroup := huh.NewGroup(
-		huh.NewInput().Title("OpenAI API Key").Inline(true).EchoMode(huh.EchoModePassword).Value(&s.openAIAPIKey).Validate(requiredSettingsValue("OpenAI API Key")),
-		huh.NewInput().Title("OpenAI Base URL").Inline(true).Placeholder(defaultOpenAIBaseURL).Value(&s.openAIBaseURL),
+		huh.NewInput().Title("OpenAI Base URL").Inline(true).Placeholder(defaultOpenAIBaseURL).Value(&s.openAIBaseURL).Validate(validateAIEndpoint),
+		s.openAIKeyInputs[0],
 		huh.NewInput().Title("OpenAI Model").Inline(true).Placeholder(defaultChatModel).Value(&s.openAIModel),
 		huh.NewSelect[string]().
 			Title("Chat Reasoning Effort").
@@ -1520,13 +1536,13 @@ func (s *Settings) buildForm() {
 			Options(embeddingRoleOptions(s.embeddingProvider)...).
 			Value(&s.embeddingProvider),
 		hideSettingsFieldWhen(
-			huh.NewInput().Title("Embedding API Key").Inline(true).EchoMode(huh.EchoModePassword).Value(&s.openAIAPIKey).Validate(requiredSettingsValue("Embedding API Key")),
+			huh.NewInput().Title("Embedding Base URL").Inline(true).Placeholder(defaultOpenAIBaseURL).Value(&s.openAIBaseURL).Validate(validateAIEndpoint),
 			func() bool {
 				return s.aiProvider == "openai" || s.effectiveSettingsEmbeddingProvider() != config.EmbeddingProviderOpenAI
 			},
 		),
 		hideSettingsFieldWhen(
-			huh.NewInput().Title("Embedding Base URL").Inline(true).Placeholder(defaultOpenAIBaseURL).Value(&s.openAIBaseURL),
+			s.openAIKeyInputs[1],
 			func() bool {
 				return s.aiProvider == "openai" || s.effectiveSettingsEmbeddingProvider() != config.EmbeddingProviderOpenAI
 			},
@@ -1536,7 +1552,7 @@ func (s *Settings) buildForm() {
 			func() bool { return s.effectiveSettingsEmbeddingProvider() != config.EmbeddingProviderOpenAI },
 		),
 		hideSettingsFieldWhen(
-			huh.NewInput().Title("Ollama Host").Inline(true).Value(&s.ollamaHost).Placeholder(defaultOllamaHost),
+			huh.NewInput().Title("Ollama Host").Inline(true).Value(&s.ollamaHost).Placeholder(defaultOllamaHost).Validate(validateAIEndpoint),
 			func() bool { return s.effectiveSettingsEmbeddingProvider() != config.EmbeddingProviderOllama },
 		),
 		hideSettingsFieldWhen(
@@ -2072,7 +2088,7 @@ func (s *Settings) buildForm() {
 
 	accountDeleteConfirmGroup := huh.NewGroup(
 		&settingsTitleNote{
-			Note: huh.NewNote().Description("This removes the account from Herald and deletes its local cached mail/calendar data. Provider mail and calendars are not deleted."),
+			Note: huh.NewNote().Description("Provider mail and calendars are not deleted. Herald clears local cached mail/calendar data and generated memories. It retries unused Google access revocation at startup."),
 			title: func() string {
 				name := strings.TrimSpace(s.accountDisplayName)
 				if name == "" {
@@ -2489,7 +2505,7 @@ func (s *Settings) buildAccountsListForm() {
 			s.accountsMenuChoice = options[0].Value
 		}
 	}
-	description := "Choose a source. Disconnecting only removes Herald settings."
+	description := "Disconnect clears local data and revokes unused Google access. Provider mail and calendars stay intact."
 	if status := strings.TrimSpace(s.panelStatus); status != "" {
 		description = status + "\n" + description
 	}
@@ -3650,10 +3666,22 @@ func (s *Settings) ResetForRetry() tea.Cmd {
 // Update implements tea.Model.
 func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Going back to change a recipient must not carry an earlier affirmative choice.
-	if _, ok := msg.(tea.KeyPressMsg); ok && s.cfg != nil {
-		before := s.sharingPreviewConfig().SharingFingerprint("ai")
+	_, key := msg.(tea.KeyPressMsg)
+	_, paste := msg.(tea.PasteMsg)
+	if (key || paste) && s.cfg != nil {
+		previous := s.sharingPreviewConfig()
+		before := previous.SharingFingerprint("ai")
 		defer func() {
-			if s.sharingPreviewConfig().SharingFingerprint("ai") != before {
+			next := s.sharingPreviewConfig()
+			if previous.OpenAI.BaseURL != next.OpenAI.BaseURL && !aipolicy.SameRecipient(previous.OpenAI.BaseURL, next.OpenAI.BaseURL) {
+				s.openAIAPIKey = ""
+				for _, field := range s.openAIKeyInputs {
+					if field != nil {
+						field.Value(&s.openAIAPIKey)
+					}
+				}
+			}
+			if next.SharingFingerprint("ai") != before {
 				s.allowAISharing = false
 				s.allowBackgroundSharing = false
 			}
@@ -4146,6 +4174,19 @@ func (s *Settings) buildConfig() *config.Config {
 	cfg.Claude.Model = s.claudeModel
 	cfg.OpenAI.APIKey = s.openAIAPIKey
 	cfg.OpenAI.BaseURL = s.openAIBaseURL
+	// A prefilled key was authorized for the previous destination only.
+	previousBase := strings.TrimSpace(s.cfg.OpenAI.BaseURL)
+	if previousBase == "" {
+		previousBase = aipolicy.OpenAI
+	}
+	if !aipolicy.SameRecipient(previousBase, strings.TrimSpace(cfg.OpenAI.BaseURL)) {
+		if strings.TrimSpace(cfg.OpenAI.APIKey) == strings.TrimSpace(s.cfg.OpenAI.APIKey) {
+			cfg.OpenAI.APIKey = ""
+		}
+		if cfg.AI.Agent.BaseURL == "" && strings.EqualFold(firstNonEmptyString(cfg.AI.Agent.Provider, cfg.AI.Provider), "openai") {
+			cfg.AI.Agent.APIKey = ""
+		}
+	}
 	cfg.OpenAI.Model = s.openAIModel
 	cfg.OpenAI.EmbeddingModel = s.openAIEmbeddingModel
 	cfg.Semantic.Provider = s.effectiveSettingsEmbeddingProvider()
@@ -4225,8 +4266,13 @@ func (s *Settings) buildConfig() *config.Config {
 	}
 
 	applyVendorPreset(&cfg)
+	oldProvider, oldURL := s.cfg.AgentDestination()
+	provider, agentURL := cfg.AgentDestination()
+	if oldProvider != provider || oldURL != agentURL {
+		cfg.AI.Agent.APIKey = ""
+	}
 	if (s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAI) || (s.mode == SettingsModeWizard && !s.firstRunAccountOnly) {
-		cfg.GrantSharing(s.allowAISharing, s.allowBackgroundSharing, s.allowMCPSharing)
+		cfg.GrantSharingPermissions(s.allowAISharing, s.allowBackgroundSharing, s.allowMCPSharing, s.allowMCPWrites)
 	}
 	return &cfg
 }
@@ -5462,5 +5508,5 @@ func (s *Settings) sharingSaveTitle() string {
 		return "off"
 	}
 	enabled := s.allowAISharing && configAIProvider(s.aiProvider) != "disabled"
-	return "Save changes: AI " + state(enabled) + " / Background " + state(enabled && s.allowBackgroundSharing) + " / MCP " + state(s.allowMCPSharing)
+	return "Save changes: AI " + state(enabled) + " / Background " + state(enabled && s.allowBackgroundSharing) + " / MCP read " + state(s.allowMCPSharing) + " / actions " + state(s.allowMCPSharing && s.allowMCPWrites)
 }

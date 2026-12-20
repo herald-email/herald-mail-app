@@ -3,10 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
-	"github.com/fugue-labs/gollem/core"
 	"strings"
 
+	"github.com/fugue-labs/gollem/core"
 	"github.com/herald-email/herald-mail-app/internal/agent"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 )
@@ -34,7 +35,7 @@ func (m *Model) applyChatAgentConfig(cfg *config.Config) {
 			MaxContextChars: 1200,
 		}
 		if memorySource, ok := m.backend.(agent.MemoryToolSource); ok {
-			logger.Debug("Chat agent configured: provider=%s model=%s email_tools=true memory_tools=true max_email_results=%d max_memory_results=%d", providerCfg.Provider, providerCfg.Model, emailOptions.MaxResults, 12)
+			logger.Debug("Chat agent configured: provider=%s email_tools=true memory_tools=true max_email_results=%d max_memory_results=%d", providerCfg.Provider, emailOptions.MaxResults, 12)
 			m.chatAgent = agent.NewGollemRunnerWithEmailAndMemoryToolsAndOptions(model, m.backend, emailOptions, memorySource, agent.MemoryToolOptions{
 				MaxResults:      12,
 				ChatMinScore:    cfg.Memories.Thresholds.ChatRetrieval,
@@ -42,11 +43,11 @@ func (m *Model) applyChatAgentConfig(cfg *config.Config) {
 			}, runnerOptions...)
 			return
 		}
-		logger.Debug("Chat agent configured: provider=%s model=%s email_tools=true memory_tools=false max_email_results=%d", providerCfg.Provider, providerCfg.Model, emailOptions.MaxResults)
+		logger.Debug("Chat agent configured: provider=%s email_tools=true memory_tools=false max_email_results=%d", providerCfg.Provider, emailOptions.MaxResults)
 		m.chatAgent = agent.NewGollemRunnerWithEmailToolsAndOptions(model, m.backend, emailOptions, runnerOptions...)
 		return
 	}
-	logger.Debug("Chat agent configured: provider=%s model=%s email_tools=false memory_tools=false", providerCfg.Provider, providerCfg.Model)
+	logger.Debug("Chat agent configured: provider=%s email_tools=false memory_tools=false", providerCfg.Provider)
 	m.chatAgent = agent.NewGollemRunner(model, runnerOptions...)
 }
 
@@ -85,7 +86,7 @@ func chatAgentProviderConfig(cfg *config.Config) agent.ProviderConfig {
 		if out.Model == "" {
 			out.Model = strings.TrimSpace(cfg.Claude.Model)
 		}
-		if out.APIKey == "" {
+		if out.APIKey == "" && (out.BaseURL == "" || aipolicy.SameRecipient(out.BaseURL, aipolicy.Anthropic)) {
 			out.APIKey = strings.TrimSpace(cfg.Claude.APIKey)
 		}
 		if out.Model == "" {
@@ -95,18 +96,20 @@ func chatAgentProviderConfig(cfg *config.Config) agent.ProviderConfig {
 		if out.Model == "" {
 			out.Model = strings.TrimSpace(cfg.OpenAI.Model)
 		}
-		if out.APIKey == "" {
+		base := strings.TrimSpace(cfg.OpenAI.BaseURL)
+		if base == "" {
+			base = aipolicy.OpenAI
+		}
+		if out.APIKey == "" && (out.BaseURL == "" || aipolicy.SameRecipient(out.BaseURL, base)) {
 			out.APIKey = strings.TrimSpace(cfg.OpenAI.APIKey)
 		}
 		if out.BaseURL == "" {
-			out.BaseURL = strings.TrimSpace(cfg.OpenAI.BaseURL)
+			out.BaseURL = base
 		}
 		if out.Model == "" {
 			out.Model = config.DefaultOpenAIModel
 		}
-		if out.BaseURL == "" {
-			out.BaseURL = "https://api.openai.com/v1"
-		}
+
 		if out.ReasoningEffort == "" {
 			out.ReasoningEffort = agent.ReasoningEffortLow
 		}

@@ -9,9 +9,12 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.25.x"
+  GO_VERSION: "1.26.x"
 
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+
   test:
     name: Test and vet (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -39,7 +42,7 @@ jobs:
   build-release:
     name: Build release (${{ matrix.goos }}/${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: test
+    needs: [test, security]
     strategy:
       fail-fast: false
       matrix:

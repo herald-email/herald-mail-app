@@ -3013,6 +3013,7 @@ func TestSettingsOpenAIRequiresAPIKeyBeforeSave(t *testing.T) {
 	s.buildForm()
 
 	s.consumeFormNavigationCmd(s.form.NextGroup(), 0)
+	s.consumeFormNavigationCmd(s.form.NextField(), 0) // URL precedes its masked key.
 	if rendered := stripANSI(renderSettingsViewForTest(t, s, 100, 32)); !strings.Contains(rendered, "OpenAI API Key") {
 		t.Fatalf("expected OpenAI key field, got:\n%s", rendered)
 	}
@@ -3049,6 +3050,7 @@ func TestSettingsOpenAISavePersistsPasswordInputValue(t *testing.T) {
 
 	longKey := "sk-" + strings.Repeat("p", 180)
 	s.consumeFormNavigationCmd(s.form.NextGroup(), 0)
+	s.consumeFormNavigationCmd(s.form.NextField(), 0) // URL precedes its masked key.
 	if rendered := stripANSI(renderSettingsViewForTest(t, s, 100, 32)); !strings.Contains(rendered, "OpenAI API Key") {
 		t.Fatalf("expected OpenAI key field, got:\n%s", rendered)
 	}

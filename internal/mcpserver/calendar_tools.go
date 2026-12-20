@@ -15,7 +15,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-func addCalendarTools(s *server.MCPServer, c *cache.Cache) {
+func addCalendarTools(s *server.MCPServer, c *cache.Cache, daemon *daemonConnection) {
 	s.AddTool(
 		mcp.NewTool("list_calendar_events",
 			mcp.WithDescription("List cached calendar events for a scoped calendar source"),
@@ -144,7 +144,7 @@ func addCalendarTools(s *server.MCPServer, c *cache.Cache) {
 				}
 			}
 			body := calendarDaemonBody(req)
-			respBody, status, err := daemonPost("/v1/calendar/events", body)
+			respBody, status, err := daemon.post("/v1/calendar/events", body)
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
@@ -181,7 +181,7 @@ func addCalendarTools(s *server.MCPServer, c *cache.Cache) {
 				return mcp.NewToolResultError("local_id or calendar_id plus event_id is required"), nil
 			}
 			body := calendarDaemonBody(req)
-			respBody, status, err := daemonPatch(calendarDaemonPath(req), body)
+			respBody, status, err := daemon.request(http.MethodPatch, calendarDaemonPath(req), body)
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
@@ -208,7 +208,7 @@ func addCalendarTools(s *server.MCPServer, c *cache.Cache) {
 			if !calendarToolHasRef(req) {
 				return mcp.NewToolResultError("local_id or calendar_id plus event_id is required"), nil
 			}
-			status, err := daemonDelete(calendarDaemonPath(req))
+			status, err := daemon.delete(calendarDaemonPath(req))
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}

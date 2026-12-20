@@ -3,13 +3,14 @@ package rules
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/work"
 )
 
 type AutomationLane struct {
-	engine      *Engine
+	engine      atomic.Pointer[Engine]
 	coordinator *work.Coordinator
 }
 
@@ -18,10 +19,15 @@ type AutomationResult struct {
 }
 
 func NewAutomationLane(engine *Engine) *AutomationLane {
-	return &AutomationLane{
-		engine:      engine,
-		coordinator: work.NewCoordinator(),
-	}
+	lane := &AutomationLane{coordinator: work.NewCoordinator()}
+	lane.SetEngine(engine)
+	return lane
+}
+
+// SetEngine publishes an immutable snapshot. Already queued events use the
+// latest settings when they start, without changing an in-flight evaluation.
+func (l *AutomationLane) SetEngine(engine *Engine) {
+	l.engine.Store(engine)
 }
 
 func (l *AutomationLane) Close() {
@@ -84,8 +90,18 @@ func (l *AutomationLane) evaluate(event models.AutomationEvent) (models.RuleResu
 			result.Err = err
 			return result, err
 		}
+		// An event envelope cannot grant access to a different account.
+		ref := event.Email.MessageRef()
+		if event.SourceID != ref.SourceID || event.AccountID != ref.AccountID ||
+			event.Collection.SourceID != ref.SourceID || event.Collection.AccountID != ref.AccountID ||
+			event.Collection.Kind != models.SourceKindMail || event.Collection.CollectionID != ref.Folder {
+			return result, fmt.Errorf("automation event does not match the mail source")
+		}
+		if local, ok := models.MessageRefFromLocalID(ref.LocalID); ok && (local.SourceID != ref.SourceID || local.AccountID != ref.AccountID) {
+			return result, fmt.Errorf("automation message identity does not match the mail source")
+		}
 		result.MessageID = event.Email.MessageID
-		fired, err := l.engine.EvaluateEmail(event.Email, event.Category)
+		fired, err := l.engine.Load().EvaluateEmail(event.Email, event.Category)
 		result.FiredCount = fired
 		result.Err = err
 		return result, err

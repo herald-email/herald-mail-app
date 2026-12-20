@@ -233,6 +233,12 @@ func TestSettingsIdentitiesSavePreservesConfigAndUpdatesCompose(t *testing.T) {
 		next.Sources[i].Google.AccessToken = ""
 		next.Sources[i].Google.RefreshToken = ""
 		next.Sources[i].Google.TokenRef = disk.Sources[i].Google.TokenRef
+		if next.Sources[i].Credentials.Password != "" {
+			if disk.ServiceRef == "" || disk.Sources[i].Credentials.Password != "" {
+				t.Fatal("unprotected service password")
+			}
+			next.Sources[i].Credentials.Password = ""
+		}
 	}
 	if !reflect.DeepEqual(disk.Sources, next.Sources) {
 		t.Fatal("disk save mismatch")

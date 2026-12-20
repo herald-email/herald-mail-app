@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 var researchURLPattern = regexp.MustCompile(`https?://[^\s<>)"\]]+`)
@@ -32,6 +34,9 @@ func LoadConfiguredObsidianNotes(ctx context.Context, settings Settings) ([]Obsi
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return notes, err
+		}
+		if err := storageguard.Check(path); err != nil {
+			return nil, err
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -79,6 +84,9 @@ func LoadConfiguredResearchNotes(ctx context.Context, settings Settings) ([]Rese
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return notes, err
+		}
+		if err := storageguard.Check(path); err != nil {
+			return nil, err
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {

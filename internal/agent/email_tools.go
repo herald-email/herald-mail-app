@@ -128,7 +128,19 @@ func (s *EmailToolService) GollemTools() []core.Tool {
 			"find_emails",
 			"Search email metadata by keyword, semantic meaning, sender, unread state, folder, and topic. Returns capped source message rows.",
 			func(ctx context.Context, rc *core.RunContext, params FindEmailsParams) (FindEmailsResult, error) {
-				params.Folder = s.folderFromRun(rc, params.Folder)
+				scope := scopeFor(ctx)
+				if !scope.current() || scope.searched {
+					return FindEmailsResult{}, errScope
+				}
+				folder := s.folderFromRun(rc, "")
+				if params.Folder != "" && params.Folder != folder {
+					return FindEmailsResult{}, errScope
+				}
+				params.Folder = folder
+				params.Query = scope.approvedQuery(firstNonEmpty(params.Query, params.Topic, params.Sender, params.DateHint))
+				if params.Query == "" {
+					return FindEmailsResult{}, errScope
+				}
 				return s.FindEmails(ctx, params)
 			},
 		),
@@ -194,6 +206,9 @@ func (s *EmailToolService) FindEmails(ctx context.Context, params FindEmailsPara
 	if len(emails) > limit {
 		emails = emails[:limit]
 	}
+	if scope := scopeFor(ctx); scope != nil {
+		scope.setSearchResults(emails)
+	}
 	return FindEmailsResult{
 		Tool:   "find_emails",
 		Query:  query,
@@ -209,7 +224,7 @@ func (s *EmailToolService) GetEmailContext(ctx context.Context, params GetEmailC
 	if err := ctx.Err(); err != nil {
 		return EmailContextResult{}, err
 	}
-	contexts, total, capped, err := s.emailContexts(params.MessageIDs, params.Limit)
+	contexts, total, capped, err := s.emailContexts(ctx, params.MessageIDs, params.Limit)
 	if err != nil {
 		return EmailContextResult{}, err
 	}
@@ -220,7 +235,7 @@ func (s *EmailToolService) SummarizeEmailSet(ctx context.Context, params Summari
 	if err := ctx.Err(); err != nil {
 		return EmailSummary{}, err
 	}
-	contexts, _, _, err := s.emailContexts(params.MessageIDs, params.Limit)
+	contexts, _, _, err := s.emailContexts(ctx, params.MessageIDs, params.Limit)
 	if err != nil {
 		return EmailSummary{}, err
 	}
@@ -245,7 +260,7 @@ func (s *EmailToolService) ExplainPeople(ctx context.Context, params ExplainPeop
 	if err := ctx.Err(); err != nil {
 		return PeopleExplanation{}, err
 	}
-	contexts, _, _, err := s.emailContexts(params.MessageIDs, params.Limit)
+	contexts, _, _, err := s.emailContexts(ctx, params.MessageIDs, params.Limit)
 	if err != nil {
 		return PeopleExplanation{}, err
 	}
@@ -256,11 +271,20 @@ func (s *EmailToolService) ExplainPeople(ctx context.Context, params ExplainPeop
 	}, nil
 }
 
-func (s *EmailToolService) emailContexts(messageIDs []string, requestedLimit int) ([]EmailContext, int, bool, error) {
+type scopedEmailToolSource interface {
+	GetEmailByRef(models.MessageRef) (*models.EmailData, error)
+	GetBodyTextByRef(models.MessageRef) (string, error)
+}
+
+func (s *EmailToolService) emailContexts(ctx context.Context, messageIDs []string, requestedLimit int) ([]EmailContext, int, bool, error) {
 	if s == nil || s.source == nil {
 		return nil, 0, false, fmt.Errorf("email tools are not configured")
 	}
 	ids := compactUniqueStrings(messageIDs)
+	scope := scopeFor(ctx)
+	if scope != nil && (!scope.current() || !scope.allowsIDs(ids)) {
+		return nil, 0, false, errScope
+	}
 	total := len(ids)
 	limit := s.limit(requestedLimit)
 	if len(ids) > limit {
@@ -268,14 +292,33 @@ func (s *EmailToolService) emailContexts(messageIDs []string, requestedLimit int
 	}
 	contexts := make([]EmailContext, 0, len(ids))
 	for _, id := range ids {
-		email, err := s.source.GetEmailByID(id)
+		var ref models.MessageRef
+		if scope != nil {
+			ref = scope.refs[id]
+		}
+		byRef, scoped := s.source.(scopedEmailToolSource)
+		var email *models.EmailData
+		var err error
+		if scoped && ref.LocalID != "" {
+			email, err = byRef.GetEmailByRef(ref)
+		} else {
+			email, err = s.source.GetEmailByID(id)
+		}
 		if err != nil {
 			return nil, total, total > len(ids), err
 		}
 		if email == nil {
 			continue
 		}
-		body, err := s.source.GetBodyText(id)
+		if email.MessageID != id || ref.LocalID != "" && email.MessageRef().LocalID != ref.LocalID {
+			return nil, 0, false, errScope
+		}
+		var body string
+		if scoped && ref.LocalID != "" {
+			body, err = byRef.GetBodyTextByRef(ref)
+		} else {
+			body, err = s.source.GetBodyText(id)
+		}
 		if err != nil {
 			return nil, total, total > len(ids), err
 		}

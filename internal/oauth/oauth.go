@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -184,7 +185,22 @@ func StartFlowForSources(ctx context.Context, email string, sources []config.Sou
 	ch := make(chan Result, 1)
 
 	mux := http.NewServeMux()
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, WriteTimeout: 10 * time.Second}
+	var once sync.Once
+	finished := make(chan struct{})
+	finish := func(result Result) {
+		once.Do(func() {
+			ch <- result
+			close(finished)
+			go func() {
+				deadline, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				defer stop()
+				if err := server.Shutdown(deadline); err != nil {
+					_ = server.Close()
+				}
+			}()
+		})
+	}
 
 	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, url, http.StatusFound)
@@ -194,44 +210,34 @@ func StartFlowForSources(ctx context.Context, email string, sources []config.Sou
 		q := r.URL.Query()
 		if q.Get("state") != state {
 			http.Error(w, "invalid state parameter", http.StatusBadRequest)
-			ch <- Result{Err: fmt.Errorf("OAuth2 callback: state mismatch (possible CSRF)")}
-			go server.Shutdown(context.Background()) //nolint:errcheck
+			finish(Result{Err: fmt.Errorf("OAuth2 callback: state mismatch (possible CSRF)")})
 			return
 		}
 		if errParam := q.Get("error"); errParam != "" {
 			http.Error(w, "authorization denied: "+errParam, http.StatusUnauthorized)
-			ch <- Result{Err: fmt.Errorf("OAuth2 authorization denied: %s", errParam)}
-			go server.Shutdown(context.Background()) //nolint:errcheck
+			finish(Result{Err: fmt.Errorf("OAuth2 authorization denied: %s", errParam)})
 			return
 		}
 		code := q.Get("code")
 		if code == "" {
 			http.Error(w, "missing authorization code", http.StatusBadRequest)
-			ch <- Result{Err: fmt.Errorf("OAuth2 callback: missing code")}
-			go server.Shutdown(context.Background()) //nolint:errcheck
+			finish(Result{Err: fmt.Errorf("OAuth2 callback: missing code")})
 			return
 		}
 		fmt.Fprintln(w, "Authorization successful! You may close this tab and return to Herald.")
-		ch <- Result{Code: code, Verifier: verifier}
-		go server.Shutdown(context.Background()) //nolint:errcheck
+		finish(Result{Code: code, Verifier: verifier})
 	})
 
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
-			select {
-			case ch <- Result{Err: fmt.Errorf("OAuth2 callback server error: %w", err)}:
-			default:
-			}
+			finish(Result{Err: fmt.Errorf("OAuth2 callback server error: %w", err)})
 		}
 	}()
-
-	// Shut down when context is cancelled (user abandoned the flow).
 	go func() {
-		<-ctx.Done()
-		_ = server.Shutdown(context.Background())
 		select {
-		case ch <- Result{Err: ctx.Err()}:
-		default:
+		case <-ctx.Done():
+			finish(Result{Err: ctx.Err()})
+		case <-finished:
 		}
 	}()
 

@@ -87,7 +87,7 @@ func embedChunksForEmail(email *models.EmailData, bodyText string, classifier ai
 			if firstErr == nil {
 				firstErr = err
 			}
-			logger.Debug("embed chunk %d for %s: %v", i, email.MessageID, err)
+			logger.Debug("embed chunk %d: %v", i, err)
 			continue
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(doc)))
@@ -179,13 +179,14 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 		return nil
 	}
 	backgroundAI := ai.WithTaskKind(ai.WithPriority(m.classifier, ai.PriorityBackground), ai.TaskKindEmbedding)
+	mailbox := m.backend
 	return func() tea.Msg {
 		if backgroundAI == nil {
 			return EmbeddingDoneMsg{Folder: folder, Generation: generation}
 		}
 		notice := ""
 		// Pass 1: embed emails that already have body_text in cache
-		if scoped, ok := m.backend.(scopedEmbeddingBackend); ok {
+		if scoped, ok := mailbox.(scopedEmbeddingBackend); ok {
 			if refs, err := scoped.GetUnembeddedRefsWithBody(folder); err == nil && len(refs) > 0 {
 				if len(refs) > 5 {
 					refs = refs[:5]
@@ -202,7 +203,7 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 					chunks, embErr := embedChunksForEmail(email, bodyText, backgroundAIForEmail(backgroundAI, email))
 					if len(chunks) > 0 {
 						if err := scoped.StoreEmbeddingChunksByRef(email.MessageRef(), chunks); err != nil {
-							logger.Warn("StoreEmbeddingChunksByRef %s: %v", email.MessageRef().LocalID, err)
+							logger.Warn("StoreEmbeddingChunksByRef failed: %v", err)
 						}
 					} else if embErr != nil {
 						warnBackgroundAIOnce("runEmbeddingBatch: embeddings deferred or unavailable: %v", embErr)
@@ -215,23 +216,23 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 					}
 				}
 			}
-		} else if ids, err := m.backend.GetUnembeddedIDsWithBody(folder); err == nil && len(ids) > 0 {
+		} else if ids, err := mailbox.GetUnembeddedIDsWithBody(folder); err == nil && len(ids) > 0 {
 			if len(ids) > 5 {
 				ids = ids[:5]
 			}
 			for _, id := range ids {
-				email, err := m.backend.GetEmailByID(id)
+				email, err := mailbox.GetEmailByID(id)
 				if err != nil || email == nil {
 					continue
 				}
-				bodyText, err := m.backend.GetBodyText(id)
+				bodyText, err := mailbox.GetBodyText(id)
 				if err != nil || bodyText == "" {
 					continue
 				}
 				chunks, embErr := embedChunksForEmail(email, bodyText, backgroundAIForEmail(backgroundAI, email))
 				if len(chunks) > 0 {
-					if err := m.backend.StoreEmbeddingChunks(id, chunks); err != nil {
-						logger.Warn("StoreEmbeddingChunks %s: %v", id, err)
+					if err := mailbox.StoreEmbeddingChunks(id, chunks); err != nil {
+						logger.Warn("StoreEmbeddingChunks failed: %v", err)
 					}
 				} else if embErr != nil {
 					warnBackgroundAIOnce("runEmbeddingBatch: embeddings deferred or unavailable: %v", embErr)
@@ -246,7 +247,7 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 		}
 
 		// Pass 2: lazily fetch bodies for emails with neither body_text nor chunks
-		if scoped, ok := m.backend.(scopedEmbeddingBackend); ok {
+		if scoped, ok := mailbox.(scopedEmbeddingBackend); ok {
 			if uncached, err := scoped.GetUncachedBodyRefs(folder, 2); err == nil {
 				for _, ref := range uncached {
 					email, err := scoped.GetEmailByRef(ref)
@@ -260,7 +261,7 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 					chunks, embErr := embedChunksForEmail(email, body.TextPlain, backgroundAIForEmail(backgroundAI, email))
 					if len(chunks) > 0 {
 						if err := scoped.StoreEmbeddingChunksByRef(email.MessageRef(), chunks); err != nil {
-							logger.Warn("StoreEmbeddingChunksByRef (lazy) %s: %v", email.MessageRef().LocalID, err)
+							logger.Warn("StoreEmbeddingChunksByRef (lazy) failed: %v", err)
 						}
 					} else if embErr != nil {
 						warnBackgroundAIOnce("runEmbeddingBatch: lazy embeddings deferred or unavailable: %v", embErr)
@@ -273,20 +274,20 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 					}
 				}
 			}
-		} else if uncached, err := m.backend.GetUncachedBodyIDs(folder, 2); err == nil {
+		} else if uncached, err := mailbox.GetUncachedBodyIDs(folder, 2); err == nil {
 			for _, id := range uncached {
-				email, err := m.backend.GetEmailByID(id)
+				email, err := mailbox.GetEmailByID(id)
 				if err != nil || email == nil {
 					continue
 				}
-				body, err := m.backend.FetchAndCacheBody(id)
+				body, err := mailbox.FetchAndCacheBody(id)
 				if err != nil || body == nil || body.TextPlain == "" {
 					continue
 				}
 				chunks, embErr := embedChunksForEmail(email, body.TextPlain, backgroundAIForEmail(backgroundAI, email))
 				if len(chunks) > 0 {
-					if err := m.backend.StoreEmbeddingChunks(id, chunks); err != nil {
-						logger.Warn("StoreEmbeddingChunks (lazy) %s: %v", id, err)
+					if err := mailbox.StoreEmbeddingChunks(id, chunks); err != nil {
+						logger.Warn("StoreEmbeddingChunks (lazy) failed: %v", err)
 					}
 				} else if embErr != nil {
 					warnBackgroundAIOnce("runEmbeddingBatch: lazy embeddings deferred or unavailable: %v", embErr)
@@ -300,7 +301,7 @@ func (m *Model) runEmbeddingBatch(folder string, generation int64) tea.Cmd {
 			}
 		}
 
-		done, total, _ := m.backend.GetEmbeddingProgress(folder)
+		done, total, _ := mailbox.GetEmbeddingProgress(folder)
 		if total == 0 || done >= total {
 			return EmbeddingDoneMsg{Folder: folder, Generation: generation}
 		}
@@ -316,13 +317,14 @@ func (m *Model) runContactEnrichment(generation int64) tea.Cmd {
 	if !m.backgroundSemanticEnabled() {
 		return nil
 	}
+	mailbox, classifier := m.backend, m.classifier
 	return func() tea.Msg {
-		backgroundAI := ai.WithTaskKind(ai.WithPriority(m.classifier, ai.PriorityBackground), ai.TaskKindContactEnrich)
-		backgroundAI = backgroundAIForActiveAccount(backgroundAI, m.backend)
+		backgroundAI := ai.WithTaskKind(ai.WithPriority(classifier, ai.PriorityBackground), ai.TaskKindContactEnrich)
+		backgroundAI = backgroundAIForActiveAccount(backgroundAI, mailbox)
 		if backgroundAI == nil {
 			return ContactEnrichedMsg{Count: 0, Background: true, Generation: generation}
 		}
-		contacts, err := m.backend.GetContactsToEnrich(3, 1)
+		contacts, err := mailbox.GetContactsToEnrich(3, 1)
 		if err != nil {
 			logger.Warn("runContactEnrichment: GetContactsToEnrich: %v", err)
 			return ContactEnrichedMsg{Count: 0, Background: true, Generation: generation}
@@ -344,16 +346,16 @@ func (m *Model) runContactEnrichment(generation int64) tea.Cmd {
 		}
 		for _, contact := range contacts {
 			// Fetch recent email subjects for this contact
-			subjects, err := m.backend.GetRecentSubjectsByContact(contact.Email, 10)
+			subjects, err := mailbox.GetRecentSubjectsByContact(contact.Email, 10)
 			if err != nil {
-				logWarnOnce("runContactEnrichment: GetRecentSubjectsByContact %s: %v", contact.Email, err)
+				logWarnOnce("runContactEnrichment: GetRecentSubjectsByContact failed: %v", err)
 				continue
 			}
 
 			// Ask Ollama to extract company and topics
 			company, topics, err := backgroundAI.EnrichContact(contact.Email, subjects)
 			if err != nil {
-				logWarnOnce("runContactEnrichment: EnrichContact %s: %v", contact.Email, err)
+				logWarnOnce("runContactEnrichment: EnrichContact failed: %v", err)
 				if notice == "" {
 					notice = aiGuidanceNotice(err)
 				}
@@ -361,8 +363,8 @@ func (m *Model) runContactEnrichment(generation int64) tea.Cmd {
 			}
 
 			// Store enrichment result (even if company and topics are empty — marks as processed)
-			if err := m.backend.UpdateContactEnrichment(contact.Email, company, topics); err != nil {
-				logger.Warn("runContactEnrichment: UpdateContactEnrichment %s: %v", contact.Email, err)
+			if err := mailbox.UpdateContactEnrichment(contact.Email, company, topics); err != nil {
+				logger.Warn("runContactEnrichment: UpdateContactEnrichment failed: %v", err)
 				continue
 			}
 
@@ -388,7 +390,7 @@ func (m *Model) runContactEnrichment(generation int64) tea.Cmd {
 				}
 				// Enrichment still counts even if embedding fails
 			} else {
-				if storeErr := m.backend.UpdateContactEmbedding(contact.Email, vec); storeErr != nil {
+				if storeErr := mailbox.UpdateContactEmbedding(contact.Email, vec); storeErr != nil {
 					logWarnOnce("runContactEnrichment: UpdateContactEmbedding %s: %v", contact.Email, storeErr)
 				}
 			}

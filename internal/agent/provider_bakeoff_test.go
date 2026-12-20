@@ -103,7 +103,7 @@ func TestProviderContractRunnerReturnsProviderFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected provider/model failure")
 	}
-	if !strings.Contains(err.Error(), "no responses configured") {
+	if err.Error() != "AI chat request failed" {
 		t.Fatalf("error = %v", err)
 	}
 }

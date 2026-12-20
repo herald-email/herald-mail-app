@@ -1,0 +1,81 @@
+name: Security checks
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Run race and synthetic security regressions
+        run: tools/security/regression.sh
+      - name: Exercise release storage and account removal with FTS5
+        run: go test -tags sqlite_fts5 -count=1 ./internal/cache ./internal/storageguard
+      - name: Record successful verification
+        run: |
+          echo "Commit $GITHUB_SHA" > verification.txt
+          go version >> verification.txt
+          echo "go test -race ./... and FTS5 storage tests passed" >> verification.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: security-tests-${{ matrix.os }}
+          path: verification.txt
+          retention-days: 30
+
+  scans:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Install pinned Go checks
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+      - name: Check dependencies and static analysis
+        run: |
+          umask 077
+          govulncheck ./... > "$RUNNER_TEMP/vuln.txt" 2>&1
+          gosec -quiet -no-fail -fmt=json -out="$RUNNER_TEMP/gosec.json" ./... > "$RUNNER_TEMP/scanner.txt" 2>&1
+          python3 tools/security/check-gosec.py "$RUNNER_TEMP/gosec.json" > static-counts.txt
+          echo "Commit $GITHUB_SHA" >> static-counts.txt
+          go version >> static-counts.txt
+          govulncheck -version >> static-counts.txt
+          echo "gosec v2.30.0" >> static-counts.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: security-static
+          path: static-counts.txt
+          retention-days: 30
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check current tree and synthetic fixtures
+        run: |
+          umask 077
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir . --redact=100 --no-banner > "$RUNNER_TEMP/scan-summary.txt" 2>&1
+          echo "Gitleaks 8.30.1 current tree passed at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

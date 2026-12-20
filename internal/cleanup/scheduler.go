@@ -18,8 +18,10 @@ type CleanupDoneMsg struct {
 type Scheduler struct {
 	engine   *Engine
 	interval time.Duration
-	stopCh   chan struct{}
-	once     sync.Once
+	lifetime context.Context
+	cancel   context.CancelFunc
+	runs     sync.Mutex
+	loops    sync.WaitGroup
 }
 
 // NewScheduler creates a new Scheduler. intervalHours <= 0 defaults to 24 hours.
@@ -28,44 +30,60 @@ func NewScheduler(e *Engine, intervalHours int) *Scheduler {
 	if d <= 0 {
 		d = 24 * time.Hour
 	}
-	return &Scheduler{engine: e, interval: d, stopCh: make(chan struct{})}
+	lifetime, cancel := context.WithCancel(context.Background())
+	return &Scheduler{engine: e, interval: d, lifetime: lifetime, cancel: cancel}
 }
 
 // Start begins background periodic cleanup runs. Non-blocking.
 func (s *Scheduler) Start(ctx context.Context) {
-	go func() {
+	s.loops.Go(func() {
 		ticker := time.NewTicker(s.interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				_, _ = s.engine.RunAll(ctx)
-			case <-s.stopCh:
+				s.run(ctx, models.RuleDryRunRequest{Kind: models.RuleDryRunKindCleanup, AllFolders: true})
+			case <-s.lifetime.Done():
 				return
 			case <-ctx.Done():
 				return
 			}
 		}
-	}()
+	})
 }
 
-// Stop signals the background goroutine to exit.
-func (s *Scheduler) Stop() {
-	s.once.Do(func() { close(s.stopCh) })
+// Stop rejects queued commands and cancels work between mailbox actions.
+func (s *Scheduler) Stop() { s.cancel() }
+
+// Wait joins active work after Stop and provider shutdown. A provider may
+// need the shutdown signal to unblock an in-progress mailbox operation.
+func (s *Scheduler) Wait() {
+	s.loops.Wait()
+	s.runs.Lock()
+	s.runs.Unlock()
 }
 
-// RunNow executes all cleanup rules immediately and returns a tea.Cmd
-// that emits CleanupDoneMsg when done.
+func (s *Scheduler) run(ctx context.Context, req models.RuleDryRunRequest) CleanupDoneMsg {
+	s.runs.Lock()
+	defer s.runs.Unlock()
+	if ctx.Err() != nil || s.lifetime.Err() != nil {
+		return CleanupDoneMsg{}
+	}
+	run, cancel := context.WithCancel(s.lifetime)
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	defer cancel()
+	results, _ := s.engine.Run(run, req)
+	return CleanupDoneMsg{Results: results}
+}
+
+// RunNow executes all enabled cleanup rules.
 func (s *Scheduler) RunNow(ctx context.Context) tea.Cmd {
 	return func() tea.Msg {
-		results, _ := s.engine.RunAll(ctx)
-		return CleanupDoneMsg{Results: results}
+		return s.run(ctx, models.RuleDryRunRequest{Kind: models.RuleDryRunKindCleanup, AllFolders: true})
 	}
 }
 
 func (s *Scheduler) RunNowRequest(req models.RuleDryRunRequest) tea.Cmd {
-	return func() tea.Msg {
-		results, _ := s.engine.Run(context.Background(), req)
-		return CleanupDoneMsg{Results: results}
-	}
+	return func() tea.Msg { return s.run(context.Background(), req) }
 }

@@ -135,7 +135,9 @@ func (s *imagePreviewServer) Close() {
 	if server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		_ = server.Shutdown(ctx)
+		if err := server.Shutdown(ctx); err != nil {
+			_ = server.Close()
+		}
 	}
 }
 
@@ -153,7 +155,7 @@ func (s *imagePreviewServer) ensureStartedLocked() error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/image/", s.handleImage)
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second}
 	s.server = server
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {

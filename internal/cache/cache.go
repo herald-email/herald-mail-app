@@ -13,7 +13,6 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/searchquery"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 // Cache manages the SQLite email cache
@@ -28,7 +27,10 @@ const (
 
 // New creates a new cache instance
 func New(dbPath string) (*Cache, error) {
-	db, err := sql.Open("sqlite3", dbPath)
+	if err := prepareCache(dbPath); err != nil {
+		return nil, fmt.Errorf("cache storage: %w", err)
+	}
+	db, err := sql.Open(privateSQLiteDriver, dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
@@ -43,6 +45,7 @@ func New(dbPath string) (*Cache, error) {
 
 	cache := &Cache{db: db}
 	if err := cache.initDB(); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
 
@@ -485,6 +488,24 @@ func (c *Cache) initDB() error {
 	}
 
 	if _, err := c.db.Exec(`CREATE INDEX IF NOT EXISTS idx_contacts_last_seen ON contacts(last_seen DESC)`); err != nil {
+		return err
+	}
+
+	// Keep independent contributions so removing an account cannot leave its
+	// recipient names or counters on a shared contact. An empty scope denotes
+	// an independently imported address book entry.
+	if _, err := c.db.Exec(`
+		CREATE TABLE IF NOT EXISTS contact_sources (
+			email TEXT NOT NULL,
+			account_id TEXT NOT NULL,
+			source_id TEXT NOT NULL,
+			display_name TEXT NOT NULL,
+			first_seen DATETIME NOT NULL,
+			last_seen DATETIME NOT NULL,
+			email_count INTEGER NOT NULL,
+			sent_count INTEGER NOT NULL,
+			PRIMARY KEY(email, account_id, source_id)
+		)`); err != nil {
 		return err
 	}
 
@@ -3096,6 +3117,18 @@ func (c *Cache) DeleteSavedSearch(id int) error {
 // UpsertContacts inserts or updates contacts from seen email addresses.
 // direction is "from" (increments email_count) or "to" (increments sent_count).
 func (c *Cache) UpsertContacts(addrs []models.ContactAddr, direction string) error {
+	return c.upsertContacts("", "", addrs, direction, false)
+}
+
+func (c *Cache) UpsertSourceContacts(account models.AccountID, source models.SourceID, addrs []models.ContactAddr, direction string) error {
+	return c.upsertContacts(models.NormalizeAccountID(account), models.NormalizeSourceID(source, models.DefaultMailSourceID), addrs, direction, true)
+}
+
+func (c *Cache) UpsertAddressBookContacts(addrs []models.ContactAddr, direction string) error {
+	return c.upsertContacts("", "", addrs, direction, true)
+}
+
+func (c *Cache) upsertContacts(account models.AccountID, source models.SourceID, addrs []models.ContactAddr, direction string, track bool) error {
 	if len(addrs) == 0 {
 		return nil
 	}
@@ -3128,6 +3161,22 @@ func (c *Cache) UpsertContacts(addrs []models.ContactAddr, direction string) err
 	}
 	defer stmt.Close()
 
+	var contributions *sql.Stmt
+	if track {
+		contributions, err = tx.Prepare(`
+			INSERT INTO contact_sources (email, account_id, source_id, display_name, first_seen, last_seen, email_count, sent_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(email, account_id, source_id) DO UPDATE SET
+				display_name = CASE WHEN display_name = '' THEN excluded.display_name ELSE display_name END,
+				last_seen = excluded.last_seen,
+				email_count = email_count + excluded.email_count,
+				sent_count = sent_count + excluded.sent_count`)
+		if err != nil {
+			return err
+		}
+		defer contributions.Close()
+	}
+
 	for _, addr := range addrs {
 		if addr.Email == "" {
 			continue
@@ -3137,6 +3186,11 @@ func (c *Cache) UpsertContacts(addrs []models.ContactAddr, direction string) err
 		email := strings.ToLower(addr.Email)
 		if _, err := stmt.Exec(email, addr.Name, now, now, emailCount, sentCount, direction, direction); err != nil {
 			return fmt.Errorf("UpsertContacts: exec for %q: %w", addr.Email, err)
+		}
+		if track {
+			if _, err := contributions.Exec(email, account, source, addr.Name, now, now, emailCount, sentCount); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -3170,10 +3224,15 @@ func (c *Cache) GetContactsToEnrich(minCount, limit int) ([]models.ContactData, 
 // GetRecentSubjectsByContact returns up to limit email subjects where the sender
 // field contains the given email address, ordered by date descending.
 func (c *Cache) GetRecentSubjectsByContact(email string, limit int) ([]string, error) {
-	like := "%" + escapeLike(email) + "%"
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || limit == 0 {
+		return nil, nil
+	}
+	// A substring search can match another mailbox or its display name.
+	// Apply the limit only after checking the envelope address.
 	rows, err := c.db.Query(
-		`SELECT subject FROM emails WHERE sender LIKE ? ESCAPE '\' ORDER BY date DESC LIMIT ?`,
-		like, limit,
+		`SELECT sender, subject FROM emails WHERE sender LIKE ? ESCAPE '\' ORDER BY date DESC`,
+		"%"+escapeLike(email)+"%",
 	)
 	if err != nil {
 		return nil, err
@@ -3182,11 +3241,17 @@ func (c *Cache) GetRecentSubjectsByContact(email string, limit int) ([]string, e
 
 	var subjects []string
 	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
+		var sender, subject string
+		if err := rows.Scan(&sender, &subject); err != nil {
 			return nil, err
 		}
-		subjects = append(subjects, s)
+		if extractEmailAddress(sender) != email {
+			continue
+		}
+		subjects = append(subjects, subject)
+		if len(subjects) == limit {
+			break
+		}
 	}
 	return subjects, rows.Err()
 }

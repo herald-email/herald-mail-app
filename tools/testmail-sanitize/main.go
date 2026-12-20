@@ -48,10 +48,22 @@ func run(args []string) error {
 	if err := testmail.ValidateSanitizedBytes(*outputPath, sanitized); err != nil {
 		return fmt.Errorf("sanitized output failed validation: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(*outputPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(*outputPath), 0o700); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
-	if err := os.WriteFile(*outputPath, sanitized, 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(*outputPath), ".sanitized-*")
+	if err != nil {
+		return fmt.Errorf("prepare private output: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(sanitized); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write output: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), *outputPath); err != nil {
 		return fmt.Errorf("write output: %w", err)
 	}
 	return nil

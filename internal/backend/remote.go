@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
@@ -36,12 +37,32 @@ type RemoteBackend struct {
 // Compile-time check that RemoteBackend implements Backend.
 var _ Backend = (*RemoteBackend)(nil)
 
-// NewRemote creates a RemoteBackend connected to baseURL (e.g. "http://127.0.0.1:7272").
-func NewRemote(baseURL string) (*RemoteBackend, error) {
+// NewRemote verifies access before launching the reconnecting event stream.
+func NewRemote(endpoint daemonapi.Endpoint) (*RemoteBackend, error) {
+	client, err := endpoint.Client(30 * time.Second)
+	if err != nil {
+		return nil, err
+	}
+	stream := *client
+	stream.Timeout = 0
+	probeCtx, cancelProbe := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelProbe()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, endpoint.BaseURL()+"/v1/status", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("daemon probe returned HTTP %d", resp.StatusCode)
+	}
 	b := &RemoteBackend{
-		baseURL:      strings.TrimRight(baseURL, "/"),
-		httpClient:   &http.Client{Timeout: 30 * time.Second},
-		sseClient:    &http.Client{},
+		baseURL:      endpoint.BaseURL(),
+		httpClient:   client,
+		sseClient:    &stream,
 		progressCh:   make(chan models.ProgressInfo, 100),
 		syncEventsCh: make(chan models.FolderSyncEvent, 100),
 		newEmailsCh:  make(chan models.NewEmailsNotification, 10),
@@ -87,6 +108,9 @@ func (b *RemoteBackend) readSSEStream(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return fmt.Errorf("invalid daemon event stream (HTTP %d)", resp.StatusCode)
+	}
 
 	scanner := bufio.NewScanner(resp.Body)
 	var eventType, dataLine string
@@ -219,7 +243,10 @@ func (b *RemoteBackend) postOut(path string, body any, out any) error {
 }
 
 func (b *RemoteBackend) delete(path string) error {
-	req, _ := http.NewRequest("DELETE", b.baseURL+path, nil)
+	req, err := http.NewRequest("DELETE", b.baseURL+path, nil)
+	if err != nil {
+		return err
+	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
 		return err
@@ -271,6 +298,7 @@ func (b *RemoteBackend) Close() error {
 	b.closeOnce.Do(func() {
 		b.sseCancel()
 		b.wg.Wait()
+		b.httpClient.CloseIdleConnections()
 		close(b.progressCh)
 		close(b.syncEventsCh)
 		close(b.newEmailsCh)

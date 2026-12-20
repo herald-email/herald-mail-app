@@ -7,5 +7,5 @@ Content-Type: text/html; charset=utf-8
 
 <html><body>
 <p>This fixture keeps a very long URL shape without real tracking parameters.</p>
-<a href="https://links.herald.test/path/with/a/very/long/segment/that/should/wrap/predictably?campaign=redacted-fixture&recipient=person-redacted&token=redacted-fixture-token">Open safe fixture link</a>
+<a href="https://links.herald.test/path/with/a/very/long/segment/that/should/wrap/predictably?campaign=redacted-fixture&recipient=person-redacted&item=redacted-fixture-token">Open safe fixture link</a>
 </body></html>

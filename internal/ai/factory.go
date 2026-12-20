@@ -2,6 +2,8 @@ package ai
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/herald-email/herald-mail-app/internal/config"
 )
 
@@ -11,6 +13,9 @@ import (
 // IMPORTANT: This function returns a true nil interface value when no AI is
 // configured, NOT a typed nil pointer. Callers must check: if client == nil { ... }
 func NewFromConfig(cfg *config.Config) (AIClient, error) {
+	if err := cfg.ValidateAIRecipients(); err != nil {
+		return nil, err
+	}
 	fingerprint := cfg.SharingFingerprint("ai")
 	guard := func(client *ManagedClient) AIClient {
 		client.consent = func(background bool) error {
@@ -53,7 +58,7 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		if cfg.Ollama.Host == "" {
 			return nil
 		}
-		ollama := New(cfg.Ollama.Host, cfg.Ollama.Model)
+		ollama := New(strings.TrimSpace(cfg.Ollama.Host), cfg.Ollama.Model)
 		if embeddingModel != "" {
 			ollama.SetEmbeddingModel(embeddingModel)
 		}
@@ -63,7 +68,7 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		if cfg.OpenAI.APIKey == "" {
 			return nil
 		}
-		openai := NewOpenAICompatClient(cfg.OpenAI.APIKey, cfg.OpenAI.BaseURL, cfg.OpenAI.Model)
+		openai := NewOpenAICompatClient(cfg.OpenAI.APIKey, strings.TrimSpace(cfg.OpenAI.BaseURL), cfg.OpenAI.Model)
 		if embeddingModel != "" {
 			openai.SetEmbeddingModel(embeddingModel)
 		}
@@ -78,11 +83,11 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		}
 	}
 
-	switch cfg.AI.Provider {
+	switch strings.ToLower(strings.TrimSpace(cfg.AI.Provider)) {
 	case "disabled":
 		return nil, nil
 
-	case "claude":
+	case "claude", "anthropic":
 		if cfg.Claude.APIKey == "" {
 			return nil, nil
 		}
@@ -96,7 +101,7 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		if cfg.OpenAI.APIKey == "" {
 			return nil, nil
 		}
-		openaiBase := NewOpenAICompatClient(cfg.OpenAI.APIKey, cfg.OpenAI.BaseURL, cfg.OpenAI.Model)
+		openaiBase := NewOpenAICompatClient(cfg.OpenAI.APIKey, strings.TrimSpace(cfg.OpenAI.BaseURL), cfg.OpenAI.Model)
 		if embeddingProvider == config.EmbeddingProviderOpenAI && embeddingModel != "" {
 			openaiBase.SetEmbeddingModel(embeddingModel)
 		}
@@ -112,7 +117,7 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		if cfg.Ollama.Host == "" {
 			return nil, nil
 		}
-		c := New(cfg.Ollama.Host, cfg.Ollama.Model)
+		c := New(strings.TrimSpace(cfg.Ollama.Host), cfg.Ollama.Model)
 		if embeddingProvider == config.EmbeddingProviderOllama && embeddingModel != "" {
 			c.SetEmbeddingModel(embeddingModel)
 		}

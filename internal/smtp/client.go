@@ -60,6 +60,16 @@ func (c *Client) auth(ctx context.Context, host string) (smtp.Auth, error) {
 	return smtp.PlainAuth("", c.cfg.Credentials.Username, password, host), nil
 }
 
+func isLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
+func (c *Client) tlsConfig(host string) *tls.Config {
+	// Only a configured local bridge may use a self-signed certificate.
+	bridge := strings.EqualFold(c.cfg.Vendor, "protonmail") && isLoopbackHost(host)
+	return &tls.Config{ServerName: host, InsecureSkipVerify: bridge}
+}
+
 // Check verifies that the configured SMTP server is reachable and accepts
 // authentication. It does not send a message.
 func (c *Client) Check(ctx context.Context) error {
@@ -77,9 +87,9 @@ func (c *Client) Check(ctx context.Context) error {
 	if port == 0 {
 		port = 1025
 	}
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	if c.shouldTryImplicitTLSFirst(port) {
-		tlsCfg := &tls.Config{InsecureSkipVerify: true, ServerName: host}
+		tlsCfg := c.tlsConfig(host)
 		tlsDialer := tls.Dialer{NetDialer: &net.Dialer{}, Config: tlsCfg}
 		if conn, err := tlsDialer.DialContext(ctx, "tcp", addr); err == nil {
 			return c.checkSMTPConn(ctx, conn, host)
@@ -115,7 +125,7 @@ func (c *Client) checkSMTPConn(ctx context.Context, conn net.Conn, host string) 
 	defer client.Close()
 
 	if ok, _ := client.Extension("STARTTLS"); ok {
-		tlsCfg := &tls.Config{InsecureSkipVerify: true, ServerName: host}
+		tlsCfg := c.tlsConfig(host)
 		if err := client.StartTLS(tlsCfg); err != nil {
 			return fmt.Errorf("smtp STARTTLS: %w", err)
 		}
@@ -149,14 +159,11 @@ func (c *Client) Send(from, to, subject, plainText, htmlBody string) error {
 		return err
 	}
 
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	rawMsg := buildMIMEMessage(fromHeader, rcpts.ToHeader, subject, plainText, htmlBody, "")
 
 	// Connect with TLS (required for ProtonMail Bridge)
-	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true,
-		ServerName:         host,
-	}
+	tlsCfg := c.tlsConfig(host)
 
 	conn, err := tls.Dial("tcp", addr, tlsCfg)
 	if err != nil {
@@ -310,9 +317,9 @@ func (c *Client) SendWithAttachments(from, to, subject, plainText, htmlBody stri
 	if port == 0 {
 		port = 1025
 	}
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 
-	tlsCfg := &tls.Config{InsecureSkipVerify: true, ServerName: host}
+	tlsCfg := c.tlsConfig(host)
 	conn, err := tls.Dial("tcp", addr, tlsCfg)
 	if err != nil {
 		return c.sendPlain(addr, fromEnvelope, rcpts.AllEnvelope, rawMsg)
@@ -458,9 +465,9 @@ func (c *Client) SendWithInlineImages(from, to, subject, plainText, htmlBody, cc
 	if port == 0 {
 		port = 1025
 	}
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 
-	tlsCfg := &tls.Config{InsecureSkipVerify: true, ServerName: host}
+	tlsCfg := c.tlsConfig(host)
 	conn, err := tls.Dial("tcp", addr, tlsCfg)
 	if err != nil {
 		return c.sendPlain(addr, fromEnvelope, rcpts.AllEnvelope, rawMsg)
@@ -549,7 +556,7 @@ func (c *Client) SendReply(from, to, subject, plainText, htmlBody, inReplyTo, re
 		port = 1025
 	}
 
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	fromHeader, fromEnvelope, err := normalizeMailbox("From", from)
 	if err != nil {
 		return err
@@ -560,10 +567,7 @@ func (c *Client) SendReply(from, to, subject, plainText, htmlBody, inReplyTo, re
 	}
 	rawMsg := buildReplyMIMEMessage(fromHeader, rcpts.ToHeader, subject, plainText, htmlBody, inReplyTo, references)
 
-	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true,
-		ServerName:         host,
-	}
+	tlsCfg := c.tlsConfig(host)
 
 	conn, err := tls.Dial("tcp", addr, tlsCfg)
 	if err != nil {
@@ -616,6 +620,9 @@ func extFromMIME(mimeType string) string {
 // authenticate is shared by checks and sends so command failures and server
 // authentication errors cannot disclose a command-provided secret.
 func (c *Client) authenticate(ctx context.Context, client *smtp.Client, host string) error {
+	if _, secure := client.TLSConnectionState(); !secure && !isLoopbackHost(host) {
+		return fmt.Errorf("remote SMTP authentication requires TLS")
+	}
 	auth, err := c.auth(ctx, host)
 	if err != nil {
 		return err
@@ -640,6 +647,9 @@ type deferredAuth struct {
 }
 
 func (a *deferredAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS && !isLoopbackHost(server.Name) {
+		return "", nil, fmt.Errorf("remote SMTP authentication requires TLS")
+	}
 	a.started = true
 	a.auth, a.resolveErr = a.resolve()
 	if a.resolveErr != nil {

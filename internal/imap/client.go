@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/mail"
 	"strings"
 	"sync"
@@ -241,7 +242,7 @@ func (c *Client) newEmailsNotification(folder string, emails []*models.EmailData
 // Gmail, Fastmail, and Outlook use implicit TLS with valid certificates.
 func (c *Client) isLocalServer() bool {
 	h := c.cfg.Server.Host
-	return h == "127.0.0.1" || h == "localhost" || c.cfg.Vendor == "protonmail"
+	return strings.EqualFold(h, "localhost") || net.ParseIP(h).IsLoopback()
 }
 
 func (c *Client) supportsGmailLabels() bool {
@@ -289,7 +290,7 @@ func (c *Client) connectLocked() error {
 		}
 	}()
 
-	addr := fmt.Sprintf("%s:%d", c.cfg.Server.Host, c.cfg.Server.Port)
+	addr := net.JoinHostPort(c.cfg.Server.Host, fmt.Sprint(c.cfg.Server.Port))
 	logger.Debug("Connect: dialing IMAP addr=%s localServer=%v vendor=%s", addr, c.isLocalServer(), c.cfg.Vendor)
 
 	var err error
@@ -301,7 +302,7 @@ func (c *Client) connectLocked() error {
 		}
 		c.client.ErrorLog = discardLogger
 		tlsCfg := &tls.Config{
-			InsecureSkipVerify: true, // intentional for local ProtonMail Bridge
+			InsecureSkipVerify: strings.EqualFold(c.cfg.Vendor, "protonmail"), // explicit loopback bridge only
 			ServerName:         c.cfg.Server.Host,
 		}
 		if err := c.client.StartTLS(tlsCfg); err != nil {
@@ -1226,13 +1227,14 @@ func (c *Client) batchFetchDetails(seqNums []uint32, folder string, uidValidity 
 	}
 	logger.Debug("batchFetchDetails: cached folder=%s emails=%d contactsFrom=%d contactsTo=%d", folder, len(emails), len(allFrom), len(allTo))
 
+	sourceID, accountID := c.sourceScope()
 	if len(allFrom) > 0 {
-		if err := c.cache.UpsertContacts(allFrom, "from"); err != nil {
+		if err := c.cache.UpsertSourceContacts(accountID, sourceID, allFrom, "from"); err != nil {
 			logger.Warn("batchFetchDetails: UpsertContacts (from): %v", err)
 		}
 	}
 	if len(allTo) > 0 {
-		if err := c.cache.UpsertContacts(allTo, "to"); err != nil {
+		if err := c.cache.UpsertSourceContacts(accountID, sourceID, allTo, "to"); err != nil {
 			logger.Warn("batchFetchDetails: UpsertContacts (to): %v", err)
 		}
 	}
@@ -1283,7 +1285,7 @@ func (c *Client) processMessage(seqNum uint32, folder string, uidValidity uint32
 
 	// Upsert contacts from envelope headers
 	fromAddrs := extractEnvelopeAddrs(msg.Envelope.From)
-	if err := c.cache.UpsertContacts(fromAddrs, "from"); err != nil {
+	if err := c.cache.UpsertSourceContacts(emailData.AccountID, emailData.SourceID, fromAddrs, "from"); err != nil {
 		logger.Warn("UpsertContacts (from) for message %s: %v", emailData.MessageID, err)
 	}
 
@@ -1291,7 +1293,7 @@ func (c *Client) processMessage(seqNum uint32, folder string, uidValidity uint32
 	toAddrs = append(toAddrs, extractEnvelopeAddrs(msg.Envelope.To)...)
 	toAddrs = append(toAddrs, extractEnvelopeAddrs(msg.Envelope.Cc)...)
 	toAddrs = append(toAddrs, extractEnvelopeAddrs(msg.Envelope.Bcc)...)
-	if err := c.cache.UpsertContacts(toAddrs, "to"); err != nil {
+	if err := c.cache.UpsertSourceContacts(emailData.AccountID, emailData.SourceID, toAddrs, "to"); err != nil {
 		logger.Warn("UpsertContacts (to) for message %s: %v", emailData.MessageID, err)
 	}
 
@@ -1638,10 +1640,16 @@ func (c *Client) StartIDLE(folder string, newEmailsCh chan<- models.NewEmailsNot
 					}
 					if len(emails) > 0 {
 						lastPoll = time.Now()
-						select {
-						case newEmailsCh <- c.newEmailsNotification(folder, emails):
-						default:
+						// StopIDLE must finish all channel sends before the backend
+						// closes its notification channel, including a poll already in flight.
+						c.idleMu.Lock()
+						if c.idleStop == stop {
+							select {
+							case newEmailsCh <- c.newEmailsNotification(folder, emails):
+							default:
+							}
 						}
+						c.idleMu.Unlock()
 					}
 				}
 			}

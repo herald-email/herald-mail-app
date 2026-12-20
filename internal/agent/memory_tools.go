@@ -216,15 +216,12 @@ func (s *MemoryToolService) ReplyMemoryContext(ctx context.Context, params Reply
 
 func (s *MemoryToolService) paramsFromRun(rc *core.RunContext, params ReplyMemoryContextParams) ReplyMemoryContextParams {
 	if input, ok := core.TryGetDeps[ChatInput](rc); ok && input.ComposeSnapshot != nil {
-		if strings.TrimSpace(params.Recipient) == "" {
-			params.Recipient = input.ComposeSnapshot.To
-		}
-		if strings.TrimSpace(params.Subject) == "" {
-			params.Subject = input.ComposeSnapshot.Subject
-		}
-		if strings.TrimSpace(params.DraftExcerpt) == "" {
-			params.DraftExcerpt = boundedText(input.ComposeSnapshot.Body, 1000)
-		}
+		// The active draft owns the lookup. Do not accept model-provided
+		// recipients, text or message references.
+		params.Recipient = input.ComposeSnapshot.To
+		params.Subject = input.ComposeSnapshot.Subject
+		params.DraftExcerpt = boundedText(input.ComposeSnapshot.Body, 1000)
+		params.MessageID = ""
 	}
 	return params
 }
@@ -241,7 +238,7 @@ func (s *MemoryToolService) limit(requested int) int {
 }
 
 func minConfidence(requested, fallback float64) float64 {
-	if requested > 0 {
+	if requested > fallback {
 		return requested
 	}
 	return fallback

@@ -1,8 +1,9 @@
 package app
 
 import (
+	"context"
 	"fmt"
-	"net/http"
+	"github.com/herald-email/herald-mail-app/internal/unsubscribe"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,7 +88,38 @@ func addAttachmentCmd(path string) tea.Cmd {
 // RFC 8058: if List-Unsubscribe-Post is "List-Unsubscribe=One-Click" and an https URL exists,
 // it does an HTTP POST. Otherwise it copies the URL or mailto address to the clipboard.
 func unsubscribeCmd(body *models.EmailBody) tea.Cmd {
+	return unsubscribeWithContext(context.Background(), body)
+}
+
+func (m *Model) unsubscribeAction(sender string, body *models.EmailBody) tea.Cmd {
+	if m.unsubscribeCtx == nil {
+		m.unsubscribeCtx, m.stopUnsubscribe = context.WithCancel(context.Background())
+	}
+	ctx := m.unsubscribeCtx
+	action := unsubscribeWithContext(ctx, body)
 	return func() tea.Msg {
+		result := action().(UnsubscribeResultMsg)
+		result.sender = sender
+		result.accountContext = ctx
+		return result
+	}
+}
+
+func (m *Model) cancelUnsubscribe() {
+	if m.stopUnsubscribe != nil {
+		m.stopUnsubscribe()
+	}
+	m.unsubscribeCtx, m.stopUnsubscribe = nil, nil
+	m.pendingUnsubscribe = false
+	m.pendingUnsubscribeAction = nil
+	m.pendingUnsubscribeDesc = ""
+}
+
+func unsubscribeWithContext(ctx context.Context, body *models.EmailBody) tea.Cmd {
+	return func() tea.Msg {
+		if err := ctx.Err(); err != nil {
+			return UnsubscribeResultMsg{Err: err}
+		}
 		raw := body.ListUnsubscribe
 		if raw == "" {
 			return UnsubscribeResultMsg{Err: fmt.Errorf("no List-Unsubscribe header")}
@@ -109,13 +141,11 @@ func unsubscribeCmd(body *models.EmailBody) tea.Cmd {
 			}
 		}
 		// One-click POST (RFC 8058)
-		if body.ListUnsubscribePost == "List-Unsubscribe=One-Click" && httpsURL != "" {
-			resp, err := http.Post(httpsURL, "application/x-www-form-urlencoded",
-				strings.NewReader("List-Unsubscribe=One-Click"))
+		if body.ListUnsubscribePost == "List-Unsubscribe=One-Click" {
+			err := unsubscribe.Default.Post(ctx, httpsURL)
 			if err != nil {
 				return UnsubscribeResultMsg{Err: err}
 			}
-			resp.Body.Close()
 			return UnsubscribeResultMsg{Method: "one-click", URL: httpsURL}
 		}
 		// Browser fallback: open HTTP/HTTPS URL in the system browser

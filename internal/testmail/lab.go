@@ -306,7 +306,7 @@ func (l *Lab) startAccount(t testing.TB, address, password string) *Account {
 		mem:      mem,
 		user:     user,
 	}
-	wrapped := &credentialWrapper{inner: mem, username: address, password: password}
+	wrapped := &credentialWrapper{mu: &account.mu, inner: mem, username: address, password: password}
 	srv := server.New(wrapped)
 	srv.AllowInsecureAuth = true
 	srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{l.tlsCert}}
@@ -505,6 +505,7 @@ func (l *bytesLiteral) Len() int {
 }
 
 type credentialWrapper struct {
+	mu       *sync.Mutex
 	inner    *imapmemory.Backend
 	username string
 	password string
@@ -514,7 +515,11 @@ func (b *credentialWrapper) Login(connInfo *goImap.ConnInfo, username, password 
 	if username != b.username || password != b.password {
 		return nil, backend.ErrInvalidCredentials
 	}
-	return b.inner.Login(connInfo, "username", "password")
+	u, err := b.inner.Login(connInfo, "username", "password")
+	if err != nil {
+		return nil, err
+	}
+	return &labUser{u, b.mu}, nil
 }
 
 func splitHostPort(t testing.TB, addr string) (string, int) {

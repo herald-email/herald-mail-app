@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/herald-email/herald-mail-app/internal/models"
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 type Mode string
@@ -62,7 +63,7 @@ func (p UnsupportedPrinter) Print(_ context.Context, _ Request) (Result, error) 
 }
 
 func WriteTempHTML(document string) (string, error) {
-	f, err := os.CreateTemp("", "herald-print-*.html")
+	f, err := storageguard.CreateTemp("herald-print-*.html")
 	if err != nil {
 		return "", fmt.Errorf("create print document: %w", err)
 	}

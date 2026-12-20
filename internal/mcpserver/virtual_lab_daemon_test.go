@@ -1,15 +1,14 @@
 package mcpserver
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/herald-email/herald-mail-app/internal/unsubscribe"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +31,7 @@ type mcpVirtualLabDaemon struct {
 	lab             *testmail.Lab
 	alice           *testmail.Account
 	bob             *testmail.Account
-	baseURL         string
+	client          *daemonConnection
 	daemon          *daemonpkg.Server
 	cache           *cache.Cache
 	mcp             *server.MCPServer
@@ -346,6 +345,7 @@ func TestVirtualLabDaemonBackedMCPBulkMoveAndDelete(t *testing.T) {
 }
 
 func TestVirtualLabDaemonBackedMCPUnsubscribeAndSoftUnsubscribe(t *testing.T) {
+	t.Setenv("HERALD_DAEMON_ALLOW_RULE_ENABLE", "1")
 	t.Setenv("HERALD_TOKEN_STORE_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	h := startMCPVirtualLabDaemon(t)
 
@@ -363,9 +363,9 @@ func TestVirtualLabDaemonBackedMCPUnsubscribeAndSoftUnsubscribe(t *testing.T) {
 	}))
 	defer unsubServer.Close()
 
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = unsubServer.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	oldSender := unsubscribe.Default
+	unsubscribe.Default = unsubscribe.NewSender(unsubServer.Client().Transport)
+	t.Cleanup(func() { unsubscribe.Default = oldSender })
 
 	oneClickID := h.appendAliceInboxAndSync(t, rawMCPVirtualLabUnsubscribeMessage(
 		"digest@herald.test",
@@ -417,7 +417,6 @@ func TestVirtualLabDaemonBackedMCPUnsubscribeAndSoftUnsubscribe(t *testing.T) {
 
 func TestVirtualLabMCPMutationReportsMissingDaemon(t *testing.T) {
 	t.Setenv("HERALD_TOKEN_STORE_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
-	setMCPDaemonURLForTest(t, "")
 
 	c, err := cache.New(filepath.Join(t.TempDir(), "missing-daemon-cache.db"))
 	if err != nil {
@@ -500,8 +499,7 @@ func startMCPVirtualLabDaemon(t *testing.T) *mcpVirtualLabDaemon {
 	cfg.Sync.IDLEEnabled = false
 	cfg.Semantic.Enabled = false
 	cfg.AI.Provider = "disabled"
-	cfg.Daemon.BindAddr = "127.0.0.1"
-	cfg.Daemon.Port = freeTCPPort(t)
+	cfg.Daemon.SocketPath = testDaemonSocket(t)
 
 	configPath := filepath.Join(dir, "config.yaml")
 	if err := cfg.Save(configPath); err != nil {
@@ -530,9 +528,18 @@ func startMCPVirtualLabDaemon(t *testing.T) *mcpVirtualLabDaemon {
 		}
 	})
 
-	baseURL := "http://" + net.JoinHostPort(cfg.Daemon.BindAddr, strconv.Itoa(cfg.Daemon.Port))
-	waitForDaemonStatus(t, baseURL)
-	setMCPDaemonURLForTest(t, baseURL)
+	client, err := newDaemonConnection(cfg, configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.client.CloseIdleConnections)
+	deadline := time.Now().Add(5 * time.Second)
+	for !client.probe() {
+		if time.Now().After(deadline) {
+			t.Fatal("daemon never became available")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 
 	c, err := cache.New(cfg.Cache.DatabasePath)
 	if err != nil {
@@ -544,10 +551,10 @@ func startMCPVirtualLabDaemon(t *testing.T) *mcpVirtualLabDaemon {
 		lab:             lab,
 		alice:           alice,
 		bob:             bob,
-		baseURL:         baseURL,
+		client:          client,
 		daemon:          daemonServer,
 		cache:           c,
-		mcp:             newConsentedTestMCPServer(c, nil),
+		mcp:             newConsentedTestMCPWithDaemon(c, nil, client),
 		originalID:      originalID,
 		originalSubject: originalSubject,
 	}
@@ -569,11 +576,16 @@ func (h *mcpVirtualLabDaemon) appendAliceInboxAndSync(t *testing.T, raw []byte, 
 
 func (h *mcpVirtualLabDaemon) syncAndWaitForMessageID(t *testing.T, messageID string) {
 	t.Helper()
-	daemonPostJSON(t, h.baseURL+"/v1/sync", map[string]string{"folder": "INBOX"}, http.StatusAccepted)
+	if _, status, err := h.client.post("/v1/sync", map[string]string{"folder": "INBOX"}); err != nil || status != http.StatusAccepted {
+		t.Fatalf("POST /v1/sync: status %d, err %v", status, err)
+	}
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		body := daemonGetBody(t, h.baseURL+"/v1/emails?folder=INBOX", http.StatusOK)
+		body, status, err := h.client.get("/v1/emails?folder=INBOX")
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("GET /v1/emails: status %d, err %v", status, err)
+		}
 		var emails []models.EmailData
 		if err := json.Unmarshal(body, &emails); err == nil {
 			for _, email := range emails {
@@ -608,94 +620,6 @@ func (h *mcpVirtualLabDaemon) requireNotCached(t *testing.T, messageID string) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("cache lookup for %s failed unexpectedly: %v", messageID, err)
 	}
-}
-
-func setMCPDaemonURLForTest(t *testing.T, baseURL string) {
-	t.Helper()
-	daemonMu.Lock()
-	oldURL := daemonURL
-	oldBind := daemonProbeBind
-	oldPort := daemonProbePort
-	daemonURL = baseURL
-	daemonProbeBind = "127.0.0.1"
-	daemonProbePort = 0
-	daemonMu.Unlock()
-	t.Cleanup(func() {
-		daemonMu.Lock()
-		daemonURL = oldURL
-		daemonProbeBind = oldBind
-		daemonProbePort = oldPort
-		daemonMu.Unlock()
-	})
-}
-
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen for free port: %v", err)
-	}
-	defer ln.Close()
-	_, portText, err := net.SplitHostPort(ln.Addr().String())
-	if err != nil {
-		t.Fatalf("split free port: %v", err)
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil {
-		t.Fatalf("parse free port: %v", err)
-	}
-	return port
-}
-
-func waitForDaemonStatus(t *testing.T, baseURL string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		resp, err := http.Get(baseURL + "/v1/status")
-		if err == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return
-			}
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("daemon status never became available at %s", baseURL)
-}
-
-func daemonPostJSON(t *testing.T, url string, payload any, wantStatus int) []byte {
-	t.Helper()
-	var body bytes.Buffer
-	if payload != nil {
-		if err := json.NewEncoder(&body).Encode(payload); err != nil {
-			t.Fatalf("encode daemon request: %v", err)
-		}
-	}
-	resp, err := http.Post(url, "application/json", &body)
-	if err != nil {
-		t.Fatalf("POST %s: %v", url, err)
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != wantStatus {
-		t.Fatalf("POST %s status = %d, want %d:\n%s", url, resp.StatusCode, wantStatus, respBody)
-	}
-	return respBody
-}
-
-func daemonGetBody(t *testing.T, url string, wantStatus int) []byte {
-	t.Helper()
-	resp, err := http.Get(url)
-	if err != nil {
-		t.Fatalf("GET %s: %v", url, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != wantStatus {
-		t.Fatalf("GET %s status = %d, want %d:\n%s", url, resp.StatusCode, wantStatus, body)
-	}
-	return body
 }
 
 func extractDraftUID(t *testing.T, rawJSON string) int {

@@ -99,16 +99,18 @@ type accountSlot struct {
 type MultiBackend struct {
 	Backend
 
-	mu        sync.RWMutex
-	order     []models.SourceID
-	slots     map[models.SourceID]*accountSlot
-	active    models.SourceID
-	progress  chan models.ProgressInfo
-	syncs     chan models.FolderSyncEvent
-	newEmails chan models.NewEmailsNotification
-	validIDs  chan models.ValidIDsNotification
-	closed    bool
-	groupBy   bool
+	mu         sync.RWMutex
+	order      []models.SourceID
+	slots      map[models.SourceID]*accountSlot
+	active     models.SourceID
+	progress   chan models.ProgressInfo
+	syncs      chan models.FolderSyncEvent
+	newEmails  chan models.NewEmailsNotification
+	validIDs   chan models.ValidIDsNotification
+	closed     bool
+	disconnect chan struct{}
+	listeners  sync.WaitGroup
+	groupBy    bool
 
 	pollingMu      sync.Mutex
 	pollingInboxes bool
@@ -136,6 +138,7 @@ func NewMultiBackend(accounts []AccountBackend) (*MultiBackend, error) {
 	}
 	m := &MultiBackend{
 		slots:          make(map[models.SourceID]*accountSlot, len(accounts)),
+		disconnect:     make(chan struct{}),
 		progress:       make(chan models.ProgressInfo, 100),
 		syncs:          make(chan models.FolderSyncEvent, 256),
 		newEmails:      make(chan models.NewEmailsNotification, 20),
@@ -153,10 +156,12 @@ func NewMultiBackend(accounts []AccountBackend) (*MultiBackend, error) {
 		slot := &accountSlot{info: info, backend: account.Backend}
 		m.order = append(m.order, info.SourceID)
 		m.slots[info.SourceID] = slot
-		m.startFanIn(slot)
 	}
 	m.active = m.order[0]
 	m.Backend = m.slots[m.active].backend
+	for _, slot := range m.slots {
+		m.startFanIn(slot)
+	}
 	return m, nil
 }
 
@@ -176,60 +181,71 @@ func normalizeAccountInfo(info AccountInfo) AccountInfo {
 	return info
 }
 
+// Some providers keep notification channels open after shutdown. Join all
+// readers before closing the aggregate channels or the replacement backend
+// could keep credentials and cached data reachable through stale goroutines.
+func forwardAccountEvents[T any](m *MultiBackend, ch <-chan T, send func(T)) {
+	m.listeners.Go(func() {
+		for {
+			select {
+			case <-m.disconnect:
+				return
+			case event, ok := <-ch:
+				if !ok {
+					return
+				}
+				send(event)
+			}
+		}
+	})
+}
+
 func (m *MultiBackend) startFanIn(slot *accountSlot) {
 	if ch := slot.backend.Progress(); ch != nil {
-		go func() {
-			for p := range ch {
-				p.SourceID = slot.info.SourceID
-				p.AccountID = slot.info.AccountID
-				if m.isActive(slot.info.SourceID) {
-					m.sendProgress(p)
-				}
+		forwardAccountEvents(m, ch, func(p models.ProgressInfo) {
+			p.SourceID = slot.info.SourceID
+			p.AccountID = slot.info.AccountID
+			if m.isActive(slot.info.SourceID) {
+				m.sendProgress(p)
 			}
-		}()
+		})
 	}
 	if ch := slot.backend.SyncEvents(); ch != nil {
-		go func() {
-			for event := range ch {
-				event.SourceID = slot.info.SourceID
-				event.AccountID = slot.info.AccountID
-				if event.CollectionID == "" {
-					event.CollectionID = event.Folder
-				}
-				if m.isActive(slot.info.SourceID) || event.Phase == models.SyncPhaseError || event.Phase == models.SyncPhaseComplete {
-					m.sendSyncEvent(event)
-				}
+		forwardAccountEvents(m, ch, func(event models.FolderSyncEvent) {
+			event.SourceID = slot.info.SourceID
+			event.AccountID = slot.info.AccountID
+			if event.CollectionID == "" {
+				event.CollectionID = event.Folder
 			}
-		}()
+			if m.isActive(slot.info.SourceID) || event.Phase == models.SyncPhaseError || event.Phase == models.SyncPhaseComplete {
+				m.sendSyncEvent(event)
+			}
+		})
 	}
 	if ch := slot.backend.NewEmailsCh(); ch != nil {
-		go func() {
-			for notification := range ch {
-				notification.SourceID = slot.info.SourceID
-				notification.AccountID = slot.info.AccountID
-				if notification.CollectionID == "" {
-					notification.CollectionID = notification.Folder
-				}
-				notification.Emails = emailsForAccountSlot(slot, notification.Emails)
-				if m.isActive(slot.info.SourceID) {
-					m.sendNewEmails(notification)
-				}
+		forwardAccountEvents(m, ch, func(notification models.NewEmailsNotification) {
+			notification.SourceID = slot.info.SourceID
+			notification.AccountID = slot.info.AccountID
+			if notification.CollectionID == "" {
+				notification.CollectionID = notification.Folder
 			}
-		}()
+			notification.Emails = emailsForAccountSlot(slot, notification.Emails)
+			if m.isActive(slot.info.SourceID) {
+				m.sendNewEmails(notification)
+			}
+		})
 	}
 	if provider, ok := slot.backend.(interface {
 		ScopedValidIDsCh() <-chan models.ValidIDsNotification
 	}); ok {
 		if ch := provider.ScopedValidIDsCh(); ch != nil {
-			go func() {
-				for notification := range ch {
-					notification.SourceID = slot.info.SourceID
-					notification.AccountID = slot.info.AccountID
-					if m.isActive(slot.info.SourceID) {
-						m.sendValidIDs(notification)
-					}
+			forwardAccountEvents(m, ch, func(notification models.ValidIDsNotification) {
+				notification.SourceID = slot.info.SourceID
+				notification.AccountID = slot.info.AccountID
+				if m.isActive(slot.info.SourceID) {
+					m.sendValidIDs(notification)
 				}
-			}()
+			})
 		}
 	}
 }
@@ -1382,9 +1398,21 @@ func (m *MultiBackend) ForwardEmailByRef(ref models.MessageRef, opts models.Forw
 }
 
 func (m *MultiBackend) UnsubscribeSenderByRef(ref models.MessageRef) error {
+	return m.UnsubscribeSenderByRefContext(context.Background(), ref)
+}
+
+func (m *MultiBackend) UnsubscribeSenderByRefContext(ctx context.Context, ref models.MessageRef) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	slot, ref, err := m.slotForRef(ref)
 	if err != nil {
 		return err
+	}
+	if b, ok := slot.backend.(interface {
+		UnsubscribeSenderContext(context.Context, string) error
+	}); ok {
+		return b.UnsubscribeSenderContext(ctx, ref.MessageID)
 	}
 	return slot.backend.UnsubscribeSender(ref.MessageID)
 }
@@ -1573,6 +1601,7 @@ func (m *MultiBackend) Close() error {
 		return nil
 	}
 	m.closed = true
+	close(m.disconnect)
 	slots := make([]*accountSlot, 0, len(m.order))
 	for _, id := range m.order {
 		slots = append(slots, m.slots[id])
@@ -1587,6 +1616,7 @@ func (m *MultiBackend) Close() error {
 			firstErr = err
 		}
 	}
+	m.listeners.Wait()
 	close(m.progress)
 	close(m.syncs)
 	close(m.newEmails)

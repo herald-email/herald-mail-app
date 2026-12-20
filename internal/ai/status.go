@@ -82,6 +82,7 @@ func IsUnavailableError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	for _, needle := range []string{
+		"provider not reachable",
 		"connection refused",
 		"dial tcp",
 		"no such host",

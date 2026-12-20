@@ -1943,7 +1943,8 @@ func (m *Model) confirmCurrentTimelineUnsubscribe() tea.Cmd {
 	}
 	m.pendingUnsubscribe = true
 	m.pendingUnsubscribeDesc = fmt.Sprintf("Unsubscribe from %s?", email.Sender)
-	m.pendingUnsubscribeAction = func() tea.Cmd { return unsubscribeCmd(body) }
+	sender := email.Sender
+	m.pendingUnsubscribeAction = func() tea.Cmd { return m.unsubscribeAction(sender, body) }
 	return nil
 }
 
@@ -1951,11 +1952,11 @@ func (m *Model) unsubscribeCurrentTimelineImmediately() (tea.Cmd, bool) {
 	if m.timelineIsReadOnlyDiagnostic() {
 		return nil, true
 	}
-	_, body, ok := m.currentTimelineUnsubscribeTarget()
+	email, body, ok := m.currentTimelineUnsubscribeTarget()
 	if !ok {
 		return nil, false
 	}
-	return unsubscribeCmd(body), true
+	return m.unsubscribeAction(email.Sender, body), true
 }
 
 func (m *Model) markCurrentTimelineUnread() tea.Cmd {

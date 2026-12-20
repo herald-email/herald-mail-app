@@ -99,26 +99,29 @@ func ValidateCorpus(root string) error {
 
 // ValidateSanitizedBytes checks a single sanitized mail fixture.
 func ValidateSanitizedBytes(label string, data []byte) error {
+	if err := validateMailSecrets(data); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
 	var failures []string
 	for _, match := range emailPattern.FindAll(data, -1) {
 		addr := strings.ToLower(string(match))
 		_, domain, ok := strings.Cut(addr, "@")
 		if !ok || !allowedTestDomain(domain) {
-			failures = append(failures, fmt.Sprintf("%s: non-test email address %q", label, addr))
+			failures = append(failures, fmt.Sprintf("%s: non-test email address", label))
 		}
 	}
 	for _, match := range urlPattern.FindAll(data, -1) {
 		rawURL := strings.TrimRight(string(match), ".,;")
 		parsed, err := url.Parse(rawURL)
 		if err != nil || parsed.Hostname() == "" {
-			failures = append(failures, fmt.Sprintf("%s: unparsable URL %q", label, rawURL))
+			failures = append(failures, fmt.Sprintf("%s: unparsable URL", label))
 			continue
 		}
 		if !allowedTestHost(parsed.Hostname()) {
-			failures = append(failures, fmt.Sprintf("%s: external URL %q", label, rawURL))
+			failures = append(failures, fmt.Sprintf("%s: external URL", label))
 		}
 		if trackingParam.MatchString(parsed.RawQuery) {
-			failures = append(failures, fmt.Sprintf("%s: tracking query parameter in %q", label, rawURL))
+			failures = append(failures, fmt.Sprintf("%s: tracking query parameter", label))
 		}
 	}
 	if uuidPattern.Match(data) {
@@ -139,7 +142,9 @@ func ValidateSanitizedBytes(label string, data []byte) error {
 // SanitizeBytes performs deterministic rewrites for raw quarantine mail. It is
 // intentionally conservative; ValidateSanitizedBytes remains the commit gate.
 func SanitizeBytes(data []byte) []byte {
-	out := append([]byte(nil), data...)
+	// Unfold soft line breaks before matching URLs so the continuation
+	// cannot be left in a fixture when the URL prefix is replaced.
+	out := softBreak.ReplaceAll(data, nil)
 	emailMap := make(map[string]string)
 	emailCount := 0
 	out = emailPattern.ReplaceAllFunc(out, func(match []byte) []byte {

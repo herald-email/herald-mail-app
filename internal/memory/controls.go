@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 const (
@@ -187,6 +189,9 @@ func (s *FileStore) AppendControlEvent(ctx context.Context, event ControlEvent) 
 	}
 	event = prepareControlEvent(event)
 	path := filepath.Join(s.root, controlLogRelPath)
+	if err := storageguard.Check(path); err != nil {
+		return ControlEvent{}, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return ControlEvent{}, err
 	}
@@ -213,6 +218,9 @@ func (s *FileStore) ReadControlEvents(ctx context.Context) ([]ControlEvent, erro
 		return nil, fmt.Errorf("memory store is nil")
 	}
 	path := filepath.Join(s.root, controlLogRelPath)
+	if err := storageguard.Check(path); err != nil {
+		return nil, err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {

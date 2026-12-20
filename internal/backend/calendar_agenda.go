@@ -213,7 +213,7 @@ func (b *LocalBackend) ListCalendarAgenda(start, end time.Time) ([]models.Calend
 	if err != nil {
 		return nil, err
 	}
-	if err := b.syncConfiguredCalendarSources(context.Background()); err != nil {
+	if err := b.syncConfiguredCalendarSources(b.lifetime()); err != nil {
 		if len(cached) > 0 {
 			return cached, nil
 		}
@@ -249,7 +249,7 @@ func (b *LocalBackend) ListCalendarCollections() ([]models.CalendarCollection, e
 	if err != nil {
 		return nil, err
 	}
-	if err := b.syncConfiguredCalendarSources(context.Background()); err != nil {
+	if err := b.syncConfiguredCalendarSources(b.lifetime()); err != nil {
 		if len(cached) > 0 {
 			return cached, nil
 		}
@@ -287,7 +287,7 @@ func (b *LocalBackend) RefreshCalendarAgenda(start, end time.Time) ([]models.Cal
 	if collectionsErr != nil {
 		return nil, nil, collectionsErr
 	}
-	if err := b.syncConfiguredCalendarSources(context.Background()); err != nil {
+	if err := b.syncConfiguredCalendarSources(b.lifetime()); err != nil {
 		if len(cachedEvents) > 0 || len(cachedCollections) > 0 {
 			return cachedEvents, cachedCollections, nil
 		}
@@ -325,7 +325,7 @@ func (b *LocalBackend) SaveCalendarEvent(event models.CalendarEvent) (*models.Ca
 	if source, ok, err := b.calendarMutationSourceForRef(event.Ref); err != nil {
 		return nil, err
 	} else if ok {
-		saved, err := source.UpdateEvent(context.Background(), event, models.CalendarMutationOptions{
+		saved, err := source.UpdateEvent(b.lifetime(), event, models.CalendarMutationOptions{
 			RecurrenceScope: models.CalendarMutationScopeThisEvent,
 			IfMatch:         event.Ref.ETag,
 		})
@@ -365,7 +365,7 @@ func (b *LocalBackend) CreateCalendarEvent(event models.CalendarEvent) (*models.
 	if source, ok, err := b.calendarMutationSourceForRef(event.Ref); err != nil {
 		return nil, err
 	} else if ok {
-		saved, err := source.CreateEvent(context.Background(), event, models.CalendarMutationOptions{
+		saved, err := source.CreateEvent(b.lifetime(), event, models.CalendarMutationOptions{
 			RecurrenceScope: models.CalendarMutationScopeThisEvent,
 		})
 		if err != nil {
@@ -395,7 +395,7 @@ func (b *LocalBackend) DeleteCalendarEvent(ref models.EventRef) error {
 	if source, ok, err := b.calendarMutationSourceForRef(ref); err != nil {
 		return err
 	} else if ok {
-		if err := source.DeleteEvent(context.Background(), ref, models.CalendarMutationOptions{
+		if err := source.DeleteEvent(b.lifetime(), ref, models.CalendarMutationOptions{
 			RecurrenceScope: models.CalendarMutationScopeThisEvent,
 			IfMatch:         ref.ETag,
 		}); err != nil {
@@ -420,7 +420,7 @@ func (b *LocalBackend) RespondCalendarEvent(ref models.EventRef, status string) 
 		return nil, err
 	}
 	if ok {
-		saved, err := source.RespondToEvent(context.Background(), ref, status, models.CalendarMutationOptions{
+		saved, err := source.RespondToEvent(b.lifetime(), ref, status, models.CalendarMutationOptions{
 			RecurrenceScope: models.CalendarMutationScopeThisEvent,
 			IfMatch:         ref.ETag,
 		})
@@ -468,7 +468,7 @@ func (b *LocalBackend) FindCalendarEventByUID(ref models.CollectionRef, uid stri
 	if source, ok, err := b.calendarUIDLookupSourceForRef(ref); err != nil {
 		return nil, err
 	} else if ok {
-		found, err := source.FindEventByUID(context.Background(), ref, uid)
+		found, err := source.FindEventByUID(b.lifetime(), ref, uid)
 		if err != nil {
 			return nil, calendarProviderMutationError("duplicate lookup", err)
 		}
@@ -532,7 +532,7 @@ func (b *LocalBackend) SearchCalendarEvents(query string, start, end time.Time) 
 	if len(cachedAgenda) > 0 {
 		return results, nil
 	}
-	if err := b.syncConfiguredCalendarSources(context.Background()); err != nil {
+	if err := b.syncConfiguredCalendarSources(b.lifetime()); err != nil {
 		return nil, err
 	}
 	return b.searchCachedCalendarEvents(query, start, end)
@@ -560,13 +560,16 @@ func (b *LocalBackend) syncConfiguredCalendarSources(ctx context.Context) error 
 		return nil
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = b.lifetime()
 	}
 	ctx, cancel := context.WithTimeout(ctx, calendarAgendaSyncTimeout)
 	defer cancel()
 
 	b.calendarSyncMu.Lock()
 	defer b.calendarSyncMu.Unlock()
+	if b.closed.Load() {
+		return context.Canceled
+	}
 
 	if b.calendarLastSync == nil {
 		b.calendarLastSync = make(map[models.SourceID]time.Time)
@@ -655,7 +658,7 @@ func (b *LocalBackend) calendarMutationSourceForRef(ref models.EventRef) (calend
 		if !calendarSourceHasProviderConfig(source) {
 			continue
 		}
-		opened, err := DefaultSourceRegistry().Open(context.Background(), source, SourceDeps{ProfileConfig: b.cfg})
+		opened, err := DefaultSourceRegistry().Open(b.lifetime(), source, SourceDeps{ProfileConfig: b.cfg})
 		if err != nil {
 			return nil, false, calendarProviderMutationError("open", err)
 		}
@@ -674,7 +677,7 @@ func (b *LocalBackend) calendarUIDLookupSourceForRef(ref models.CollectionRef) (
 		if !calendarSourceHasProviderConfig(source) {
 			continue
 		}
-		opened, err := DefaultSourceRegistry().Open(context.Background(), source, SourceDeps{ProfileConfig: b.cfg})
+		opened, err := DefaultSourceRegistry().Open(b.lifetime(), source, SourceDeps{ProfileConfig: b.cfg})
 		if err != nil {
 			return nil, false, calendarProviderMutationError("open", err)
 		}

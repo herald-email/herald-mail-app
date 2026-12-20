@@ -1,10 +1,24 @@
 package daemon
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/herald-email/herald-mail-app/internal/config"
+)
 
 // registerRoutes wires all v1 REST+SSE routes to the provided mux.
 // Method-prefixed patterns (Go 1.22+) ensure correct HTTP verb enforcement.
-func (s *Server) registerRoutes(mux *http.ServeMux) {
+func (s *Server) registerRoutes(root *http.ServeMux) {
+	mux := http.NewServeMux()
+	if s.profile == nil {
+		cfg := s.cfg
+		if cfg == nil {
+			cfg = &config.Config{}
+		}
+		s.profile = newProfileScope(cfg)
+	}
+	root.Handle("/", s.access.Protect(s.profile.guard(mux)))
+
 	// Health / control
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
 	mux.HandleFunc("POST /v1/sync", s.handleSync)

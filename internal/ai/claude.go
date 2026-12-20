@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 )
 
 // ClaudeClient implements AIClient using the Anthropic Claude Messages API.
@@ -29,8 +31,8 @@ func NewClaudeClient(apiKey, model string) *ClaudeClient {
 	return &ClaudeClient{
 		apiKey:  apiKey,
 		model:   model,
-		baseURL: "https://api.anthropic.com",
-		client:  &http.Client{Timeout: 60 * time.Second},
+		baseURL: aipolicy.Anthropic,
+		client:  aipolicy.NewClient(aipolicy.Anthropic, 60*time.Second, nil),
 	}
 }
 
@@ -119,20 +121,23 @@ func (c *ClaudeClient) doRequest(ctx context.Context, payload any) (string, erro
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("claude request failed: %w", err)
+		return "", fmt.Errorf("claude request failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", responseError(resp, "claude", "")
+	}
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("claude response incomplete")
+	}
 
 	var result claudeResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", fmt.Errorf("decode claude response: %w", err)
+		return "", fmt.Errorf("decode claude response failed")
 	}
 	if result.Error != nil {
-		return "", fmt.Errorf("claude error: %s", result.Error.Message)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("claude returned %d", resp.StatusCode)
+		return "", fmt.Errorf("claude returned an error")
 	}
 	for _, block := range result.Content {
 		if block.Type == "text" {
@@ -258,20 +263,23 @@ func (c *ClaudeClient) ChatWithTools(messages []ChatMessage, tools []Tool) (stri
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", nil, fmt.Errorf("claude request failed: %w", err)
+		return "", nil, fmt.Errorf("claude request failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", nil, responseError(resp, "claude", "")
+	}
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", nil, fmt.Errorf("claude response incomplete")
+	}
 
 	var result claudeResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", nil, fmt.Errorf("decode claude response: %w", err)
+		return "", nil, fmt.Errorf("decode claude response failed")
 	}
 	if result.Error != nil {
-		return "", nil, fmt.Errorf("claude error: %s", result.Error.Message)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("claude returned %d", resp.StatusCode)
+		return "", nil, fmt.Errorf("claude returned an error")
 	}
 
 	// Check for tool_use blocks
@@ -301,21 +309,7 @@ func (c *ClaudeClient) ChatWithTools(messages []ChatMessage, tools []Tool) (stri
 
 // Classify asks Claude to tag an email with a single category label.
 func (c *ClaudeClient) Classify(sender, subject string) (Category, error) {
-	prompt := fmt.Sprintf(`You are an email tagger. Given the sender and subject below, respond with EXACTLY ONE of these tags and nothing else:
-
-sub   = unsolicited marketing, promotions, deals, offers, gift cards, discounts (even from financial or retail brands)
-news  = newsletters or editorial content from a list you chose to subscribe to
-imp   = genuinely important: bills/invoices YOU must pay, legal notices, doctor/appointment, direct personal/work email
-txn   = transactional: receipts, order confirmations, shipping updates, booking confirmations
-soc   = social media notifications
-spam  = phishing, scams, or unsolicited junk
-
-Key rule: promotional emails advertising offers (e.g. "gift card", "limited time", "earn rewards", "save X%%") are ALWAYS sub or spam, never imp — even if the sender is a bank or financial service.
-
-Sender: %s
-Subject: %s
-
-Tag:`, sender, subject)
+	prompt := classificationPrompt(sender, subject)
 
 	reply, err := c.Chat([]ChatMessage{{Role: "user", Content: prompt}})
 	if err != nil {
@@ -365,7 +359,7 @@ func (c *ClaudeClient) EnrichContact(email string, subjects []string) (string, [
 		Topics  []string `json:"topics"`
 	}
 	if err := json.Unmarshal([]byte(reply), &result); err != nil {
-		return "", nil, fmt.Errorf("parse enrichment: %w", err)
+		return "", nil, fmt.Errorf("parse enrichment failed")
 	}
 	comp := strings.ToLower(strings.TrimSpace(result.Company))
 	if comp == "" || comp == "string or empty" || comp == "acme corp" || comp == "unknown" {

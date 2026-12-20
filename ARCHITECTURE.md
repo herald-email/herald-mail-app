@@ -333,11 +333,15 @@ The next refactor layer turns the current single-account backend discipline into
 
 ---
 
-## Phase 2 — Daemon Server (target)
+## Phase 2 — Daemon server
+
+The default endpoint is a private Unix socket with a per-profile bearer token. TCP requires explicit HTTPS configuration. [Daemon authentication](engineering/DAEMON_AUTH.md) describes account scope, file ownership, client migration and transport checks.
+
+The profile lock serializes policy updates, credential protection and atomic YAML replacement. A stale writer cannot replace a newer consent decision. Each AI and MCP operation checks the current account and recipient scope. MCP actions need independent local review and another permission check after approval.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│  herald serve  (daemon, localhost:7272)                      │
+│  herald serve  (daemon, profile socket)                      │
 │                                                                      │
 │  ┌─────────────────────────────────────────────────────────────┐     │
 │  │  DaemonBackend                                              │     │
@@ -347,9 +351,9 @@ The next refactor layer turns the current single-account backend discipline into
 │  │  - Background reconcile / polling / IDLE                    │     │
 │  └─────────────────────────────────────────────────────────────┘     │
 │                                                                      │
-│  HTTP REST API  + WebSocket push  (localhost:7272)                   │
+│  HTTP REST API  + SSE push  (profile socket)                   │
 │  ┌───────────────────────────┐  ┌──────────────────────────────┐     │
-│  │  REST /v1/*               │  │  WebSocket /ws               │     │
+│  │  REST /v1/*               │  │  SSE /v1/events               │     │
 │  │  mirrors Backend interface│  │  push: progress, new emails, │     │
 │  │  (list, search, delete…)  │  │  valid-ID updates, sync state│     │
 │  └───────────────────────────┘  └──────────────────────────────┘     │
@@ -368,14 +372,14 @@ The next refactor layer turns the current single-account backend discipline into
   └────────────────────┘
             │
   ┌─────────┴──────────┐
-  │  Native app         │   connects to localhost:7272
-  │  (Phase 3)          │   same HTTP + WebSocket API
+  │  Native app         │   connects to profile socket
+  │  (Phase 3)          │   same HTTP + SSE API
   └────────────────────┘
 ```
 
 ### RemoteBackend
 
-A `RemoteBackend` struct implements the same `Backend` interface as `LocalBackend`. Reads map to HTTP GET requests; writes to HTTP POST/DELETE. Push events (new emails, valid-ID updates, sync progress, and folder sync stream events) arrive via WebSocket and are forwarded to the same channels the TUI already listens on. From the Bubble Tea model's perspective, nothing changes.
+A `RemoteBackend` struct implements the same `Backend` interface as `LocalBackend`. Reads map to HTTP GET requests; writes to HTTP POST/DELETE. Push events (new emails, valid-ID updates, sync progress, and folder sync stream events) arrive via SSE and are forwarded to the same channels the TUI already listens on. From the Bubble Tea model's perspective, nothing changes.
 
 ### Daemon API design
 
@@ -400,7 +404,7 @@ A `RemoteBackend` struct implements the same `Backend` interface as `LocalBacken
 | Write | Mark read | `POST /v1/emails/{id}/read` |
 | Write | Classify | `POST /v1/emails/{id}/classify` |
 | Write | Send | `POST /v1/send` |
-| Push | WebSocket | `GET  /v1/ws` — streams `ProgressEvent`, `NewEmailsEvent`, `ValidIDsEvent` |
+| Push | SSE | `GET  /v1/events` — streams `ProgressEvent`, `NewEmailsEvent`, `ValidIDsEvent` |
 
 Authentication: bearer token in config (`daemon.token`), checked on every request. Localhost-only by default; opt-in to bind on a LAN address.
 
@@ -409,13 +413,13 @@ Attachment downloads that include `dest_path` use create-exclusive local writes.
 ### CLI control
 
 ```
-herald serve [--port 7272] [--config proton.yaml]
+herald serve [--config proton.yaml]
 herald status          # prints running PID, uptime, connected account
 herald stop            # SIGTERM to daemon via pidfile
 herald sync [folder]   # POST /v1/sync; waits for completion
 ```
 
-Daemon writes a pidfile to `~/.local/share/herald/daemon.pid` and logs to `~/.local/share/herald/daemon.log`. On macOS, a launchd plist enables autostart at login.
+The daemon uses its configured PID file and log settings. Each profile needs a distinct socket, bearer credential, PID file and cache.
 
 ---
 
@@ -428,7 +432,7 @@ The native client connects to the daemon API like any other client. It does not 
 - Full window: three-panel layout mirroring the TUI (folder sidebar, email list, preview)
 - System notifications for new mail
 - Shares keychain storage for the daemon auth token
-- Distributed separately from the daemon; connects to `localhost:7272`
+- Distributed separately from the daemon; connects to `profile socket`
 
 **Cross-platform alternative: Wails**
 - Go backend (reuses existing `RemoteBackend`) + web frontend
@@ -436,7 +440,7 @@ The native client connects to the daemon API like any other client. It does not 
 - Can also connect to a running daemon (switch backend at startup)
 
 **Client/server boundary**
-The daemon API is the only contract. The native app never imports any Go package from this repo — it speaks HTTP and WebSocket only. This means:
+The daemon API is the only contract. The native app never imports any Go package from this repo — it speaks HTTP and SSE only. This means:
 - The daemon can be updated independently of the app
 - A phone app, browser extension, or Raycast plugin can use the same API
 - The TUI remains the reference implementation and is always feature-complete
@@ -468,7 +472,7 @@ NewEmailsMsg → Update() → prepend rows to timeline table
     └─ if notification activated: DeepLinkMsg → route TUI to folder/message/search/compose
 ```
 
-In Phase 2, the daemon emits a `NewEmailsEvent` on the WebSocket. `RemoteBackend` receives it and forwards it to the same `newEmailsCh`. The app is unchanged.
+In Phase 2, the daemon emits a `NewEmailsEvent` on the SSE. `RemoteBackend` receives it and forwards it to the same `newEmailsCh`. The app is unchanged.
 
 Sync failures follow the same boundary: a `sync_error` event keeps the existing visible TUI status and additionally asks the notifier for a folder-scoped deep link when `notifications.sync_failures` is enabled. macOS uses `UNUserNotificationCenter` response callbacks to feed the deep link back into the running TUI; Linux and unsupported platforms do not claim activation support.
 
@@ -628,6 +632,8 @@ These controls protect Google account credentials and make private-data sharing 
 
 The TUI tracks per-source sync failures separately from cached mailbox availability. Terminal sync outcomes from inactive accounts reach the UI without replacing the active mailbox.
 
+- [x] Disconnect replaces the local backend, records credential cleanup alongside the saved profile and retries Google revocation after checking linked services.
+- [x] SQLite tracks per-source contact contributions and purges affected enrichment in the same transaction as the account's mail and search index.
 - [x] Account warnings survive successful cached-folder reads and clear after a successful provider sync.
 - [x] Accounts routes sign-in to existing OAuth validation/backend replacement, or selected-account credential settings, preserving source IDs and cached mail.
 

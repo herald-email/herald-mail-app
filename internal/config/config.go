@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/herald-email/herald-mail-app/internal/imagefx"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/memory"
 	"github.com/herald-email/herald-mail-app/internal/models"
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 	"gopkg.in/yaml.v3"
 )
 
@@ -163,10 +165,17 @@ type AccountGroup struct {
 
 // Config represents the application configuration
 type Config struct {
-	Sharing     SharingConfig `yaml:"sharing,omitempty"`
-	sharingPath string
-	Vendor      string `yaml:"vendor"` // gmail | protonmail | fastmail | outlook | icloud
-	Cache       struct {
+	MCPApprovalCommand    string               `yaml:"mcp_approval_command,omitempty"`
+	ServiceRef            string               `yaml:"service_ref,omitempty" json:"-"`
+	PendingServiceCleanup []string             `yaml:"pending_service_cleanup,omitempty" json:"-"`
+	PendingGoogleCleanup  []googleCleanupEntry `yaml:"pending_google_cleanup,omitempty" json:"-"`
+	Sharing               SharingConfig        `yaml:"sharing,omitempty"`
+	googleBase            map[string]string    // per-session versions of hydrated Google credentials
+	sharingPath           string
+	sharingBase           SharingConfig // consent observed by this settings session
+	sharingScope          string        // account and destination fingerprint at load time
+	Vendor                string        `yaml:"vendor"` // gmail | protonmail | fastmail | outlook | icloud
+	Cache                 struct {
 		DatabasePath  string `yaml:"database_path,omitempty"`
 		StoragePolicy string `yaml:"storage_policy,omitempty"` // lightweight | no_attachments | preserve_all
 	} `yaml:"cache,omitempty"`
@@ -212,10 +221,15 @@ type Config struct {
 		Email       string `yaml:"email,omitempty"`
 	} `yaml:"gmail,omitempty"`
 	Daemon struct {
-		Port     int    `yaml:"port"`     // default: 7272
-		BindAddr string `yaml:"bind"`     // default: "127.0.0.1"
-		PidFile  string `yaml:"pid_file"` // default: ~/.local/share/herald/daemon.pid
-		LogFile  string `yaml:"log_file"` // default: ~/.local/share/herald/daemon.log
+		SocketPath string `yaml:"socket_path,omitempty"`
+		TCP        bool   `yaml:"tcp,omitempty"`
+		TokenFile  string `yaml:"token_file,omitempty"`
+		TLSCert    string `yaml:"tls_cert,omitempty"`
+		TLSKey     string `yaml:"tls_key,omitempty"`
+		Port       int    `yaml:"port"`     // default: 7272
+		BindAddr   string `yaml:"bind"`     // default: "127.0.0.1"
+		PidFile    string `yaml:"pid_file"` // default: ~/.local/share/herald/daemon.pid
+		LogFile    string `yaml:"log_file"` // default: ~/.local/share/herald/daemon.log
 	} `yaml:"daemon"`
 
 	Classification struct {
@@ -756,10 +770,60 @@ func fileExists(path string) (bool, error) {
 
 // Save marshals the config to YAML and writes it atomically to path with 0600 permissions.
 func (c *Config) Save(path string) error {
-	protected, err := c.protectedCopy(path)
+	if err := storageguard.Check(path); err != nil {
+		return err
+	}
+	if err := storageguard.Check(filepath.Dir(path)); err != nil {
+		return err
+	}
+	// Lock a stable sidecar, since rename replaces the YAML inode. Include the
+	// read, token protection and rename in one transaction across processes.
+	lock := flock.New(path+".lock", flock.SetPermissions(0600))
+	if err := lock.Lock(); err != nil {
+		return fmt.Errorf("lock config: %w", err)
+	}
+	defer lock.Close()
+	sharing, err := c.sharingForSave(path)
 	if err != nil {
 		return err
 	}
+	merged, err := c.mergeGoogleUpdates(path)
+	if err != nil {
+		return err
+	}
+	protected, err := merged.protectedCopy(path)
+	if err != nil {
+		return err
+	}
+	protected.Sharing = sharing
+	if err := protected.queueGoogleCleanup(path); err != nil {
+		return err
+	}
+	if err := c.writeWithServices(path, protected); err != nil {
+		return err
+	}
+	// Remember our own versions only. A stale form can persist the disk's
+	// newer credentials without assuming its local values are now current.
+	c.googleBase = c.googleVersions()
+	if c.Gmail.TokenRef == "" && protected.Gmail.TokenRef != "" {
+		c.Gmail.TokenRef = protected.Gmail.TokenRef
+	}
+	// Bind new configurations before they are handed to workers. Loaded configs
+	// retain their immutable path, so token refresh saves do not mutate client state.
+	scope := c.SharingFingerprint("ai")
+	// Only bind a new config or update an edited settings snapshot. Token
+	// refreshes never modify the consent state of a live client.
+	if c.sharingPath == "" || c.sharingScope != scope || c.Sharing != c.sharingBase {
+		c.sharingPath = path
+		c.sharingScope = scope
+		c.Sharing = sharing
+		c.sharingBase = sharing
+	}
+	return nil
+}
+
+// writeProtectedConfig requires the profile lock and an already protected copy.
+func writeProtectedConfig(path string, protected *Config) error {
 	data, err := yaml.Marshal(protected)
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
@@ -784,11 +848,6 @@ func (c *Config) Save(path string) error {
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("failed to rename config file: %w", err)
-	}
-	// Bind new configurations before they are handed to workers. Loaded configs
-	// retain their immutable path, so token refresh saves do not mutate client state.
-	if c.sharingPath == "" {
-		c.sharingPath = path
 	}
 	return nil
 }
@@ -893,6 +952,9 @@ func (c *Config) applyDefaults() {
 
 // Load reads and parses the configuration file
 func Load(configPath string) (*Config, error) {
+	if err := storageguard.Check(configPath); err != nil {
+		return nil, err
+	}
 	// Check file permissions for security
 	if err := checkFilePermissions(configPath); err != nil {
 		return nil, fmt.Errorf("config file permission check failed: %w", err)
@@ -910,24 +972,53 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
 
+	// Check configured destinations before migrating credentials or opening
+	// a provider. Cache and memory operations also recheck their actual paths.
+	if config.Cache.DatabasePath != "" && config.Cache.DatabasePath != ":memory:" {
+		db, err := ExpandPath(config.Cache.DatabasePath)
+		if err != nil {
+			return nil, err
+		}
+		if err := storageguard.Check(db); err != nil {
+			return nil, err
+		}
+	}
 	legacyTokens, err := config.hydrateTokens(configPath)
 	if err != nil {
 		return nil, err
 	}
 	config.ApplyVendorPreset()
 	config.applyDefaults()
+	if config.Memories.Enabled {
+		dir, err := config.EffectiveMemoryDirectory()
+		if err != nil {
+			return nil, err
+		}
+		if err := storageguard.Check(dir); err != nil {
+			return nil, err
+		}
+	}
+	legacyServices, err := config.hydrateServices(configPath)
+	if err != nil {
+		return nil, err
+	}
 
 	// Validate required fields
 	if err := config.validate(); err != nil {
 		return nil, fmt.Errorf("config validation failed: %w", err)
 	}
 
-	if legacyTokens {
-		if err := config.Save(configPath); err != nil {
-			return nil, fmt.Errorf("OAuth token migration: %w", err)
-		}
-	}
+	config.googleBase = config.googleVersions()
 	config.sharingPath = configPath
+	config.sharingBase = config.Sharing
+	config.sharingScope = config.SharingFingerprint("ai")
+	if legacyTokens || legacyServices {
+		if err := config.Save(configPath); err != nil {
+			return nil, fmt.Errorf("credential migration: %w", err)
+		}
+	} else if len(config.PendingServiceCleanup) > 0 {
+		config.retryServiceCleanup(configPath)
+	}
 	return &config, nil
 }
 

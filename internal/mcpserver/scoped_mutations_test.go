@@ -10,25 +10,11 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/cache"
 )
 
-func withTestDaemonURL(t *testing.T, handler http.Handler) {
+func testDaemon(t *testing.T, handler http.Handler) *daemonConnection {
 	t.Helper()
-	oldURL := daemonURL
-	oldBind := daemonProbeBind
-	oldPort := daemonProbePort
 	server := httptest.NewServer(handler)
-	t.Cleanup(func() {
-		server.Close()
-		daemonMu.Lock()
-		daemonURL = oldURL
-		daemonProbeBind = oldBind
-		daemonProbePort = oldPort
-		daemonMu.Unlock()
-	})
-	daemonMu.Lock()
-	daemonURL = server.URL
-	daemonProbeBind = "127.0.0.1"
-	daemonProbePort = 0
-	daemonMu.Unlock()
+	t.Cleanup(server.Close)
+	return &daemonConnection{baseURL: server.URL, client: server.Client()}
 }
 
 func newScopedMutationTestMCP(t *testing.T) *cache.Cache {
@@ -43,7 +29,7 @@ func newScopedMutationTestMCP(t *testing.T) *cache.Cache {
 
 func TestMCPMutationToolForwardsScopedRefToDaemon(t *testing.T) {
 	var capturedPath string
-	withTestDaemonURL(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	daemon := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/status" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -62,7 +48,7 @@ func TestMCPMutationToolForwardsScopedRefToDaemon(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
-	s := newConsentedTestMCPServer(newScopedMutationTestMCP(t), nil)
+	s := newConsentedTestMCPWithDaemon(newScopedMutationTestMCP(t), nil, daemon)
 	got := callVirtualLabTool(t, s, 1, "mark_read", map[string]any{
 		"message_id": "same-message",
 		"folder":     "INBOX",
@@ -81,7 +67,7 @@ func TestMCPMutationToolForwardsScopedRefToDaemon(t *testing.T) {
 
 func TestMCPMoveEmailForwardsScopedRefToDaemon(t *testing.T) {
 	var capturedPath string
-	withTestDaemonURL(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	daemon := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/status" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -100,7 +86,7 @@ func TestMCPMoveEmailForwardsScopedRefToDaemon(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
-	s := newConsentedTestMCPServer(newScopedMutationTestMCP(t), nil)
+	s := newConsentedTestMCPWithDaemon(newScopedMutationTestMCP(t), nil, daemon)
 	got := callVirtualLabTool(t, s, 2, "move_email", map[string]any{
 		"message_id":  "same-message",
 		"from_folder": "INBOX",

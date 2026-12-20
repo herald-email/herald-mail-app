@@ -20,6 +20,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/cache"
 	"github.com/herald-email/herald-mail-app/internal/cleanup"
 	"github.com/herald-email/herald-mail-app/internal/config"
+	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	"github.com/herald-email/herald-mail-app/internal/filesafe"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -29,15 +30,20 @@ import (
 
 // Server is the HTTP daemon that exposes the email backend over a REST+SSE API.
 type Server struct {
-	cfg         *config.Config
-	configPath  string
-	backend     backend.Backend
-	cache       *cache.Cache
-	classifier  ai.AIClient
-	broadcaster *Broadcaster
-	httpSrv     *http.Server
-	startTime   time.Time
-	log         *logger.Logger
+	cfg           *config.Config
+	configPath    string
+	backend       backend.Backend
+	cache         *cache.Cache
+	classifier    ai.AIClient
+	broadcaster   *Broadcaster
+	httpSrv       *http.Server
+	endpoint      daemonapi.Endpoint
+	access        daemonapi.Access
+	profile       *profileScope
+	lifetime      context.Context
+	cancelStreams context.CancelFunc
+	startTime     time.Time
+	log           *logger.Logger
 }
 
 func decodeDryRunRequest(r *http.Request) (models.RuleDryRunRequest, error) {
@@ -86,6 +92,11 @@ func (s *Server) dryRunEmailsAndClassifications(req models.RuleDryRunRequest) ([
 // New creates a Server from the given config. It initialises the LocalBackend
 // (IMAP + SQLite) and wires up the SSE broadcaster.
 func New(cfg *config.Config, configPath string) (*Server, error) {
+	endpoint, err := daemonapi.Resolve(cfg, configPath)
+	if err != nil {
+		return nil, err
+	}
+	profile := newProfileScope(cfg)
 	classifier, err := ai.NewFromConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: init ai: %w", err)
@@ -98,7 +109,18 @@ func New(cfg *config.Config, configPath string) (*Server, error) {
 	}
 	b = lb
 
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
+		endpoint:      endpoint,
+		profile:       profile,
+		lifetime:      ctx,
+		cancelStreams: cancel,
+		httpSrv: &http.Server{
+			BaseContext:  func(net.Listener) context.Context { return ctx },
+			ReadTimeout:  30 * time.Second,
+			WriteTimeout: 0, // SSE connections are long-lived
+			IdleTimeout:  120 * time.Second,
+		},
 		cfg:         cfg,
 		configPath:  configPath,
 		backend:     b,
@@ -115,28 +137,26 @@ func New(cfg *config.Config, configPath string) (*Server, error) {
 // Start registers all routes, begins background event pumps, and serves HTTP.
 // It blocks until the server is shut down.
 func (s *Server) Start() error {
-	addr := net.JoinHostPort(s.cfg.Daemon.BindAddr, strconv.Itoa(s.cfg.Daemon.Port))
-
+	ln, access, err := s.endpoint.Listen()
+	if err != nil {
+		return err
+	}
+	s.access = access
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
+	s.httpSrv.Handler = mux
+	s.startPumps()
 
-	s.httpSrv = &http.Server{
-		Addr:         addr,
-		Handler:      mux,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 0, // SSE connections are long-lived
-		IdleTimeout:  120 * time.Second,
-	}
-
-	go s.startPumps()
-
-	logger.Info("daemon: listening on %s", addr)
-	return s.httpSrv.ListenAndServe()
+	logger.Info("daemon: listening on %s", s.endpoint.Address())
+	return s.httpSrv.Serve(ln)
 }
 
 // Shutdown gracefully stops the HTTP server and closes the backend.
 func (s *Server) Shutdown(ctx context.Context) error {
 	var errs []error
+	if s.cancelStreams != nil {
+		s.cancelStreams()
+	}
 	if s.httpSrv != nil {
 		if err := s.httpSrv.Shutdown(ctx); err != nil {
 			errs = append(errs, err)
@@ -155,40 +175,36 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 // startPumps fans backend channels into SSE events.
 func (s *Server) startPumps() {
-	go func() {
-		for p := range s.backend.Progress() {
-			s.broadcastProgress(p)
-		}
-	}()
-	go func() {
-		for n := range s.backend.NewEmailsCh() {
-			s.broadcastNewEmails(n)
-		}
-	}()
-	if ch := s.backend.SyncEvents(); ch != nil {
-		go func() {
-			for event := range ch {
-				s.broadcastSyncEvent(event)
-			}
-		}()
-	}
+	pump(s.lifetime, s.backend.Progress(), s.broadcastProgress)
+	pump(s.lifetime, s.backend.NewEmailsCh(), s.broadcastNewEmails)
+	pump(s.lifetime, s.backend.SyncEvents(), s.broadcastSyncEvent)
 	if provider, ok := s.backend.(scopedValidIDsProvider); ok {
 		if ch := provider.ScopedValidIDsCh(); ch != nil {
-			go func() {
-				for notification := range ch {
-					s.broadcastValidIDsNotification(notification)
-				}
-			}()
+			pump(s.lifetime, ch, s.broadcastValidIDsNotification)
 			return
 		}
 	}
-	if ch := s.backend.ValidIDsCh(); ch != nil {
-		go func() {
-			for ids := range ch {
-				s.broadcastValidIDs(ids)
-			}
-		}()
+	pump(s.lifetime, s.backend.ValidIDsCh(), s.broadcastValidIDs)
+}
+
+// Not every backend channel is closed on shutdown.
+func pump[T any](ctx context.Context, ch <-chan T, emit func(T)) {
+	if ch == nil {
+		return
 	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case v, ok := <-ch:
+				if !ok {
+					return
+				}
+				emit(v)
+			}
+		}
+	}()
 }
 
 type scopedItemsEvent struct {
@@ -221,6 +237,9 @@ func scopedAccountID(accountID models.AccountID) models.AccountID {
 func (s *Server) broadcastProgress(p models.ProgressInfo) {
 	p.SourceID = scopedSourceID(p.SourceID)
 	p.AccountID = scopedAccountID(p.AccountID)
+	if s.profile != nil && !s.profile.allowsMail(p.SourceID, p.AccountID) {
+		return
+	}
 	s.broadcastJSON("progress", p)
 }
 
@@ -230,11 +249,17 @@ func (s *Server) broadcastNewEmails(n models.NewEmailsNotification) {
 	if n.CollectionID == "" {
 		n.CollectionID = n.Folder
 	}
+	if s.profile != nil && !s.profile.allowsMail(n.SourceID, n.AccountID) {
+		return
+	}
 	itemIDs := make([]string, 0, len(n.Emails))
-	for _, email := range n.Emails {
-		if email == nil {
+	visible := make([]*models.EmailData, 0, len(n.Emails))
+	for _, original := range n.Emails {
+		if original == nil {
 			continue
 		}
+		copy := *original
+		email := &copy
 		if email.SourceID == "" {
 			email.SourceID = n.SourceID
 		}
@@ -248,8 +273,15 @@ func (s *Server) broadcastNewEmails(n models.NewEmailsNotification) {
 		email.SourceID = ref.SourceID
 		email.AccountID = ref.AccountID
 		email.LocalID = ref.LocalID
-		itemIDs = append(itemIDs, ref.LocalID)
+		if s.visibleEmail(email) {
+			visible = append(visible, email)
+			itemIDs = append(itemIDs, ref.LocalID)
+		}
 	}
+	if len(n.Emails) > 0 && len(visible) == 0 {
+		return
+	}
+	n.Emails = visible
 	s.broadcastJSON("new_emails", n)
 	s.broadcastJSON("new_emails_scoped", scopedItemsEvent{
 		SourceID:     n.SourceID,
@@ -265,6 +297,9 @@ func (s *Server) broadcastSyncEvent(event models.FolderSyncEvent) {
 	if event.CollectionID == "" {
 		event.CollectionID = event.Folder
 	}
+	if s.profile != nil && !s.profile.allowsMail(event.SourceID, event.AccountID) {
+		return
+	}
 	s.broadcastJSON("sync", event)
 }
 
@@ -279,6 +314,9 @@ func (s *Server) broadcastValidIDs(ids map[string]bool) {
 func (s *Server) broadcastValidIDsNotification(notification models.ValidIDsNotification) {
 	notification.SourceID = scopedSourceID(notification.SourceID)
 	notification.AccountID = scopedAccountID(notification.AccountID)
+	if s.profile != nil && !s.profile.allowsMail(notification.SourceID, notification.AccountID) {
+		return
+	}
 	s.broadcastJSON("valid_ids", notification.IDs)
 	itemIDs := make([]string, 0, len(notification.IDs))
 	for id, valid := range notification.IDs {
@@ -459,11 +497,19 @@ func (s *Server) mutationRefForRequest(r *http.Request, messageID, folder string
 	}
 	if getter, ok := s.backend.(scopedEmailGetter); ok && (scope.hasIdentityScope() || messageID != "") {
 		if email, err := getter.GetEmailByRef(scope.messageRef(messageID)); err == nil && email != nil {
+			if !s.visibleEmail(email) {
+				return models.MessageRef{}, errors.New("email is outside the authorized account")
+			}
 			return email.MessageRef(), nil
 		}
 	}
-	if email, err := s.backend.GetEmailByID(messageID); err == nil && email != nil && emailMatchesReadScope(email, scope) {
-		return email.MessageRef(), nil
+	if email, err := s.backend.GetEmailByID(messageID); err == nil && email != nil {
+		if !s.visibleEmail(email) {
+			return models.MessageRef{}, errors.New("email is outside the authorized account")
+		}
+		if emailMatchesReadScope(email, scope) {
+			return email.MessageRef(), nil
+		}
 	}
 	return scope.messageRef(messageID), nil
 }
@@ -593,69 +639,37 @@ func (s *Server) handleGetEmails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	emails = filterEmailsByReadScope(emails, scope)
-	writeJSON(w, http.StatusOK, emails)
+	writeJSON(w, http.StatusOK, s.visibleEmails(emails))
+}
+
+func (s *Server) emailForRead(w http.ResponseWriter, r *http.Request) *models.EmailData {
+	id := r.PathValue("id")
+	scope := readScopeFromRequest(r)
+	var email *models.EmailData
+	var err error
+	if getter, ok := s.backend.(scopedEmailGetter); ok && scope.hasIdentityScope() {
+		email, err = getter.GetEmailByRef(scope.messageRef(id))
+	} else {
+		email, err = s.backend.GetEmailByID(id)
+	}
+	if err != nil || !s.visibleEmail(email) || !emailMatchesReadScope(email, scope) {
+		writeError(w, http.StatusNotFound, "email not found")
+		return nil
+	}
+	return email
 }
 
 // handleGetEmail returns a single email by message ID.
 func (s *Server) handleGetEmail(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	scope := readScopeFromRequest(r)
-	var email *models.EmailData
-	var err error
-	if scope.hasIdentityScope() {
-		if getter, ok := s.backend.(scopedEmailGetter); ok {
-			email, err = getter.GetEmailByRef(scope.messageRef(id))
-		} else {
-			email, err = s.backend.GetEmailByID(id)
-			if err == nil && !emailMatchesReadScope(email, scope) {
-				email = nil
-			}
-		}
-	} else {
-		email, err = s.backend.GetEmailByID(id)
-		if err == nil && scope.hasScope() && !emailMatchesReadScope(email, scope) {
-			email = nil
-		}
+	if email := s.emailForRead(w, r); email != nil {
+		writeJSON(w, http.StatusOK, email)
 	}
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if email == nil {
-		writeError(w, http.StatusNotFound, "email not found")
-		return
-	}
-	writeJSON(w, http.StatusOK, email)
 }
 
-// handleGetEmailBody fetches the full body of an email by message ID.
-// It requires the email to be in the cache to look up its UID and folder.
+// handleGetEmailBody fetches a cached message's body after checking its identity.
 func (s *Server) handleGetEmailBody(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	scope := readScopeFromRequest(r)
-	var email *models.EmailData
-	var err error
-	if scope.hasIdentityScope() {
-		if getter, ok := s.backend.(scopedEmailGetter); ok {
-			email, err = getter.GetEmailByRef(scope.messageRef(id))
-		} else {
-			email, err = s.backend.GetEmailByID(id)
-			if err == nil && !emailMatchesReadScope(email, scope) {
-				email = nil
-			}
-		}
-	} else {
-		email, err = s.backend.GetEmailByID(id)
-		if err == nil && scope.hasScope() && !emailMatchesReadScope(email, scope) {
-			email = nil
-		}
-	}
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
+	email := s.emailForRead(w, r)
 	if email == nil {
-		writeError(w, http.StatusNotFound, "email not found")
 		return
 	}
 	body, err := s.backend.FetchEmailBody(email.Folder, email.UID)
@@ -862,7 +876,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, result.Emails)
+	writeJSON(w, http.StatusOK, s.visibleEmails(result.Emails))
 }
 
 // handleSearchAll searches emails across all folders.
@@ -877,7 +891,7 @@ func (s *Server) handleSearchAll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, result.Emails)
+	writeJSON(w, http.StatusOK, s.visibleEmails(result.Emails))
 }
 
 // handleSearchSemantic searches emails using semantic similarity.
@@ -910,7 +924,7 @@ func (s *Server) handleSearchSemantic(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, result.Emails)
+	writeJSON(w, http.StatusOK, s.visibleEmails(result.Emails))
 }
 
 // handleGetClassifications returns AI classifications for a folder.
@@ -982,11 +996,23 @@ func (s *Server) handleDryRunRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
+// Activating a rule authorizes future operations without another user gesture.
+func allowRuleActivation(w http.ResponseWriter) bool {
+	if os.Getenv("HERALD_DAEMON_ALLOW_RULE_ENABLE") == "1" {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "rule activation requires local confirmation or explicit daemon rule authorization")
+	return false
+}
+
 // handleSaveRule creates or updates a rule.
 func (s *Server) handleSaveRule(w http.ResponseWriter, r *http.Request) {
 	var rule models.Rule
 	if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if rule.Enabled && !allowRuleActivation(w) {
 		return
 	}
 	if err := s.backend.SaveRule(&rule); err != nil {
@@ -1112,7 +1138,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, emails)
+	writeJSON(w, http.StatusOK, s.visibleEmails(emails))
 }
 
 // sendEmailRequest is the body for POST /v1/emails/send.
@@ -1190,6 +1216,9 @@ func (s *Server) handleCreateCleanupRule(w http.ResponseWriter, r *http.Request)
 	}
 	if rule.CreatedAt.IsZero() {
 		rule.CreatedAt = time.Now()
+	}
+	if rule.Enabled && !allowRuleActivation(w) {
+		return
 	}
 	if err := s.backend.SaveCleanupRule(&rule); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1571,6 +1600,10 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "folder and subject are required")
 		return
 	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID) {
+		forbidScope(w)
+		return
+	}
 	if err := s.requireSourceForCollectionMutation(req.SourceID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1597,6 +1630,10 @@ func (s *Server) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Folder == "" || req.Subject == "" {
 		writeError(w, http.StatusBadRequest, "folder and subject are required")
+		return
+	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID) {
+		forbidScope(w)
 		return
 	}
 	if err := s.requireSourceForCollectionMutation(req.SourceID); err != nil {
@@ -1637,6 +1674,10 @@ func (s *Server) handleBulkDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.MessageIDs) == 0 {
 		writeError(w, http.StatusBadRequest, "message_ids is required and must not be empty")
+		return
+	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID, req.LocalIDs...) {
+		forbidScope(w)
 		return
 	}
 	var err error
@@ -1696,6 +1737,10 @@ func (s *Server) handleBulkMove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "message_ids and to_folder are required")
 		return
 	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID, req.LocalIDs...) {
+		forbidScope(w)
+		return
+	}
 	var err error
 	if s.scopedMutationRequired() {
 		refs, refErr := req.messageRefs()
@@ -1733,8 +1778,22 @@ func (s *Server) handleUnsubscribeSender(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if r.Context().Err() != nil {
+		writeError(w, http.StatusRequestTimeout, "request cancelled")
+		return
+	}
 	if mutator, ok := s.backend.(scopedMutationBackend); ok && s.shouldUseScopedMutation(r) {
-		err = mutator.UnsubscribeSenderByRef(ref)
+		if b, ok := mutator.(interface {
+			UnsubscribeSenderByRefContext(context.Context, models.MessageRef) error
+		}); ok {
+			err = b.UnsubscribeSenderByRefContext(r.Context(), ref)
+		} else {
+			err = mutator.UnsubscribeSenderByRef(ref)
+		}
+	} else if b, ok := s.backend.(interface {
+		UnsubscribeSenderContext(context.Context, string) error
+	}); ok {
+		err = b.UnsubscribeSenderContext(r.Context(), id)
 	} else {
 		err = s.backend.UnsubscribeSender(id)
 	}
@@ -1755,8 +1814,16 @@ type archiveSenderRequest struct {
 func (s *Server) handleArchiveSender(w http.ResponseWriter, r *http.Request) {
 	sender := r.PathValue("sender")
 	var req archiveSenderRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Folder == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.Folder == "" {
 		req.Folder = "INBOX"
+	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID) {
+		forbidScope(w)
+		return
 	}
 	if err := s.requireSourceForCollectionMutation(req.SourceID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1785,9 +1852,19 @@ type softUnsubscribeRequest struct {
 func (s *Server) handleSoftUnsubscribeSender(w http.ResponseWriter, r *http.Request) {
 	sender := r.PathValue("sender")
 	var req softUnsubscribeRequest
-	_ = json.NewDecoder(r.Body).Decode(&req) // body is optional
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID) {
+		forbidScope(w)
+		return
+	}
 	if err := s.requireSourceForCollectionMutation(req.SourceID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !allowRuleActivation(w) {
 		return
 	}
 	var err error
@@ -1887,13 +1964,18 @@ func (s *Server) handleRunCleanupRules(w http.ResponseWriter, r *http.Request) {
 // turning provider errors into append requests.
 func (s *Server) handleUpdateRawDraft(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SourceID models.SourceID `json:"source_id"`
-		UID      uint32          `json:"uid"`
-		Folder   string          `json:"folder"`
-		Raw      string          `json:"raw"`
+		SourceID  models.SourceID  `json:"source_id"`
+		AccountID models.AccountID `json:"account_id"`
+		UID       uint32           `json:"uid"`
+		Folder    string           `json:"folder"`
+		Raw       string           `json:"raw"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UID == 0 || req.Folder == "" {
 		writeError(w, http.StatusBadRequest, "invalid draft update")
+		return
+	}
+	if s.profile != nil && !s.profile.allowsMail(req.SourceID, req.AccountID) {
+		forbidScope(w)
 		return
 	}
 	raw, err := base64.StdEncoding.DecodeString(req.Raw)

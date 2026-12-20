@@ -136,3 +136,17 @@ func ollamaConfig(host, chatModel, embedModel string) *config.Config {
 	cfg.Semantic.Model = embedModel
 	return cfg
 }
+
+func TestReadinessRejectsRedirectsAndSensitiveBodies(t *testing.T) {
+	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("followed redirect") }))
+	defer dest.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", dest.URL)
+		http.Error(w, "private-canary", 307)
+	}))
+	defer srv.Close()
+	result := ValidateOllamaModels(t.Context(), ollamaConfig(srv.URL, "chat", "embed"))
+	if result.Err() == nil || strings.Contains(result.UserMessage("", ""), "private-canary") || !strings.Contains(result.UserMessage("", ""), "307") {
+		t.Error("readiness leaked content or lost status")
+	}
+}

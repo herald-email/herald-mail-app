@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 )
 
 // Category represents an AI-assigned email category
@@ -40,23 +42,21 @@ type Classifier struct {
 // New creates a Classifier talking to the given Ollama host
 func New(host, model string) *Classifier {
 	if host == "" {
-		host = "http://localhost:11434"
+		host = aipolicy.Ollama
 	}
 	if model == "" {
 		model = "gemma3:4b"
+	}
+	if aipolicy.Validate(host) != nil {
+		host = ""
 	}
 	return &Classifier{
 		host:           strings.TrimRight(host, "/"),
 		model:          model,
 		embeddingModel: "nomic-embed-text-v2-moe",
-		client: &http.Client{
-			Timeout: 60 * time.Second,
-			Transport: &http.Transport{
-				MaxIdleConns:        4,
-				MaxIdleConnsPerHost: 2,
-				MaxConnsPerHost:     2,
-			},
-		},
+		client: aipolicy.NewClient(host, 60*time.Second, &http.Transport{
+			MaxIdleConns: 4, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2,
+		}),
 		embedEndpoint: "/api/embeddings",
 	}
 }
@@ -64,7 +64,9 @@ func New(host, model string) *Classifier {
 // SetEmbeddingModel overrides the default embedding model
 func (c *Classifier) SetEmbeddingModel(model string) {
 	if model != "" {
+		c.embedMu.Lock()
 		c.embeddingModel = model
+		c.embedMu.Unlock()
 	}
 }
 
@@ -81,21 +83,7 @@ type generateResponse struct {
 // Classify returns a short category tag for an email given its sender + subject.
 // Returns CategoryUnknown on any error (so callers can skip gracefully).
 func (c *Classifier) Classify(sender, subject string) (Category, error) {
-	prompt := fmt.Sprintf(`You are an email tagger. Given the sender and subject below, respond with EXACTLY ONE of these tags and nothing else:
-
-sub   = unsolicited marketing, promotions, deals, offers, gift cards, discounts (even from financial or retail brands)
-news  = newsletters or editorial content from a list you chose to subscribe to
-imp   = genuinely important: bills/invoices YOU must pay, legal notices, doctor/appointment, direct personal/work email
-txn   = transactional: receipts, order confirmations, shipping updates, booking confirmations
-soc   = social media notifications
-spam  = phishing, scams, or unsolicited junk
-
-Key rule: promotional emails advertising offers (e.g. "gift card", "limited time", "earn rewards", "save X%%") are ALWAYS sub or spam, never imp — even if the sender is a bank or financial service.
-
-Sender: %s
-Subject: %s
-
-Tag:`, sender, subject)
+	prompt := classificationPrompt(sender, subject)
 
 	body, err := json.Marshal(generateRequest{
 		Model:  c.model,
@@ -108,7 +96,7 @@ Tag:`, sender, subject)
 
 	resp, err := c.client.Post(c.host+"/api/generate", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return CategoryUnknown, fmt.Errorf("ollama request failed: %w", err)
+		return CategoryUnknown, fmt.Errorf("ollama request failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 
@@ -118,7 +106,7 @@ Tag:`, sender, subject)
 
 	var result generateResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return CategoryUnknown, err
+		return CategoryUnknown, errors.New("invalid Ollama response")
 	}
 
 	return normalizeCategory(strings.TrimSpace(result.Response)), nil
@@ -165,7 +153,7 @@ func (c *Classifier) Chat(messages []ChatMessage) (string, error) {
 	}
 	resp, err := c.client.Post(c.host+"/api/chat", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("ollama chat failed: %w", err)
+		return "", fmt.Errorf("ollama chat failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -173,7 +161,7 @@ func (c *Classifier) Chat(messages []ChatMessage) (string, error) {
 	}
 	var result chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
+		return "", errors.New("invalid Ollama response")
 	}
 	return strings.TrimSpace(result.Message.Content), nil
 }
@@ -192,7 +180,7 @@ func (c *Classifier) ChatWithTools(messages []ChatMessage, tools []Tool) (string
 	}
 	resp, err := c.client.Post(c.host+"/api/chat", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return "", nil, fmt.Errorf("ollama chat failed: %w", err)
+		return "", nil, fmt.Errorf("ollama chat failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -200,7 +188,7 @@ func (c *Classifier) ChatWithTools(messages []ChatMessage, tools []Tool) (string
 	}
 	var result chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", nil, err
+		return "", nil, errors.New("invalid Ollama response")
 	}
 	if len(result.Message.ToolCalls) > 0 {
 		var calls []ToolCall
@@ -252,7 +240,7 @@ func (c *Classifier) setEmbedEndpoint(path string) {
 func (c *Classifier) decodeEmbeddingResponse(resp *http.Response) ([]float32, error) {
 	var result embedResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("failed to decode embedding response: %w", err)
+		return nil, errors.New("failed to decode embedding response")
 	}
 	switch {
 	case len(result.Embedding) > 0:
@@ -278,16 +266,11 @@ func (c *Classifier) embedWithEndpoint(path string, payload embedRequest) ([]flo
 	}
 	resp, err := c.client.Post(c.host+path, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return nil, 0, fmt.Errorf("embedding request failed: %w", err)
+		return nil, 0, fmt.Errorf("embedding request failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		payload, _ := io.ReadAll(resp.Body)
-		message := strings.TrimSpace(string(payload))
-		if message != "" {
-			return nil, resp.StatusCode, fmt.Errorf("ollama %s returned %d: %s", path, resp.StatusCode, message)
-		}
-		return nil, resp.StatusCode, fmt.Errorf("ollama %s returned %d", path, resp.StatusCode)
+		return nil, resp.StatusCode, responseError(resp, "ollama "+path, payload.Model)
 	}
 	vec, err := c.decodeEmbeddingResponse(resp)
 	if err != nil {
@@ -300,7 +283,9 @@ func (c *Classifier) embedWithEndpoint(path string, payload embedRequest) ([]flo
 // It supports both legacy `/api/embeddings` and newer `/api/embed` routes and
 // caches the working endpoint after the first successful probe.
 func (c *Classifier) Embed(text string) ([]float32, error) {
+	c.embedMu.Lock()
 	payload := embedRequest{Model: c.embeddingModel, Prompt: text}
+	c.embedMu.Unlock()
 	endpoint := c.currentEmbedEndpoint()
 	vec, status, err := c.embedWithEndpoint(endpoint, payload)
 	if err == nil {
@@ -321,7 +306,7 @@ func (c *Classifier) Embed(text string) ([]float32, error) {
 func (c *Classifier) Ping() error {
 	resp, err := c.client.Get(c.host + "/api/tags")
 	if err != nil {
-		return fmt.Errorf("ollama not reachable at %s: %w", c.host, err)
+		return fmt.Errorf("ollama: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -347,6 +332,10 @@ func IsVisionCapable(modelName string) bool {
 func MissingModelInstallHint(err error) string {
 	if err == nil {
 		return ""
+	}
+	var missing *missingModelError
+	if errors.As(err, &missing) {
+		return "Install missing Ollama model: ollama pull " + missing.model
 	}
 	msg := strings.ReplaceAll(err.Error(), `\"`, `"`)
 	match := missingModelPattern.FindStringSubmatch(msg)
@@ -396,7 +385,7 @@ func (c *Classifier) DescribeImage(ctx context.Context, imageBytes []byte, mimeT
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("ollama image request failed: %w", err)
+		return "", fmt.Errorf("ollama image request failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 
@@ -406,7 +395,7 @@ func (c *Classifier) DescribeImage(ctx context.Context, imageBytes []byte, mimeT
 
 	var result generateResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
+		return "", errors.New("invalid Ollama response")
 	}
 	return strings.TrimSpace(result.Response), nil
 }
@@ -454,7 +443,7 @@ func (c *Classifier) EnrichContact(email string, subjects []string) (company str
 		Topics  []string `json:"topics"`
 	}
 	if err := json.Unmarshal([]byte(reply), &result); err != nil {
-		return "", nil, fmt.Errorf("parse enrichment response: %w", err)
+		return "", nil, fmt.Errorf("parse enrichment response failed")
 	}
 	// Filter out placeholder values the LLM may echo from the prompt example.
 	comp := strings.ToLower(strings.TrimSpace(result.Company))

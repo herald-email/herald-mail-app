@@ -13,7 +13,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/agent"
 	"github.com/herald-email/herald-mail-app/internal/ai"
+	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/logger"
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
 const (
@@ -60,7 +62,7 @@ func (m *Model) submitChat() tea.Cmd {
 
 	if runner := m.chatAgent; runner != nil {
 		input := m.buildChatAgentInput(question, currentFolder, previousMessages)
-		logger.Debug("Chat submit: folder=%s tab=%s question_chars=%d history_turns=%d visible_ids=%d selected_ids=%d compose_snapshot=%t", currentFolder, input.ActiveTab, len([]rune(input.UserMessage)), len(input.History), len(input.VisibleIDs), len(input.SelectedIDs), input.ComposeSnapshot != nil)
+		logger.Debug("Chat submit: tab=%s question_chars=%d history_turns=%d visible_ids=%d selected_ids=%d compose_snapshot=%t", input.ActiveTab, len([]rune(input.UserMessage)), len(input.History), len(input.VisibleIDs), len(input.SelectedIDs), input.ComposeSnapshot != nil)
 		return func() tea.Msg {
 			started := time.Now()
 			result, err := runner.Run(context.Background(), input)
@@ -95,7 +97,7 @@ func (m *Model) resetChatConversation() {
 }
 
 func (m *Model) buildChatAgentInput(question, currentFolder string, history []ai.ChatMessage) agent.ChatInput {
-	return agent.ChatInput{
+	input := agent.ChatInput{
 		UserMessage:     chatAgentBoundedText(question, chatAgentMaxUserMessageChars),
 		CurrentFolder:   currentFolder,
 		ActiveTab:       chatAgentTabName(m.activeTab),
@@ -104,6 +106,33 @@ func (m *Model) buildChatAgentInput(question, currentFolder string, history []ai
 		ComposeSnapshot: m.chatComposeSnapshot(),
 		History:         chatAgentHistory(history, chatAgentMaxHistoryTurns),
 	}
+	if accounts, ok := m.backend.(backend.AccountAwareBackend); ok {
+		active := accounts.ActiveAccount()
+		input.ScopeCurrent = func() bool {
+			now := accounts.ActiveAccount()
+			return active.SourceID == now.SourceID && active.AccountID == now.AccountID
+		}
+	}
+	// Only attach local references for IDs sent as current UI context.
+	input.MessageRefs = make(map[string]models.MessageRef)
+	allowed := make(map[string]bool)
+	for _, id := range input.VisibleIDs {
+		allowed[id] = true
+	}
+	for _, id := range input.SelectedIDs {
+		allowed[id] = true
+	}
+	for _, row := range m.timelineDisplayEmails() {
+		if row == nil || !allowed[row.MessageID] {
+			continue
+		}
+		ref := row.MessageRef()
+		if prior, ok := input.MessageRefs[row.MessageID]; ok && prior != ref {
+			ref = models.MessageRef{}
+		}
+		input.MessageRefs[row.MessageID] = ref
+	}
+	return input
 }
 
 func chatAgentTabName(tab int) string {

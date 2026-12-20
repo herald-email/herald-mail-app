@@ -9,7 +9,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 
 	"github.com/herald-email/herald-mail-app/internal/config"
 )
@@ -20,6 +23,7 @@ type OpenAICompatClient struct {
 	apiKey         string
 	baseURL        string
 	model          string
+	embedMu        sync.Mutex
 	embeddingModel string
 	client         *http.Client
 }
@@ -30,24 +34,29 @@ type OpenAICompatClient struct {
 // pass a model ID supported by that provider.
 func NewOpenAICompatClient(apiKey, baseURL, model string) *OpenAICompatClient {
 	if baseURL == "" {
-		baseURL = "https://api.openai.com/v1"
+		baseURL = aipolicy.OpenAI
 	}
 	if model == "" {
 		model = config.DefaultOpenAIModel
+	}
+	if aipolicy.Validate(baseURL) != nil {
+		baseURL = ""
 	}
 	return &OpenAICompatClient{
 		apiKey:         apiKey,
 		baseURL:        strings.TrimRight(baseURL, "/"),
 		model:          model,
 		embeddingModel: "text-embedding-3-small",
-		client:         &http.Client{Timeout: 60 * time.Second},
+		client:         aipolicy.NewClient(baseURL, 60*time.Second, nil),
 	}
 }
 
 // SetEmbeddingModel overrides the embedding model for /v1/embeddings.
 func (c *OpenAICompatClient) SetEmbeddingModel(model string) {
 	if trimmed := strings.TrimSpace(model); trimmed != "" {
+		c.embedMu.Lock()
 		c.embeddingModel = trimmed
+		c.embedMu.Unlock()
 	}
 }
 
@@ -136,12 +145,15 @@ func (c *OpenAICompatClient) doPost(ctx context.Context, path string, payload an
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("openai request failed: %w", err)
+		return nil, fmt.Errorf("openai request failed: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("openai returned %d: %s", resp.StatusCode, string(respBody))
+		return nil, responseError(resp, "openai "+path, "")
+	}
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("openai response incomplete")
 	}
 	return respBody, nil
 }
@@ -161,10 +173,10 @@ func (c *OpenAICompatClient) Chat(messages []ChatMessage) (string, error) {
 	}
 	var result openAIChatResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", fmt.Errorf("decode openai response: %w", err)
+		return "", fmt.Errorf("decode openai response failed")
 	}
 	if result.Error != nil {
-		return "", fmt.Errorf("openai error: %s", result.Error.Message)
+		return "", fmt.Errorf("openai returned an error")
 	}
 	if len(result.Choices) == 0 {
 		return "", fmt.Errorf("no choices in openai response")
@@ -254,10 +266,10 @@ func (c *OpenAICompatClient) ChatWithTools(messages []ChatMessage, tools []Tool)
 	}
 	var result openAIChatResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", nil, fmt.Errorf("decode openai response: %w", err)
+		return "", nil, fmt.Errorf("decode openai response failed")
 	}
 	if result.Error != nil {
-		return "", nil, fmt.Errorf("openai error: %s", result.Error.Message)
+		return "", nil, fmt.Errorf("openai returned an error")
 	}
 	if len(result.Choices) == 0 {
 		return "", nil, fmt.Errorf("no choices in openai response")
@@ -286,7 +298,9 @@ func (c *OpenAICompatClient) ChatWithTools(messages []ChatMessage, tools []Tool)
 
 // Embed returns a float32 embedding using /v1/embeddings.
 func (c *OpenAICompatClient) Embed(text string) ([]float32, error) {
+	c.embedMu.Lock()
 	model := strings.TrimSpace(c.embeddingModel)
+	c.embedMu.Unlock()
 	if model == "" {
 		model = "text-embedding-3-small"
 	}
@@ -299,10 +313,10 @@ func (c *OpenAICompatClient) Embed(text string) ([]float32, error) {
 	}
 	var result openAIEmbedResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("decode embedding: %w", err)
+		return nil, fmt.Errorf("decode embedding failed")
 	}
 	if result.Error != nil {
-		return nil, fmt.Errorf("openai embed error: %s", result.Error.Message)
+		return nil, fmt.Errorf("openai embed returned an error")
 	}
 	if len(result.Data) == 0 || len(result.Data[0].Embedding) == 0 {
 		return nil, fmt.Errorf("openai returned empty embedding")
@@ -312,21 +326,7 @@ func (c *OpenAICompatClient) Embed(text string) ([]float32, error) {
 
 // Classify asks the model to tag an email with a single category label.
 func (c *OpenAICompatClient) Classify(sender, subject string) (Category, error) {
-	prompt := fmt.Sprintf(`You are an email tagger. Given the sender and subject below, respond with EXACTLY ONE of these tags and nothing else:
-
-sub   = unsolicited marketing, promotions, deals, offers, gift cards, discounts (even from financial or retail brands)
-news  = newsletters or editorial content from a list you chose to subscribe to
-imp   = genuinely important: bills/invoices YOU must pay, legal notices, doctor/appointment, direct personal/work email
-txn   = transactional: receipts, order confirmations, shipping updates, booking confirmations
-soc   = social media notifications
-spam  = phishing, scams, or unsolicited junk
-
-Key rule: promotional emails advertising offers (e.g. "gift card", "limited time", "earn rewards", "save X%%") are ALWAYS sub or spam, never imp — even if the sender is a bank or financial service.
-
-Sender: %s
-Subject: %s
-
-Tag:`, sender, subject)
+	prompt := classificationPrompt(sender, subject)
 
 	reply, err := c.Chat([]ChatMessage{{Role: "user", Content: prompt}})
 	if err != nil {
@@ -376,7 +376,7 @@ func (c *OpenAICompatClient) EnrichContact(email string, subjects []string) (str
 		Topics  []string `json:"topics"`
 	}
 	if err := json.Unmarshal([]byte(reply), &result); err != nil {
-		return "", nil, fmt.Errorf("parse enrichment: %w", err)
+		return "", nil, fmt.Errorf("parse enrichment failed")
 	}
 	comp := strings.ToLower(strings.TrimSpace(result.Company))
 	if comp == "" || comp == "string or empty" || comp == "acme corp" || comp == "unknown" {
@@ -407,7 +407,7 @@ func (c *OpenAICompatClient) DescribeImage(ctx context.Context, imageBytes []byt
 	}
 	var result openAIChatResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", err
+		return "", fmt.Errorf("invalid openai response")
 	}
 	if len(result.Choices) == 0 {
 		return "", fmt.Errorf("no choices in response")
@@ -426,7 +426,7 @@ func (c *OpenAICompatClient) Ping() error {
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("openai not reachable: %w", err)
+		return fmt.Errorf("openai: %w", aipolicy.RequestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

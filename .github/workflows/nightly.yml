@@ -13,9 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.25.x"
+  GO_VERSION: "1.26.x"
 
 jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+
   test:
     name: Test and vet (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -43,7 +46,7 @@ jobs:
   build-macos:
     name: Build macOS nightly (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: test
+    needs: [test, security]
     strategy:
       fail-fast: false
       matrix:

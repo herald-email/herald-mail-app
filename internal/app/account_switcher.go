@@ -63,6 +63,14 @@ func (m *Model) syncAccountsFromBackendWithStatus(refreshStatuses bool) {
 	}
 	m.accounts = aware.Accounts()
 	active := aware.ActiveAccount()
+	if m.activeSourceID != "" && (m.activeSourceID != active.SourceID || m.activeAccountID != active.AccountID) {
+		// Do not pass prior account history or retrieved IDs to a new turn.
+		m.resetChatConversation()
+		m.chatInput.SetValue("")
+		m.timeline.chatFilterMode = false
+		m.timeline.chatFilteredEmails = nil
+		m.timeline.chatFilterLabel = ""
+	}
 	m.activeSourceID = active.SourceID
 	m.activeAccountID = active.AccountID
 	if m.accountSelectedFolders == nil {

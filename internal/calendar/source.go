@@ -463,6 +463,10 @@ func NewCalDAVSource(cfg config.SourceConfig) (*CalDAVSource, error) {
 	if baseURL == "" {
 		return nil, fmt.Errorf("caldav URL is required")
 	}
+	origin, err := url.Parse(baseURL)
+	if err != nil || !allowedCalDAVOrigin(origin, origin) {
+		return nil, fmt.Errorf("CalDAV requires an HTTPS origin or an explicit loopback service")
+	}
 	if !strings.HasSuffix(baseURL, "/") {
 		baseURL += "/"
 	}
@@ -639,7 +643,7 @@ func (s *CalDAVSource) FetchEvent(ctx context.Context, ref models.EventRef) (*mo
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.noRedirectClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +681,7 @@ func (s *CalDAVSource) CreateEvent(ctx context.Context, event models.CalendarEve
 	}
 	req.Header.Set("Content-Type", "text/calendar; charset=utf-8")
 	req.Header.Set("If-None-Match", "*")
-	resp, err := s.client.Do(req)
+	resp, err := s.noRedirectClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -714,7 +718,7 @@ func (s *CalDAVSource) UpdateEvent(ctx context.Context, event models.CalendarEve
 	if ifMatch := firstNonEmpty(opts.IfMatch, event.Ref.ETag); ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.noRedirectClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -750,7 +754,7 @@ func (s *CalDAVSource) DeleteEvent(ctx context.Context, ref models.EventRef, opt
 	if ifMatch := firstNonEmpty(opts.IfMatch, ref.ETag); ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
 	}
-	resp, err := s.client.Do(req)
+	resp, err := s.noRedirectClient().Do(req)
 	if err != nil {
 		return err
 	}
@@ -818,6 +822,10 @@ func (s *CalDAVSource) newRequest(ctx context.Context, method, u string, body io
 			return io.NopCloser(bytes.NewReader(bodyBytes)), nil
 		}
 		req.ContentLength = int64(len(bodyBytes))
+	}
+	origin, err := url.Parse(s.baseURL)
+	if err != nil || !allowedCalDAVOrigin(origin, req.URL) {
+		return nil, fmt.Errorf("CalDAV destination outside the configured origin")
 	}
 	if s.username != "" || s.password != "" {
 		req.SetBasicAuth(s.username, s.password)
@@ -1007,6 +1015,9 @@ func redirectedCalDAVRequest(previous *http.Request, location string) (*http.Req
 		return nil, err
 	}
 	nextURL := previous.URL.ResolveReference(ref)
+	if !allowedCalDAVOrigin(previous.URL, nextURL) {
+		return nil, fmt.Errorf("untrusted CalDAV redirect")
+	}
 	var bodyBytes []byte
 	if previous.GetBody != nil {
 		body, err := previous.GetBody()
@@ -1030,9 +1041,6 @@ func redirectedCalDAVRequest(previous *http.Request, location string) (*http.Req
 		next.ContentLength = int64(len(bodyBytes))
 	}
 	next.Header = previous.Header.Clone()
-	if !shouldForwardCalDAVAuthorization(previous.URL.Host, nextURL.Host) {
-		next.Header.Del("Authorization")
-	}
 	return next, nil
 }
 
@@ -1045,16 +1053,27 @@ func isCalDAVRedirect(status int) bool {
 	}
 }
 
-func shouldForwardCalDAVAuthorization(fromHost, toHost string) bool {
-	fromHost = normalizedCalDAVHost(fromHost)
-	toHost = normalizedCalDAVHost(toHost)
-	if fromHost == "" || toHost == "" {
+// Only HTTPS origins may receive calendar data. Plain HTTP is reserved for
+// a configured loopback service and must stay on that exact origin.
+func allowedCalDAVOrigin(from, to *url.URL) bool {
+	if from == nil || to == nil || from.User != nil || to.User != nil || from.Scheme != to.Scheme {
 		return false
 	}
-	if fromHost == toHost {
-		return true
+	a, b := strings.ToLower(from.Hostname()), strings.ToLower(to.Hostname())
+	if a == "" || b == "" {
+		return false
 	}
-	return isTrustedICloudCalDAVHost(fromHost) && isTrustedICloudCalDAVHost(toHost)
+	if from.Scheme == "http" {
+		return (a == "localhost" || net.ParseIP(a).IsLoopback()) && a == b && to.Port() == from.Port()
+	}
+	if from.Scheme != "https" {
+		return false
+	}
+	standard := func(u *url.URL) bool { return u.Port() == "" || u.Port() == "443" }
+	if !standard(from) || !standard(to) {
+		return a == b && from.Port() == to.Port()
+	}
+	return a == b || (isTrustedICloudCalDAVHost(a) && isTrustedICloudCalDAVHost(b))
 }
 
 func normalizedCalDAVHost(host string) string {
@@ -1070,7 +1089,11 @@ func normalizedCalDAVHost(host string) string {
 
 func isTrustedICloudCalDAVHost(host string) bool {
 	host = normalizedCalDAVHost(host)
-	return host == "caldav.icloud.com" || strings.HasSuffix(host, ".icloud.com")
+	if host == "caldav.icloud.com" {
+		return true
+	}
+	shard, ok := strings.CutSuffix(host, "-caldav.icloud.com")
+	return ok && len(shard) > 1 && shard[0] == 'p' && strings.Trim(shard[1:], "0123456789") == ""
 }
 
 func caldavDebugPathKind(rawPath string) string {

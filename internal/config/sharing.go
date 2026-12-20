@@ -1,22 +1,29 @@
 package config
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"gopkg.in/yaml.v3"
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
+	"gopkg.in/yaml.v3"
 )
 
 // Grants are versioned fingerprints, not a default-on feature switch. Changing
 // accounts or recipients invalidates them and requires another affirmative choice.
 type SharingConfig struct {
+	// A fresh revision distinguishes explicit decisions even when the
+	// permission set returns to the same value between two saves.
+	Revision   string `yaml:"revision,omitempty"`
 	AI         string `yaml:"ai,omitempty"`
 	Background string `yaml:"background,omitempty"`
 	MCP        string `yaml:"mcp,omitempty"`
+	MCPWrite   string `yaml:"mcp_write,omitempty"`
 }
 
 func valueOr(value, fallback string) string {
@@ -26,57 +33,108 @@ func valueOr(value, fallback string) string {
 	return strings.TrimSpace(value)
 }
 
-func (c *Config) SharingRecipients() string {
-	provider := valueOr(c.AI.Provider, "ollama")
-	chat := valueOr(c.Ollama.Host, "http://localhost:11434")
+func (c *Config) aiRecipients() (string, error) {
+	provider := strings.ToLower(valueOr(c.AI.Provider, "ollama"))
+	chat := valueOr(c.Ollama.Host, aipolicy.Ollama)
 	switch provider {
 	case "openai":
-		chat = valueOr(c.OpenAI.BaseURL, "https://api.openai.com/v1")
+		chat = valueOr(c.OpenAI.BaseURL, aipolicy.OpenAI)
 	case "claude", "anthropic":
-		chat = "https://api.anthropic.com"
+		chat = aipolicy.Anthropic
 	case "disabled":
 		chat = "disabled"
+	case "ollama":
+	default:
+		return "", fmt.Errorf("unsupported AI provider")
 	}
-	embed := valueOr(c.Ollama.Host, "http://localhost:11434")
+	embed := valueOr(c.Ollama.Host, aipolicy.Ollama)
 	if c.EffectiveEmbeddingProvider() == EmbeddingProviderOpenAI {
-		embed = valueOr(c.OpenAI.BaseURL, "https://api.openai.com/v1")
+		embed = valueOr(c.OpenAI.BaseURL, aipolicy.OpenAI)
 	}
-	agentProvider := valueOr(c.AI.Agent.Provider, provider)
-	agentURL := strings.TrimSpace(c.AI.Agent.BaseURL)
-	if agentURL == "" {
-		switch agentProvider {
-		case "openai":
-			agentURL = valueOr(c.OpenAI.BaseURL, "https://api.openai.com/v1")
-		case "anthropic", "claude":
-			agentURL = "https://api.anthropic.com"
-		case "kimi":
-			agentURL = "https://api.moonshot.ai/v1"
-		case "fireworks":
-			agentURL = "https://api.fireworks.ai/inference/v1"
-		default:
-			agentURL = valueOr(c.Ollama.Host, "http://localhost:11434")
+	agentProvider, agentURL := c.AgentDestination()
+	switch agentProvider {
+	case "openai", "claude", "anthropic", "kimi", "fireworks", "ollama", "disabled":
+	default:
+		return "", fmt.Errorf("unsupported AI agent provider")
+	}
+	if provider != "disabled" {
+		for _, endpoint := range []string{chat, embed, agentURL} {
+			if err := aipolicy.Validate(endpoint); err != nil {
+				return "", err
+			}
 		}
 	}
-	return fmt.Sprintf("Chat (%s): %s\nEmbeddings (%s): %s\nAgent (%s): %s", provider, chat, c.EffectiveEmbeddingProvider(), embed, agentProvider, agentURL)
+	return fmt.Sprintf("Chat (%s): %s\nEmbeddings (%s): %s\nAgent (%s): %s", provider, chat, c.EffectiveEmbeddingProvider(), embed, agentProvider, agentURL), nil
+}
+
+// ValidateAIRecipients checks exactly the endpoints shown when granting consent.
+func (c *Config) ValidateAIRecipients() error {
+	_, err := c.aiRecipients()
+	return err
+}
+
+func (c *Config) SharingRecipients() string {
+	recipients, err := c.aiRecipients()
+	if err != nil {
+		return err.Error()
+	}
+	return recipients
+}
+
+// Select identity fields only. Copying the live Config or a whole source
+// would read tokens and calendar state while background workers update them.
+func (c *Config) sharingSources() []SourceConfig {
+	var identities []SourceConfig
+	if len(c.Sources) == 0 {
+		var profile Config
+		profile.Credentials.Username = c.Credentials.Username
+		profile.Server.Host = c.Server.Host
+		profile.Gmail.Email = c.Gmail.Email
+		if c.Gmail.TokenRef != "" || c.Gmail.RefreshToken != "" {
+			profile.Gmail.TokenRef = "present"
+		}
+		return profile.NormalizedSources()
+	}
+	for i := range c.Sources {
+		s := &c.Sources[i]
+		id := SourceConfig{ID: s.ID, Kind: s.Kind, Provider: s.Provider, AccountID: s.AccountID}
+		id.Google.Email = s.Google.Email
+		id.Credentials.Username = s.Credentials.Username
+		id.CalDAV.Username = s.CalDAV.Username
+		id.CalDAV.URL = s.CalDAV.URL
+		id.IMAP.Host = s.IMAP.Host
+		identities = append(identities, id)
+	}
+	return normalizeExplicitSources(identities, "")
 }
 
 func (c *Config) SharingFingerprint(kind string) string {
 	accounts := []string{}
-	for _, s := range c.NormalizedSources() {
-		accounts = append(accounts, strings.Join([]string{s.ID, s.Kind, s.Provider, s.AccountID, s.Google.Email, s.Credentials.Username, s.CalDAV.Username, s.CalDAV.URL, s.IMAP.Host}, "|"))
+	for _, s := range c.sharingSources() {
+		identity, _ := json.Marshal([]string{s.ID, s.Kind, s.Provider, s.AccountID, s.Google.Email, s.Credentials.Username, s.CalDAV.Username, s.CalDAV.URL, s.IMAP.Host})
+		accounts = append(accounts, string(identity))
 	}
 	sort.Strings(accounts)
-	recipients := "attached MCP clients (all enabled tools)"
-	if kind != "mcp" {
+	recipients := "attached MCP clients (read)"
+	if kind == "mcp_write" {
+		recipients = "attached MCP clients (actions): " + c.MCPApprovalCommand
+	}
+	if kind != "mcp" && kind != "mcp_write" {
 		recipients = c.SharingRecipients()
 	}
-	raw, _ := json.Marshal([]any{"herald-sharing-v1", kind, accounts, recipients})
+	raw, _ := json.Marshal([]any{"herald-sharing-v2", kind, accounts, recipients})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
 
+// GrantSharing grants at most read access to attached MCP clients.
 func (c *Config) GrantSharing(ai, background, mcp bool) {
-	c.Sharing = SharingConfig{}
+	c.GrantSharingPermissions(ai, background, mcp, false)
+}
+
+func (c *Config) GrantSharingPermissions(ai, background, mcp, write bool) {
+	c.Sharing = SharingConfig{Revision: rand.Text()}
+	ai = ai && c.ValidateAIRecipients() == nil
 	if ai {
 		c.Sharing.AI = c.SharingFingerprint("ai")
 	}
@@ -85,11 +143,17 @@ func (c *Config) GrantSharing(ai, background, mcp bool) {
 	}
 	if mcp {
 		c.Sharing.MCP = c.SharingFingerprint("mcp")
+		if write {
+			c.Sharing.MCPWrite = c.SharingFingerprint("mcp_write")
+		}
 	}
 }
 
 func (c *Config) sharingAllowed(kind string) bool {
 	if c == nil {
+		return false
+	}
+	if kind != "mcp" && kind != "mcp_write" && c.ValidateAIRecipients() != nil {
 		return false
 	}
 	grant := ""
@@ -100,8 +164,60 @@ func (c *Config) sharingAllowed(kind string) bool {
 		grant = c.Sharing.Background
 	case "mcp":
 		grant = c.Sharing.MCP
+	case "mcp_write":
+		if !c.sharingAllowed("mcp") {
+			return false
+		}
+		grant = c.Sharing.MCPWrite
 	}
 	return grant != "" && grant == c.SharingFingerprint(kind)
+}
+
+// sharingForSave runs under the config file lock. Only an explicit consent
+// decision may replace the current policy. Background writers keep the policy
+// on disk, even if their copy predates a revocation or a narrower grant.
+func (c *Config) sharingForSave(path string) (SharingConfig, error) {
+	var latest Config
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) && c.sharingPath == "" {
+		return c.Sharing, nil
+	}
+	if err != nil {
+		return SharingConfig{}, fmt.Errorf("read current sharing policy: %w", err)
+	}
+	if err := yaml.Unmarshal(data, &latest); err != nil {
+		return SharingConfig{}, fmt.Errorf("cannot verify current sharing policy, check the configuration file")
+	}
+	if c.ServiceRef != latest.ServiceRef {
+		return SharingConfig{}, fmt.Errorf("service credentials changed, reload before saving")
+	}
+	latest.ApplyVendorPreset()
+	latest.applyDefaults()
+	if c.sharingScope != "" && (c.sharingScope != latest.SharingFingerprint("ai") || c.MCPApprovalCommand != latest.MCPApprovalCommand) {
+		return SharingConfig{}, fmt.Errorf("accounts or recipients changed in another session, reload before saving")
+	}
+	if c.Sharing != c.sharingBase {
+		if latest.Sharing != c.sharingBase {
+			return SharingConfig{}, fmt.Errorf("sharing settings changed in another session, reload before saving")
+		}
+		return c.Sharing, nil
+	}
+	// An obsolete fingerprint must not become valid again when an address or
+	// account changes back. Invalidate only the affected permissions.
+	policy := latest.Sharing
+	if !latest.sharingAllowed("ai") || policy.AI != c.SharingFingerprint("ai") {
+		policy.AI, policy.Background = "", ""
+	}
+	if !latest.sharingAllowed("background") || policy.Background != c.SharingFingerprint("background") {
+		policy.Background = ""
+	}
+	if !latest.sharingAllowed("mcp") || policy.MCP != c.SharingFingerprint("mcp") {
+		policy.MCP = ""
+	}
+	if policy.MCP == "" || !latest.sharingAllowed("mcp_write") || policy.MCPWrite != c.SharingFingerprint("mcp_write") {
+		policy.MCPWrite = ""
+	}
+	return policy, nil
 }
 
 // CheckSharing also observes revocation from another Herald process. The loaded
@@ -129,4 +245,44 @@ func (c *Config) CheckSharing(kind string) error {
 		}
 	}
 	return nil
+}
+
+// SharingAccounts describes the combined scope used by cross-folder retrieval.
+// Clients must not silently narrow the displayed set to the focused account.
+func (c *Config) SharingAccounts() string {
+	var accounts []string
+	for _, s := range c.sharingSources() {
+		label := valueOr(sourceAddress(s), valueOr(s.AccountID, s.ID))
+		accounts = append(accounts, strings.Map(func(r rune) rune {
+			if r < 32 || r == 127 {
+				return -1
+			}
+			return r
+		}, label)+" ("+s.Kind+")")
+	}
+	if len(accounts) == 0 {
+		return "all configured accounts"
+	}
+	return strings.Join(accounts, ", ")
+}
+
+// AgentDestination resolves the endpoint used by both consent and credential storage.
+func (c *Config) AgentDestination() (string, string) {
+	agentProvider := strings.ToLower(valueOr(c.AI.Agent.Provider, strings.ToLower(valueOr(c.AI.Provider, "ollama"))))
+	agentURL := strings.TrimSpace(c.AI.Agent.BaseURL)
+	if agentURL == "" {
+		switch agentProvider {
+		case "openai":
+			agentURL = valueOr(c.OpenAI.BaseURL, aipolicy.OpenAI)
+		case "anthropic", "claude":
+			agentURL = aipolicy.Anthropic
+		case "kimi":
+			agentURL = aipolicy.Kimi
+		case "fireworks":
+			agentURL = aipolicy.Fireworks
+		default:
+			agentURL = valueOr(c.Ollama.Host, aipolicy.Ollama)
+		}
+	}
+	return agentProvider, agentURL
 }

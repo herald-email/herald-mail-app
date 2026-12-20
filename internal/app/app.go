@@ -27,6 +27,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/notifications"
 	"github.com/herald-email/herald-mail-app/internal/printing"
+	"github.com/herald-email/herald-mail-app/internal/rules"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
 )
 
@@ -442,9 +443,11 @@ type AttachmentAddedMsg struct {
 
 // UnsubscribeResultMsg carries the result of an unsubscribe attempt
 type UnsubscribeResultMsg struct {
-	Method string // "one-click", "browser-opened", "url-copied", "mailto-copied"
-	URL    string
-	Err    error
+	sender         string
+	accountContext context.Context
+	Method         string // "one-click", "browser-opened", "url-copied", "mailto-copied"
+	URL            string
+	Err            error
 }
 
 // RuleResultMsg carries the result of processing a single email through the rule engine
@@ -749,6 +752,7 @@ type Model struct {
 	deletionResultCh  chan models.DeletionResult
 
 	// Rule engine channels
+	ruleLane        *rules.AutomationLane
 	ruleRequestCh   chan models.AutomationEvent
 	ruleResultCh    chan models.RuleResult
 	rulesFiredCount int // total rules fired across session
@@ -911,6 +915,8 @@ type Model struct {
 	pendingArchive       bool // true = archive, false = delete
 
 	// Unsubscribe confirmation
+	unsubscribeCtx           context.Context
+	stopUnsubscribe          context.CancelFunc
 	pendingUnsubscribe       bool
 	pendingUnsubscribeDesc   string
 	pendingUnsubscribeAction func() tea.Cmd
@@ -1284,7 +1290,8 @@ func New(b backend.Backend, mailer *appsmtp.Client, fromAddress string, classifi
 	go m.deletionWorker(deletionRequestCh, deletionResultCh)
 
 	// Start rule engine worker goroutine
-	go m.ruleWorker()
+	m.ruleLane = rules.NewAutomationLane(m.newRuleEngine())
+	go m.ruleWorker(m.ruleLane)
 
 	return m
 }
@@ -1401,6 +1408,7 @@ func aiEmbeddingConfigChanged(previous, next *config.Config) bool {
 }
 
 func (m *Model) syncBackendAIClient(classifier ai.AIClient) {
+	m.refreshRuleEngine()
 	type aiClientSetter interface {
 		SetAIClient(ai.AIClient)
 	}
@@ -1425,7 +1433,7 @@ func (m *Model) refreshAIClientForConfig(previous, next *config.Config) error {
 		m.syncBackendAIClient(classifier)
 		return nil
 	}
-	if m.classifier != nil && next != nil {
+	if m.classifier != nil && next != nil && aiEmbeddingConfigChanged(previous, next) {
 		m.classifier.SetEmbeddingModel(next.EffectiveEmbeddingModel())
 		m.syncBackendAIClient(m.classifier)
 	}
@@ -1640,6 +1648,16 @@ func (m *Model) finishOllamaModelValidation(msg OllamaModelValidationMsg) tea.Cm
 
 func (m *Model) applyValidatedAccountConfig(msg SettingsSavedMsg) tea.Cmd {
 	cfg := msg.Config
+	if m.accountValidation == nil {
+		m.accountValidation = &accountValidationState{}
+	}
+	if msg.RemovedAccountID == "" {
+		msg.RemovedSourceIDs = removedCalendarSources(m.cfg, cfg)
+	}
+	disconnect := msg.RemovedAccountID != "" || len(msg.RemovedSourceIDs) > 0
+	if disconnect && m.disconnectBlocked() {
+		return m.settingsPanel.Init()
+	}
 	if cfg == nil {
 		m.accountValidation.Message = "Account validation finished without a config. Settings were not saved."
 		m.statusMessage = "Account settings were not saved."
@@ -1652,6 +1670,13 @@ func (m *Model) applyValidatedAccountConfig(msg SettingsSavedMsg) tea.Cmd {
 		logger.Error("Validated account backend replacement failed: %v", err)
 		return nil
 	}
+	if aware, ok := nextBackend.(backend.AccountAwareBackend); ok && msg.ValidationSourceID != "" {
+		if err := aware.SwitchAccount(msg.ValidationSourceID); err != nil {
+			_ = nextBackend.Close()
+			m.accountValidation.Message = "Could not reopen the signed-in account: " + err.Error()
+			return nil
+		}
+	}
 	if m.configPath != "" {
 		if err := cfg.Save(m.configPath); err != nil {
 			_ = nextBackend.Close()
@@ -1663,27 +1688,43 @@ func (m *Model) applyValidatedAccountConfig(msg SettingsSavedMsg) tea.Cmd {
 	}
 
 	oldBackend := m.backend
-	cachePurgeMessage := ""
-	if msg.RemovedAccountID != "" {
-		if err := purgeAccountCacheFromBackend(oldBackend, msg.RemovedAccountID, msg.RemovedSourceIDs); err != nil {
-			cachePurgeMessage = fmt.Sprintf(" Local cache purge failed: %v.", err)
+	savedMessage := "Account settings validated and saved."
+	if disconnect {
+		savedMessage = "Account disconnected."
+		if msg.RemovedAccountID == "" {
+			savedMessage = "Calendar disconnected."
+		}
+		m.clearDisconnectedState()
+		if m.cleanupScheduler != nil {
+			m.cleanupScheduler.Stop()
+		}
+		if oldBackend != nil && oldBackend != nextBackend {
+			if err := oldBackend.Close(); err != nil {
+				savedMessage += " Previous provider reported a shutdown error."
+			}
+		}
+		if m.cleanupScheduler != nil {
+			m.cleanupScheduler.Wait()
+			m.cleanupScheduler = nil
+		}
+		if err := backend.PurgeDisconnectedCaches(m.cfg, m.configPath, msg.RemovedAccountID, msg.RemovedSourceIDs); err != nil {
+			savedMessage += " Local cache cleanup incomplete. Close other Herald sessions and review local data."
 			logger.Error("Account cache purge failed after account removal: %v", err)
 		}
 	}
-	if aware, ok := nextBackend.(backend.AccountAwareBackend); ok && msg.ValidationSourceID != "" {
-		if err := aware.SwitchAccount(msg.ValidationSourceID); err != nil {
-			_ = nextBackend.Close()
-			m.accountValidation.Message = "Could not reopen the signed-in account: " + err.Error()
-			return nil
-		}
-	}
 	m.backend = nextBackend
+	if local, ok := nextBackend.(*backend.LocalBackend); ok && disconnect && cfg.Cleanup.ScheduleHours > 0 {
+		engine := cleanup.NewEngineWithDryRun(local.Cache(), local, logger.New(), m.dryRun)
+		m.cleanupScheduler = cleanup.NewScheduler(engine, cfg.Cleanup.ScheduleHours)
+		m.cleanupScheduler.Start(context.Background())
+	}
+	m.refreshRuleEngine()
 	m.multiPollingListening = false
 	m.accountStatusGenerations = nil
 	m.progressCh = nextBackend.Progress()
 	m.syncEventsCh = nextBackend.SyncEvents()
 	m.syncAccountIdentityFromBackend()
-	if oldBackend != nil && oldBackend != nextBackend {
+	if !disconnect && oldBackend != nil && oldBackend != nextBackend {
 		go func() {
 			if err := oldBackend.Close(); err != nil {
 				logger.Warn("Failed to close previous backend after account switch: %v", err)
@@ -1691,21 +1732,25 @@ func (m *Model) applyValidatedAccountConfig(msg SettingsSavedMsg) tea.Cmd {
 		}()
 	}
 
+	previous := m.cfg
 	m.SetConfig(cfg)
+	if err := m.refreshAIClientForConfig(previous, cfg); err != nil {
+		savedMessage += " AI reload failed."
+	}
 	m.mailer = appsmtp.New(cfg)
 	m.fromAddress = accountEmailAddress(cfg)
 	m.resetMailboxStateForAccountSwitch()
 	m.refreshCalendarAvailability()
 	m.accountValidation = nil
-	m.statusMessage = "Account settings validated and saved. Reconnecting..." + cachePurgeMessage
+	m.statusMessage = savedMessage + " Reconnecting..."
 
 	var cmds []tea.Cmd
 	if msg.ReturnToMenu {
 		m.showSettings = true
-		m.settingsPanel = m.newSettingsPanel("", strings.TrimSpace("Account settings validated and saved."+cachePurgeMessage))
+		m.settingsPanel = m.newSettingsPanel("", savedMessage)
 		cmds = append(cmds, m.settingsPanel.Init())
 	}
-	cmds = append(cmds, m.startLoading(), m.listenForSyncEvents(), m.tickSpinner())
+	cmds = append(cmds, m.retryGoogleCleanup(true), m.startLoading(), m.listenForSyncEvents(), m.tickSpinner())
 	return tea.Batch(cmds...)
 }
 
@@ -1948,6 +1993,7 @@ func (m *Model) Init() tea.Cmd {
 			transientStatusTick(),
 			m.calendarClockTick(),
 			startupAIWarning,
+			m.retryGoogleCleanup(false),
 		)
 	}
 	return tea.Batch(
@@ -1962,10 +2008,28 @@ func (m *Model) Init() tea.Cmd {
 		transientStatusTick(),
 		m.calendarClockTick(),
 		startupAIWarning,
+		m.retryGoogleCleanup(false),
 	)
 }
 
 func (m *Model) applySettingsSaved(msg SettingsSavedMsg) tea.Cmd {
+	if msg.RemovedAccountID != "" || len(removedCalendarSources(m.cfg, msg.Config)) > 0 {
+		return m.applyValidatedAccountConfig(msg)
+	}
+	// Persist before exposing the new policy to clients or replacing workers.
+	if m.configPath != "" {
+		if err := msg.Config.Save(m.configPath); err != nil {
+			m.statusMessage = fmt.Sprintf("Settings not saved: %v", err)
+			if msg.ReturnToMenu {
+				m.showSettings = true
+				m.settingsPanel = m.newSettingsPanel("", m.statusMessage)
+				return m.settingsPanel.Init()
+			}
+			m.showSettings = false
+			m.settingsPanel = nil
+			return nil
+		}
+	}
 	previousCfg := m.cfg
 	previousEmbeddingIdentity := ""
 	previousCachePolicy := config.CacheStoragePolicyNoAttachments
@@ -2006,25 +2070,6 @@ func (m *Model) applySettingsSaved(msg SettingsSavedMsg) tea.Cmd {
 		} else {
 			m.statusMessage = "AI settings applied. This backend does not support resetting cached embeddings."
 		}
-	}
-	if m.configPath != "" {
-		if err := m.cfg.Save(m.configPath); err != nil {
-			m.statusMessage = fmt.Sprintf("Settings saved (config write failed: %v)", err)
-		}
-	}
-	// Consent checks also read the saved file; install the agent after persisting grants.
-	// Keep the save/cache result visible when AI is intentionally left off.
-	savedStatus := m.statusMessage
-	m.applyChatAgentConfig(m.cfg)
-	m.statusMessage = savedStatus
-	if msg.RemovedAccountID != "" {
-		if err := purgeAccountCacheFromBackend(m.backend, msg.RemovedAccountID, msg.RemovedSourceIDs); err != nil {
-			m.statusMessage = fmt.Sprintf("Settings saved, but local account cache purge failed: %v", err)
-			logger.Error("Account cache purge failed after settings save: %v", err)
-		} else {
-			m.statusMessage = "Account disconnected and local cache removed."
-		}
-		m.refreshCalendarAvailability()
 	}
 	if previousCachePolicy != nextCachePolicy && !msg.ReclaimOfflineCacheStorage {
 		type cacheStoragePolicyApplier interface {
@@ -2071,21 +2116,6 @@ func (m *Model) applySettingsSaved(msg SettingsSavedMsg) tea.Cmd {
 		return tea.Batch(settingsCmds...)
 	}
 	return nil
-}
-
-type accountCachePurger interface {
-	PurgeAccountCache(models.AccountID, []models.SourceID) error
-}
-
-func purgeAccountCacheFromBackend(b backend.Backend, accountID models.AccountID, sourceIDs []models.SourceID) error {
-	if b == nil || accountID == "" {
-		return nil
-	}
-	purger, ok := b.(accountCachePurger)
-	if !ok {
-		return fmt.Errorf("active backend does not expose account cache purge")
-	}
-	return purger.PurgeAccountCache(accountID, sourceIDs)
 }
 
 // update handles app events; Update also schedules background image styling.
@@ -2205,6 +2235,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			warning := msg.Result
 			m.aiModelWarning = &warning
 			m.classifier = nil
+			m.syncBackendAIClient(nil)
 			m.statusMessage = "AI unavailable. Open Settings > AI for repair commands."
 			logger.Warn("Startup Ollama model check failed: %v", err)
 		} else {
@@ -2214,6 +2245,16 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case SettingsIdentitiesSavedMsg:
 		return m, m.saveSettingsIdentities(msg)
+
+	case googleCleanupMsg:
+		if msg.err != nil {
+			const warning = "Google cleanup pending. Herald will retry at startup. Check access in your Google Account."
+			m.statusMessage = warning
+			if m.settingsPanel != nil {
+				m.settingsPanel.panelStatus = warning
+			}
+		}
+		return m, nil
 
 	case SettingsSavedMsg:
 		if msg.ValidateAccount {
@@ -3143,6 +3184,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case UnsubscribeResultMsg:
+		if msg.accountContext != nil && msg.accountContext.Err() != nil {
+			return m, nil
+		}
 		if msg.Err != nil {
 			m.composeStatus = fmt.Sprintf("Unsubscribe failed: %v", msg.Err)
 		} else {
@@ -3157,13 +3201,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.composeStatus = fmt.Sprintf("Unsubscribe address copied to clipboard: %s", msg.URL)
 			}
 			// Persist the unsubscribe record so future arrivals from this sender can be flagged.
-			if m.timeline.selectedEmail != nil {
-				sender := m.timeline.selectedEmail.Sender
-				method := msg.Method
-				url := msg.URL
-				go func() {
-					_ = m.backend.RecordUnsubscribe(sender, method, url)
-				}()
+			if msg.sender != "" {
+				b := m.backend
+				return m, func() tea.Msg {
+					if msg.accountContext == nil || msg.accountContext.Err() == nil {
+						_ = b.RecordUnsubscribe(msg.sender, msg.Method, msg.URL)
+					}
+					return nil
+				}
 			}
 		}
 		return m, nil

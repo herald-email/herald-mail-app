@@ -113,14 +113,23 @@ func (m *Model) listenForDeletionResults() tea.Cmd {
 	}
 }
 
-// ruleWorker processes emails through the rule engine serially.
-func (m *Model) ruleWorker() {
-	engine := rules.NewWithNotifier(m.backend, m.backend, m.classifier, m.notifier)
+// Construct the engine on the UI goroutine. Background workers must never
+// read mutable model fields while the user is applying settings.
+func (m *Model) newRuleEngine() *rules.Engine {
+	engine := rules.NewWithNotifier(m.backend, m.backend, ai.WithPriority(m.classifier, ai.PriorityBackground), m.notifier)
 	engine.DryRun = m.dryRun
-	lane := rules.NewAutomationLane(engine)
+	return engine
+}
+
+func (m *Model) refreshRuleEngine() {
+	if m.ruleLane != nil {
+		m.ruleLane.SetEngine(m.newRuleEngine())
+	}
+}
+
+func (m *Model) ruleWorker(lane *rules.AutomationLane) {
 	defer lane.Close()
 	for event := range m.ruleRequestCh {
-		engine.SetNotifier(m.notifier)
 		result := lane.Submit(context.Background(), event)
 		go m.forwardRuleResult(result)
 	}

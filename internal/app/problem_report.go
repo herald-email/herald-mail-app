@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 	buildversion "github.com/herald-email/herald-mail-app/internal/version"
 )
 
@@ -280,6 +281,9 @@ func writeProblemReport(snapshot problemReportSnapshot) (string, error) {
 	}
 	name := fmt.Sprintf("PROBLEM_REPORT_%s.md", snapshot.GeneratedAt.Format("20060102_150405"))
 	path := filepath.Join(dir, name)
+	if err := storageguard.Check(path); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(path, []byte(formatProblemReport(snapshot)), 0o600); err != nil {
 		return "", fmt.Errorf("write report: %w", err)
 	}
@@ -381,7 +385,7 @@ func formatProblemReport(snapshot problemReportSnapshot) string {
 	b.WriteString(fmt.Sprintf("\n## Last %d events\n\n", problemReportLogLimit))
 	if len(snapshot.Logs) == 0 {
 		b.WriteString("No in-app log events were captured.\n")
-		return logger.Redact(b.String())
+		return redactReport(b.String())
 	}
 	for _, entry := range snapshot.Logs {
 		fmt.Fprintf(&b, "- %s %s %s\n",
@@ -390,7 +394,17 @@ func formatProblemReport(snapshot problemReportSnapshot) string {
 			singleLineReportValue(entry.Message),
 		)
 	}
-	return logger.Redact(b.String())
+	return redactReport(b.String())
+}
+
+// Snapshot fields and entries are already single-line values. Redact
+// separately so an opaque provider payload never hides subsequent events.
+func redactReport(report string) string {
+	lines := strings.Split(report, "\n")
+	for i, line := range lines {
+		lines[i] = logger.Redact(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func writeReportField(b *strings.Builder, name, value string) {

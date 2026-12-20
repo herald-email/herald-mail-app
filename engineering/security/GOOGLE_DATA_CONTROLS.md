@@ -12,7 +12,11 @@ For SSH/headless hosts without an available credential service, supply `HERALD_T
 
 In this mode, AES-256-GCM encrypted token files live in `<config-path>.tokens/`; back up that directory with the configuration and retain the key separately. Moving an OS-keyring configuration to another machine requires reauthorization or a deliberate migration while the original credential store remains accessible. A missing key or tampered ciphertext fails closed.
 
-Migration cannot erase old backups or filesystem snapshots of plaintext configurations. Disconnecting an account removes its configuration reference; unused secure-store records are not automatically deleted. This change protects OAuth tokens, not the SQLite mail cache or third-party AI API keys.
+Herald migrates IMAP/SMTP and CalDAV passwords, Claude and OpenAI-compatible keys and the separate agent key into protected storage. YAML retains a managed `service_ref`. The same key source protects both kinds of credentials. Keep the profile at a stable absolute path. Back up the profile, encrypted records and recovery material separately. Stop all clients before moving profiles or changing key sources. Restore the original key and profile path if unlocking fails. Reauthorize or reenter credentials in a fresh profile when moving to another key source.
+
+A saved replacement retires the old service credential bundle. `password.command` remains in YAML and runs only for authentication. Do not embed credentials in commands, URLs or headers stored in config. Check and rotate old credentials if snapshots or backups might contain readable copies. An unavailable store blocks migration. Unlinking schedules Google revocation and credential cleanup with retry. [Disconnecting an account](../../docs/src/content/docs/advanced/account-disconnect.md) describes partial removal and retained data.
+
+[Storage protection](../STORAGE_PROTECTION.md) covers SQLite, indexes, vectors, sidecar files, memory, temporary files and logs. This protection depends on the host volume. A process with access to the unlocked account can read those files.
 
 ## Affirmative sharing consent
 
@@ -20,11 +24,12 @@ Settings → AI shows the chat, embedding, and agent destinations before asking 
 
 - [x] AI permission covers private mail, contacts, calendar, attachments/images, prompts, and retained cached history sent by enabled AI features, including local providers.
 - [x] Background permission additionally enables indexing, classification, and contact enrichment. Interactive permission alone cannot authorize background embeddings, including mixed-provider configurations.
-- [x] MCP permission independently authorizes attached clients to use enabled tools, including supported mutations and access to retained cached history. Clients may forward results to their AI providers; stdio does not authenticate a particular client application.
+- [x] MCP read access covers all attached clients and the displayed profile, including retained history. Clients may forward data to their own providers. Each action also requires a separate grant and a trusted local `mcp_approval_command` decision.
+- [x] Profiles aggregate account data. A partial grant cannot authorize a combined profile. Separate accounts into distinct profiles and caches to isolate them.
 - [x] Changing account identities or recipients invalidates grants. Editing AI settings starts the choices at No; review and explicitly allow the desired permissions before saving.
 - [x] Saving No revokes future calls. Running AI and MCP clients check the saved configuration before subsequent requests; agent follow-up requests are checked too. Already dispatched requests and previously shared data cannot be recalled.
 
-Use Herald's Settings UI, locally or over SSH, to grant consent before starting a headless MCP client. Do not copy grant hashes between configurations. Demo mode uses synthetic data and remains available without grants.
+Use Settings locally or over SSH to grant consent before starting a headless client. Older grant formats require a fresh review. [MCP migration](../../docs/src/content/docs/advanced/mcp.md) explains the independent reviewer. Demo mode uses synthetic data.
 
 ## Review scope
 

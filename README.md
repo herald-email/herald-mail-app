@@ -143,7 +143,7 @@ To test terminal image rendering, run demo mode in a Kitty-protocol terminal suc
 - Real account setup needs a supported OAuth path or mail/calendar provider credentials such as IMAP/SMTP, CalDAV, or app-password details when you are ready to leave demo mode.
 - No AI runtime is required for the core app. Configure Ollama only if you want local AI features, or opt into an external provider explicitly.
 - Recommended: a modern terminal with mouse events and OSC 8 hyperlinks for clickable navigation and hardened email links. Common OSC 8-capable terminals include iTerm2, Kitty, WezTerm, GNOME Terminal and other VTE-based terminals, and Windows Terminal; see the [full OSC 8 adoption list](https://github.com/Alhadis/OSC8-Adoption/) for current compatibility. For inline image rendering, use a Kitty-protocol terminal such as Ghostty on macOS or Kitty itself; iTerm2 is also supported through its inline image protocol. Other terminals still get safe text placeholders or local `open image` links when available.
-- For source builds only: Go 1.25 or newer and a C compiler such as `clang` or `gcc` for SQLite CGO support.
+- For source builds only: Go 1.26 or newer and a C compiler such as `clang` or `gcc` for SQLite CGO support.
 
 ### macOS via Homebrew
 
@@ -211,7 +211,7 @@ Nightly artifacts expire after 14 days. Use Homebrew or beta releases for normal
 ### Install from source with Go
 
 ```bash
-# Install the primary CLI from source (Go 1.25+ required)
+# Install the primary CLI from source (Go 1.26+ required)
 go install github.com/herald-email/herald-mail-app/cmd/herald@latest
 herald --demo
 
@@ -320,6 +320,16 @@ Press `m` in Timeline or Calendar when you want terminal-native mouse text
 selection, then press `m` again to restore Herald's mouse capture.
 
 ---
+
+## Upgrading a private profile
+
+Stop older clients and back up the profile securely before upgrading. Herald checks that mailbox storage is on a protected volume. [Storage protection](engineering/STORAGE_PROTECTION.md) covers moving the cache and checking the new volume.
+
+On first load, Herald moves inline Google tokens, service passwords and AI keys into the OS credential store. Headless installations need a stable secret-manager key in `HERALD_TOKEN_STORE_KEY`. Existing password commands still run only at authentication. [Credential and sharing controls](engineering/security/GOOGLE_DATA_CONTROLS.md) covers recovery and permission changes.
+
+Open **Settings → AI** and review the accounts and destinations again. Interactive AI, background processing, MCP reads and MCP actions have separate choices. MCP actions also require an absolute path to a trusted local reviewer in `mcp_approval_command`. See the [MCP setup guide](docs/src/content/docs/advanced/mcp.md).
+
+The daemon now uses an authenticated Unix socket. Start every client with the same `-config` path. Follow the [daemon migration guide](engineering/DAEMON_AUTH.md) for HTTPS, bearer tokens or custom clients.
 
 ## MCP Setup
 

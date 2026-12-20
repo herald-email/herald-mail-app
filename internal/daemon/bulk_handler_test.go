@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -195,6 +196,7 @@ func TestHandleUnsubscribeSender(t *testing.T) {
 }
 
 func TestHandleSoftUnsubscribeSender(t *testing.T) {
+	t.Setenv("HERALD_DAEMON_ALLOW_RULE_ENABLE", "1")
 	s := newBulkTestServer(t)
 
 	body, _ := json.Marshal(map[string]string{"to_folder": "Disabled Subscriptions"})
@@ -214,5 +216,18 @@ func TestHandleSoftUnsubscribeSender(t *testing.T) {
 	}
 	if result["message"] != "Rule created" {
 		t.Errorf("expected 'Rule created', got: %q", result["message"])
+	}
+}
+
+func TestUnsubscribeCancelledRequestDoesNotDispatch(t *testing.T) {
+	s := newBulkTestServer(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/emails/msg123/unsubscribe", nil)
+	req.SetPathValue("id", "msg123")
+	rr := httptest.NewRecorder()
+	s.handleUnsubscribeSender(rr, req)
+	if rr.Code == http.StatusOK {
+		t.Fatal("cancelled action reported success")
 	}
 }

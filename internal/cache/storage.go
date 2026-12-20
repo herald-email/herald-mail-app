@@ -1,0 +1,83 @@
+package cache
+
+import (
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
+	"github.com/mattn/go-sqlite3"
+)
+
+const privateSQLiteDriver = "herald-sqlite3"
+
+func init() {
+	// PRAGMA temp_store is connection-local. Apply it to every connection
+	// database/sql opens, including pooled replacements and migrations.
+	sql.Register(privateSQLiteDriver, &sqlite3.SQLiteDriver{
+		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+			db, ok := any(conn).(driver.Execer)
+			if !ok {
+				return errors.New("SQLite driver cannot enforce temporary storage policy")
+			}
+			_, err := db.Exec("PRAGMA temp_store=MEMORY", nil)
+			return err
+		},
+	})
+}
+
+func prepareCache(path string) error {
+	if path == ":memory:" {
+		return nil
+	}
+	// The configured cache is a filesystem path. A URI or DSN can cause
+	// SQLite to open a different path from the one verified below.
+	if path == "" || strings.HasPrefix(path, "file:") || strings.ContainsAny(path, "?\x00") {
+		return errors.New("cache requires a file path without SQLite URI options")
+	}
+	if err := storageguard.Check(path); err != nil {
+		return err
+	}
+	if err := storageguard.Check(filepath.Dir(path)); err != nil {
+		return err
+	}
+	var existing []string
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		file := path + suffix
+		info, err := os.Lstat(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a regular cache file: %s", file)
+		}
+		if err := storageguard.Check(file); err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			existing = append(existing, file)
+		}
+	}
+	for _, file := range existing {
+		if err := os.Chmod(file, 0o600); err != nil {
+			return fmt.Errorf("secure cache file: %w", err)
+		}
+	}
+	// SQLite derives sidecar permissions from the database. Create the DB
+	// privately before the first schema write, regardless of process umask.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}

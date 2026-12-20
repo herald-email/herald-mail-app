@@ -153,43 +153,47 @@ func (m *Model) refreshCalendarAvailability() {
 	agenda, ok := m.backend.(backend.CalendarAgendaBackend)
 	m.calendarAvailable = ok && agenda.CalendarAgendaAvailable()
 	if !m.calendarAvailable {
-		m.setCalendarEventsForDisplay(nil)
-		m.setCalendarCollections(nil)
-		m.calendarDetail = nil
-		m.calendarView = calendarViewAgenda
-		m.calendarFocus = calendarFocusMain
-		m.calendarRailCursor = 0
-		m.calendarHiddenCollections = make(map[string]bool)
-		m.calendarDay = time.Time{}
-		m.calendarWeekStart = time.Time{}
-		m.calendarThreeDayStart = time.Time{}
-		m.calendarSearchQuery = ""
-		m.calendarSearchResults = nil
-		m.calendarSearchCursor = 0
-		m.calendarSearchLoading = false
-		m.crossSourceSearchQuery = ""
-		m.crossSourceSearchResults = nil
-		m.crossSourceSearchCursor = 0
-		m.crossSourceSearchLoading = false
-		m.calendarAgendaStart = time.Time{}
-		m.calendarAgendaEnd = time.Time{}
-		m.calendarAgendaShowPast = false
-		m.calendarDetailOpen = false
-		m.calendarLoading = false
-		m.calendarLastSuccessfulSync = time.Time{}
-		m.calendarDetailLoading = false
-		m.calendarMeetingPrepOpen = false
-		m.calendarMeetingPrepLoading = false
-		m.calendarMeetingPrep = nil
-		m.calendarTravelBufferOpen = false
-		m.calendarTravelBufferLoading = false
-		m.calendarTravelBuffer = nil
-		m.calendarAISummaryOpen = false
-		m.calendarAISummaryLoading = false
-		m.calendarAISummary = nil
-		m.calendarEdit = calendarEventEditState{}
-		m.calendarDelete = calendarEventDeleteState{}
+		m.clearCalendarData()
 	}
+}
+
+func (m *Model) clearCalendarData() {
+	m.setCalendarEventsForDisplay(nil)
+	m.setCalendarCollections(nil)
+	m.calendarDetail = nil
+	m.calendarView = calendarViewAgenda
+	m.calendarFocus = calendarFocusMain
+	m.calendarRailCursor = 0
+	m.calendarHiddenCollections = make(map[string]bool)
+	m.calendarDay = time.Time{}
+	m.calendarWeekStart = time.Time{}
+	m.calendarThreeDayStart = time.Time{}
+	m.calendarSearchQuery = ""
+	m.calendarSearchResults = nil
+	m.calendarSearchCursor = 0
+	m.calendarSearchLoading = false
+	m.crossSourceSearchQuery = ""
+	m.crossSourceSearchResults = nil
+	m.crossSourceSearchCursor = 0
+	m.crossSourceSearchLoading = false
+	m.calendarAgendaStart = time.Time{}
+	m.calendarAgendaEnd = time.Time{}
+	m.calendarAgendaShowPast = false
+	m.calendarDetailOpen = false
+	m.calendarLoading = false
+	m.calendarLastSuccessfulSync = time.Time{}
+	m.calendarDetailLoading = false
+	m.calendarMeetingPrepOpen = false
+	m.calendarMeetingPrepLoading = false
+	m.calendarMeetingPrep = nil
+	m.calendarTravelBufferOpen = false
+	m.calendarTravelBufferLoading = false
+	m.calendarTravelBuffer = nil
+	m.calendarAISummaryOpen = false
+	m.calendarAISummaryLoading = false
+	m.calendarAISummary = nil
+	m.calendarEdit = calendarEventEditState{}
+	m.calendarDelete = calendarEventDeleteState{}
 }
 
 func (m *Model) applyCalendarConfig(cfg *config.Config) {

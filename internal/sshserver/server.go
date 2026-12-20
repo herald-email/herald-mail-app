@@ -24,11 +24,13 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/app"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/config"
+	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	demodata "github.com/herald-email/herald-mail-app/internal/demo"
 	"github.com/herald-email/herald-mail-app/internal/imagefx"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/printing"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 	buildversion "github.com/herald-email/herald-mail-app/internal/version"
 )
 
@@ -38,7 +40,7 @@ func Run(commandName string, args []string) error {
 	demoMode := fs.Bool("demo", false, "Serve deterministic synthetic demo data without loading config or opening IMAP")
 	addr := fs.String("addr", ":2222", "SSH server listen address")
 	hostKey := fs.String("host-key", ".ssh/host_ed25519", "Path to SSH host private key (created if missing)")
-	daemonURL := fs.String("daemon", "", "connect to herald daemon at URL instead of opening IMAP")
+	daemonURL := fs.String("daemon", "", "use the configured daemon (auto or its exact HTTPS URL)")
 	imageStyle := fs.String("image-style", "", "Inline image style: auto, original, amber-crt, burnt-amber-crt, vault-green-crt, dark-olive-crt, gloom-crt, old-color-tv, worn-vhs, haunted-broadcast")
 	theme := fs.String("theme", "", "One-session theme override")
 	imageProtocol := fs.String("image-protocol", "auto", "Inline image protocol: auto, iterm2, kitty, links, placeholder, off")
@@ -67,7 +69,7 @@ func Run(commandName string, args []string) error {
 		}
 	}
 
-	if err := logger.Init(false, logger.WithUnsafeLogs(*unsafeLogs)); err != nil {
+	if err := logger.Init(false, logger.WithUnsafeLogs(*unsafeLogs)); err != nil && !(*demoMode && errors.Is(err, storageguard.ErrUnverified)) {
 		return fmt.Errorf("failed to init logger: %w", err)
 	}
 	defer logger.Close()
@@ -206,10 +208,15 @@ func newSessionModel(s ssh.Session, opts sshServerOptions) (tea.Model, []tea.Pro
 	if opts.DemoMode {
 		b = backend.NewDemoBackend()
 	} else if opts.DaemonURL != "" {
-		rb, err := backend.NewRemote(opts.DaemonURL)
+		endpoint, err := daemonapi.Resolve(opts.Config, opts.ResolvedConfig)
+		if err != nil || (opts.DaemonURL != "auto" && strings.TrimSuffix(opts.DaemonURL, "/") != endpoint.BaseURL()) {
+			fmt.Fprintln(s, "Use -daemon auto or the configured daemon URL.")
+			return nil, nil
+		}
+		rb, err := backend.NewRemote(endpoint)
 		if err != nil {
-			log.Printf("ssh: failed to connect to daemon at %s: %v", opts.DaemonURL, err)
-			fmt.Fprintf(s, "Failed to connect to daemon: %v\n", err)
+			log.Printf("ssh: failed to connect to configured daemon: %v", err)
+			fmt.Fprintln(s, "Failed to connect to the configured daemon.")
 			return nil, nil
 		}
 		b = rb

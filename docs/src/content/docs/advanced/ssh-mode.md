@@ -36,7 +36,7 @@ Use the daemon backend instead of opening IMAP per SSH session:
 
 ```sh
 herald serve -config ~/.herald/conf.yaml
-herald ssh -config ~/.herald/conf.yaml -daemon http://127.0.0.1:7272
+herald ssh -config ~/.herald/conf.yaml -daemon auto
 ```
 
 <!-- HERALD_SCREENSHOT id="ssh-mode-session" page="ssh-mode" alt="Herald TUI inside SSH session" state="local SSH, 120x40 client terminal" desc="Shows the full Herald TUI rendered through an SSH client with normal tab bar, panels, status bar, and key hints." capture="terminal; build herald; run ./bin/herald ssh; connect with ssh -p 2222 localhost" deferred="true" reason="requires local SSH server session" -->

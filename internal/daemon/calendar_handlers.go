@@ -53,6 +53,10 @@ func (s *Server) handleCreateCalendarEvent(w http.ResponseWriter, r *http.Reques
 	}
 	req.mergeScopeQuery(r)
 	ref := req.eventRef("")
+	if s.profile != nil && !s.profile.allowsCalendar(ref) {
+		forbidScope(w)
+		return
+	}
 	if strings.TrimSpace(ref.CalendarID) == "" {
 		writeError(w, http.StatusBadRequest, "calendar_id is required")
 		return
@@ -93,6 +97,10 @@ func (s *Server) handleUpdateCalendarEvent(w http.ResponseWriter, r *http.Reques
 	}
 	req.mergeScopeQuery(r)
 	ref := req.eventRef(r.PathValue("id"))
+	if s.profile != nil && !s.profile.allowsCalendar(ref) {
+		forbidScope(w)
+		return
+	}
 	if !calendarEventRefUsable(ref) {
 		writeError(w, http.StatusBadRequest, "local_id or calendar_id plus event_id is required")
 		return
@@ -143,6 +151,10 @@ func (s *Server) handleDeleteCalendarEvent(w http.ResponseWriter, r *http.Reques
 		LocalID:    r.URL.Query().Get("local_id"),
 	}
 	ref := req.eventRef(r.PathValue("id"))
+	if s.profile != nil && !s.profile.allowsCalendar(ref) {
+		forbidScope(w)
+		return
+	}
 	if !calendarEventRefUsable(ref) {
 		writeError(w, http.StatusBadRequest, "local_id or calendar_id plus event_id is required")
 		return

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/herald-email/herald-mail-app/internal/unsubscribe"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,12 +25,14 @@ type virtualLabDaemon struct {
 	alice           *testmail.Account
 	bob             *testmail.Account
 	server          *Server
-	httpServer      *httptest.Server
+	client          *http.Client
+	baseURL         string
 	originalID      string
 	originalSubject string
 }
 
 func TestVirtualLabDaemonUnsubscribeAndSoftUnsubscribe(t *testing.T) {
+	t.Setenv("HERALD_DAEMON_ALLOW_RULE_ENABLE", "1")
 	h := startVirtualLabDaemon(t)
 
 	var posts atomic.Int32
@@ -46,9 +49,9 @@ func TestVirtualLabDaemonUnsubscribeAndSoftUnsubscribe(t *testing.T) {
 	}))
 	defer unsubServer.Close()
 
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = unsubServer.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	oldSender := unsubscribe.Default
+	unsubscribe.Default = unsubscribe.NewSender(unsubServer.Client().Transport)
+	t.Cleanup(func() { unsubscribe.Default = oldSender })
 
 	oneClickID := h.appendAliceInboxAndSync(t, rawVirtualLabUnsubscribeMessage(
 		"digest@herald.test",
@@ -179,11 +182,8 @@ func startVirtualLabDaemon(t *testing.T) *virtualLabDaemon {
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)
 	}
-	mux := http.NewServeMux()
-	server.registerRoutes(mux)
-	httpServer := httptest.NewServer(mux)
+	endpoint, client := serveAuthenticatedTestDaemon(t, server)
 	t.Cleanup(func() {
-		httpServer.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		_ = server.Shutdown(ctx)
@@ -194,7 +194,8 @@ func startVirtualLabDaemon(t *testing.T) *virtualLabDaemon {
 		alice:           alice,
 		bob:             bob,
 		server:          server,
-		httpServer:      httpServer,
+		client:          client,
+		baseURL:         endpoint.BaseURL(),
 		originalID:      originalID,
 		originalSubject: originalSubject,
 	}
@@ -242,7 +243,7 @@ func (h *virtualLabDaemon) postJSON(t *testing.T, path string, payload any, want
 			t.Fatalf("encode request: %v", err)
 		}
 	}
-	resp, err := http.Post(h.httpServer.URL+path, "application/json", &body)
+	resp, err := h.client.Post(h.baseURL+path, "application/json", &body)
 	if err != nil {
 		t.Fatalf("POST %s: %v", path, err)
 	}
@@ -257,7 +258,7 @@ func (h *virtualLabDaemon) postJSON(t *testing.T, path string, payload any, want
 
 func (h *virtualLabDaemon) get(t *testing.T, path string, wantStatus int) []byte {
 	t.Helper()
-	resp, err := http.Get(h.httpServer.URL + path)
+	resp, err := h.client.Get(h.baseURL + path)
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}
@@ -293,4 +294,30 @@ func assertSoftUnsubscribeRule(t *testing.T, store interface {
 		}
 	}
 	t.Fatalf("missing soft-unsubscribe rule sender=%q folder=%q in %#v", sender, folder, rules)
+}
+
+func TestVirtualLabDaemonUnsubscribeRejections(t *testing.T) {
+	h := startVirtualLabDaemon(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "/ok", 307)
+		case "/ok":
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	old := unsubscribe.Default
+	unsubscribe.Default = unsubscribe.NewSender(srv.Client().Transport)
+	defer func() { unsubscribe.Default = old }()
+	for _, path := range []string{"redirect", "rejected"} {
+		sender := path + "@herald.test"
+		id := h.appendAliceInboxAndSync(t, rawVirtualLabUnsubscribeMessage(sender, h.alice.Address, "Synthetic "+path, "<"+sender+">", "<"+srv.URL+"/"+path+">", "List-Unsubscribe=One-Click"))
+		h.postJSON(t, "/v1/emails/"+url.PathEscape(id)+"/unsubscribe", nil, http.StatusInternalServerError)
+		if ok, err := h.server.cache.IsUnsubscribedSender(sender); err != nil || ok {
+			t.Fatal("unsuccessful action stored as success")
+		}
+	}
 }

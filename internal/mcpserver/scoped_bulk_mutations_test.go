@@ -12,7 +12,7 @@ func TestMCPBulkDeleteForwardsScopedLocalIDs(t *testing.T) {
 		MessageIDs []string `json:"message_ids"`
 		LocalIDs   []string `json:"local_ids"`
 	}
-	withTestDaemonURL(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	daemon := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/status" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -27,7 +27,7 @@ func TestMCPBulkDeleteForwardsScopedLocalIDs(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"Deleted 1 emails"}`))
 	}))
 
-	s := newConsentedTestMCPServer(newScopedMutationTestMCP(t), nil)
+	s := newConsentedTestMCPWithDaemon(newScopedMutationTestMCP(t), nil, daemon)
 	got := callVirtualLabTool(t, s, 1, "bulk_delete", map[string]any{
 		"message_ids": `["same-message"]`,
 		"local_ids":   `["mail:work-mail:work:INBOX:same-message"]`,
@@ -43,7 +43,7 @@ func TestMCPBulkDeleteForwardsScopedLocalIDs(t *testing.T) {
 
 func TestMCPThreadAndSenderMutationsForwardSourceScope(t *testing.T) {
 	var seen []map[string]any
-	withTestDaemonURL(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	daemon := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/status" {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -58,7 +58,7 @@ func TestMCPThreadAndSenderMutationsForwardSourceScope(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"ok"}`))
 	}))
 
-	s := newConsentedTestMCPServer(newScopedMutationTestMCP(t), nil)
+	s := newConsentedTestMCPWithDaemon(newScopedMutationTestMCP(t), nil, daemon)
 	archiveThread := callVirtualLabTool(t, s, 2, "archive_thread", map[string]any{
 		"folder":     "INBOX",
 		"subject":    "Roadmap",

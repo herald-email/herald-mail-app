@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 var (
@@ -289,7 +291,11 @@ func (s *FileStore) ReadObsidianSyncState(ctx context.Context) (ObsidianSyncStat
 	if s == nil {
 		return ObsidianSyncState{}, fmt.Errorf("memory store is nil")
 	}
-	data, err := os.ReadFile(filepath.Join(s.root, obsidianSyncStateRelPath))
+	path := filepath.Join(s.root, obsidianSyncStateRelPath)
+	if err := storageguard.Check(path); err != nil {
+		return ObsidianSyncState{}, err
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return ObsidianSyncState{}, err
 	}
@@ -313,6 +319,9 @@ func (s *FileStore) writeObsidianSyncState(ctx context.Context, state ObsidianSy
 	}
 	data = append(data, '\n')
 	path := filepath.Join(s.root, obsidianSyncStateRelPath)
+	if err := storageguard.Check(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -682,6 +691,9 @@ func obsidianSafeNotePath(vaultRoot, notePath string) (string, error) {
 	}
 	if noteAbs != rootAbs && !strings.HasPrefix(noteAbs, rootAbs+string(os.PathSeparator)) {
 		return "", fmt.Errorf("Obsidian note path escapes vault: %q", notePath)
+	}
+	if err := storageguard.Check(noteAbs); err != nil {
+		return "", err
 	}
 	return noteAbs, nil
 }

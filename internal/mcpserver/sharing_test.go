@@ -1,18 +1,24 @@
 package mcpserver
 
 import (
+	"context"
 	"github.com/herald-email/herald-mail-app/internal/ai"
 	"github.com/herald-email/herald-mail-app/internal/cache"
 	"github.com/herald-email/herald-mail-app/internal/config"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"strings"
 	"testing"
 )
 
 func newConsentedTestMCPServer(c *cache.Cache, classifier ai.AIClient) *server.MCPServer {
+	return newConsentedTestMCPWithDaemon(c, classifier, nil)
+}
+
+func newConsentedTestMCPWithDaemon(c *cache.Cache, classifier ai.AIClient, daemon *daemonConnection) *server.MCPServer {
 	cfg := &config.Config{}
-	cfg.GrantSharing(false, false, true)
-	return newMCPServerWithConfig(c, classifier, cfg)
+	cfg.GrantSharingPermissions(false, false, true, true)
+	return newMCPServerWithReview(c, classifier, cfg, daemon, func(context.Context, *config.Config, mcp.CallToolRequest) bool { return true })
 }
 func TestMCPConsentBlocksPrivateDataAndRevokes(t *testing.T) {
 	c := newScopedMutationTestMCP(t)

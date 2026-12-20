@@ -1178,6 +1178,9 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 - Herald blocks deletion of the last configured mail source.
 - At `50x15`, the standard minimum-size guard appears and resizing larger restores the same Accounts state cleanly.
 
+- [x] With two synthetic mail accounts sharing a contact, disconnect one and reopen the cache. Verify its topics and vectors are gone and the other account's messages and contact survive.
+- [x] With a stub Google provider, remove Calendar while keeping Gmail, then disconnect the final linked service offline. Verify no shared grant was revoked, no removed source continues polling, and restart retries pending revocation unless the identity has reconnected.
+
 ### TC-18D — Gollem-only chat-agent runtime
 
 **Lane:** A, C
@@ -3108,3 +3111,14 @@ Returning from a settings category or account must keep form bindings on the act
 - [x] Cancel account editing, choose a different account or Add account, and open the highlighted entry.
 - [x] Confirm saved preferences survive cancellation and subsequent saves use the currently edited values.
 - [x] Verify at 220×50 and 80×24, through the 50×15 guard and recovery, with TUI/SSH/MCP checks.
+
+## TC-SEC-133 — Sharing, profile changes and client access
+
+Use two sessions and a synthetic profile. Confirm that access stays within the reviewed account set through restart, token refresh and background work.
+
+- [ ] At 220×50 and 80×24 review all account labels, AI destinations and separate background, MCP read and action prompts. Check the minimum-size guard at 50×15.
+- [ ] Grant interactive AI and MCP reads. Verify an ordinary read succeeds while background work and send, delete and file writes remain blocked.
+- [ ] Revoke in one session while the other saves unrelated settings. Reload both, retry a follow-up and check that revocation survives. A stale consent form must ask for reload.
+- [ ] Add a second account or change the provider URL. Verify earlier approvals no longer cover the new scope. Remove one service and verify the retained account still works.
+- [ ] Enable MCP actions with a private synthetic reviewer. Check denial, one successful approved operation and revocation while waiting.
+- [ ] Use the same profile for the daemon, SSH and MCP. Confirm unauthenticated status, events and writes fail and approved clients work over the private socket.

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	htmlstd "html"
+	"net"
 	"net/smtp"
 	"strings"
 	"time"
@@ -57,15 +58,12 @@ func (c *Client) SendPreserved(req PreservedMessageRequest) error {
 	if err != nil {
 		return err
 	}
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	return c.sendRawMessage(addr, host, fromEnvelope, rcpts.AllEnvelope, rawMsg)
 }
 
 func (c *Client) sendRawMessage(addr, host, from string, rcpts []string, rawMsg string) error {
-	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true,
-		ServerName:         host,
-	}
+	tlsCfg := c.tlsConfig(host)
 	conn, err := tls.Dial("tcp", addr, tlsCfg)
 	if err != nil {
 		return c.sendPlain(addr, from, rcpts, rawMsg)

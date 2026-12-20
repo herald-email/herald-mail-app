@@ -30,7 +30,7 @@ func (m *Model) startClassification() tea.Cmd {
 			}
 			cat, err := classifier.Classify(email.Sender, email.Subject)
 			if err != nil {
-				logger.Warn("Classification failed for %s: %v", id, err)
+				logger.Warn("Classification failed: %v", err)
 				continue
 			}
 			ref := email.MessageRef()

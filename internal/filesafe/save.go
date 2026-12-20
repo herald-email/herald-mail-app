@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 // ExistingFileError reports a refused write and the next available path.
@@ -80,7 +82,10 @@ func WriteFileExclusive(path string, data []byte, perm fs.FileMode) error {
 		return &ExistingFileError{Path: path, SuggestedPath: suggested}
 	}
 
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err := storageguard.Check(path); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o600)
 	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			suggested, suggestErr := NextAvailablePath(path)

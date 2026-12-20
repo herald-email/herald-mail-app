@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 )
 
 func claudeOKResponse(text string) claudeResponse {
@@ -17,6 +19,7 @@ func claudeOKResponse(text string) claudeResponse {
 func newTestClaudeClient(srvURL string) *ClaudeClient {
 	c := NewClaudeClient("test-key", "")
 	c.baseURL = srvURL
+	c.client = aipolicy.NewClient(srvURL, c.client.Timeout, nil)
 	return c
 }
 

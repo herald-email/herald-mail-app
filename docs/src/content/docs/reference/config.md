@@ -136,11 +136,15 @@ credentials:
 | `semantic.model` | Embedding model name. Defaults to Ollama embedding model. When Ollama is selected, setup validates this effective embedding model and shows `ollama pull <model>` when it is missing. |
 | `semantic.batch_size` | Embedding batch size. Default `20`. |
 | `semantic.min_score` | Minimum semantic result score. Default `0.30`. |
-| `gmail.access_token` | Gmail OAuth access token. |
-| `gmail.refresh_token` | Gmail OAuth refresh token. Treat as credential. |
+| `gmail.access_token` | Legacy access token migrated to protected storage on load. |
+| `gmail.refresh_token` | Legacy refresh token migrated with the access token. |
 | `gmail.token_expiry` | OAuth access-token expiry in RFC3339 format. |
 | `gmail.email` | OAuth Gmail account email. |
-| `daemon.port` | Local daemon port. Default `7272`. |
+| `service_ref` | Managed reference to service passwords and AI keys. Leave this value under Herald's control. |
+| `mcp_approval_command` | Absolute path of a trusted local tool that reviews MCP actions. |
+| `daemon.socket_path` | Optional override for the private Unix socket. |
+| `daemon.tcp` | Defaults to false. Enabling HTTPS requires `token_file`, `tls_cert` and `tls_key` under `daemon`. |
+| `daemon.port` | Port for explicit HTTPS mode only. Default `7272`. |
 | `daemon.bind` | Local daemon bind address. Default `127.0.0.1`. |
 | `daemon.pid_file` | Daemon pidfile path. |
 | `daemon.log_file` | Daemon log path. |

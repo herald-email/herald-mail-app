@@ -271,21 +271,22 @@ func (m *Model) applyContactSearch() {
 
 // runSingleContactEnrichment enriches one specific contact by email address.
 func (m *Model) runSingleContactEnrichment(contact models.ContactData) tea.Cmd {
+	mailbox, classifier := m.backend, m.classifier
 	return func() tea.Msg {
-		if m.classifier == nil {
+		if classifier == nil {
 			return ContactEnrichedMsg{Count: 0}
 		}
-		subjects, err := m.backend.GetRecentSubjectsByContact(contact.Email, 10)
+		subjects, err := mailbox.GetRecentSubjectsByContact(contact.Email, 10)
 		if err != nil {
 			logger.Warn("runSingleContactEnrichment: GetRecentSubjectsByContact %s: %v", contact.Email, err)
 			return ContactEnrichedMsg{Count: 0}
 		}
-		company, topics, err := ai.WithTaskKind(m.classifier, ai.TaskKindContactEnrich).EnrichContact(contact.Email, subjects)
+		company, topics, err := ai.WithTaskKind(classifier, ai.TaskKindContactEnrich).EnrichContact(contact.Email, subjects)
 		if err != nil {
 			logger.Warn("runSingleContactEnrichment: EnrichContact %s: %v", contact.Email, err)
 			return ContactEnrichedMsg{Count: 0}
 		}
-		if err := m.backend.UpdateContactEnrichment(contact.Email, company, topics); err != nil {
+		if err := mailbox.UpdateContactEnrichment(contact.Email, company, topics); err != nil {
 			logger.Warn("runSingleContactEnrichment: UpdateContactEnrichment %s: %v", contact.Email, err)
 			return ContactEnrichedMsg{Count: 0}
 		}

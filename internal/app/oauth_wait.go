@@ -92,11 +92,11 @@ func NewOAuthWaitModel(email string, cfg *config.Config, configPath string) (*OA
 }
 
 func NewOAuthWaitModelWithOptions(email string, cfg *config.Config, configPath string, opts OAuthWaitOptions) (*OAuthWaitModel, error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var sources []config.SourceConfig
-	if cfg != nil {
-		sources = cfg.NormalizedSources()
+	sources, err := targetGoogleSources(cfg, email, opts.SourceIDs)
+	if err != nil {
+		return nil, err
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	authURL, codeCh, err := oauth.StartFlowForSources(ctx, email, sources)
 	if err != nil {
 		cancel()
@@ -298,9 +298,33 @@ func expectedGoogleOAuthEmails(cfg *config.Config, configuredEmail string, sourc
 	return emails
 }
 
+// Request and verify permissions against the same target set used to
+// install tokens. Other accounts in the profile cannot broaden the request.
+func targetGoogleSources(cfg *config.Config, email string, sourceIDs []models.SourceID) ([]config.SourceConfig, error) {
+	if cfg == nil || len(cfg.Sources) == 0 {
+		return nil, nil
+	}
+	indices := googleOAuthTokenTargetIndexes(cfg, email, sourceIDs)
+	if len(indices) == 0 || len(sourceIDs) > 0 && len(indices) != len(googleOAuthTargetSourceIDs(sourceIDs)) {
+		return nil, errors.New("Google OAuth target source was not found")
+	}
+	sources := make([]config.SourceConfig, 0, len(indices))
+	for _, i := range indices {
+		sources = append(sources, cfg.Sources[i])
+	}
+	return sources, nil
+}
+
 func applyGoogleOAuthToken(cfg *config.Config, email string, token *oauth2.Token, sourceIDs []models.SourceID) error {
 	if cfg == nil || token == nil {
-		return nil
+		return errors.New("missing Google OAuth token or configuration")
+	}
+	sources, err := targetGoogleSources(cfg, email, sourceIDs)
+	if err != nil {
+		return err
+	}
+	if err := oauth.ValidateGoogleScopes(token, sources); err != nil {
+		return err
 	}
 	email = strings.TrimSpace(email)
 	if len(cfg.Sources) == 0 {
@@ -491,6 +515,9 @@ func (m *OAuthWaitModel) oauthServiceLabel() string {
 func oauthFailureMessage(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, oauth.ErrPartialConsent) {
+		return "Google did not grant all selected permissions. Settings were not saved. Choose only the services you want before signing in again."
 	}
 	if errors.Is(err, ErrOAuthCancelled) {
 		return "Authorization cancelled; settings were not saved."

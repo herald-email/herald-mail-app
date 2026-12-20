@@ -5,8 +5,9 @@ package app
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 func writeSystemPreviewClipboard(payload previewClipboardPayload) (string, error) {
@@ -24,11 +25,20 @@ func writeSystemPreviewClipboard(payload previewClipboardPayload) (string, error
 		if strings.TrimSpace(name) == "" {
 			name = "herald-preview-image"
 		}
-		path := filepath.Join(os.TempDir(), safePreviewClipboardFilename(name)+ext)
-		if err := os.WriteFile(path, payload.Image.Data, 0o600); err != nil {
+		file, err := storageguard.CreateTemp(safePreviewClipboardFilename(name) + "-*" + ext)
+		if err != nil {
 			return "", err
 		}
-		if err := copyPlainTextToClipboard(path); err != nil {
+		path := file.Name()
+		_, err = file.Write(payload.Image.Data)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err == nil {
+			err = copyPlainTextToClipboard(path)
+		}
+		if err != nil {
+			_ = os.Remove(path)
 			return "", err
 		}
 		return fmt.Sprintf("Image saved and path copied: %s", path), nil
