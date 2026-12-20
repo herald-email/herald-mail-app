@@ -1,5 +1,6 @@
 # Go binaries
 bin/
+/dist/
 mail-processor
 *.exe
 

@@ -16,7 +16,7 @@ Bind the evidence to the exact release. A local rehearsal or a successful synthe
 | Storage decision | Assessor's written position on OS volume protection, exceptions, owner and expiry | Pending |
 | Public text | Published privacy notice, docs, consent text and the actual build reviewed together | Pending |
 
-Check the commit in the JSON files before comparing hashes. Each `security-tests-<runner>` artifact contains a synthetic check record. Each `security-release-<os>-<arch>` artifact contains a separate record of the archive and its three executables. Compare the installed executable digest with the corresponding entry under `binary_sha256`. A profile storage override in a synthetic check never establishes disk protection.
+Check the commit in the JSON files before comparing hashes. Each `security-tests-<runner>` artifact contains a synthetic check record. Each `security-release-<os>-<arch>` artifact contains a separate record of the archive and its three executables. The package step checks each embedded revision, clean build state, target, CGO, command path and Go version. Build from a standalone clean checkout if a nested worktree reports the parent revision. Compare the installed executable digest with the corresponding entry under `binary_sha256`. A profile storage override in a synthetic check never establishes disk protection.
 
 ## Google authorization
 

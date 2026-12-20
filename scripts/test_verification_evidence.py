@@ -51,7 +51,31 @@ class EvidenceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evidence.metadata()
 
-    def test_release_tar_command_excludes_macos_metadata(self):
+    def test_release_requires_matching_clean_build_metadata(self):
+        info = {"commit": "a" * 40, "go_version": "go1.26.12", "target": "darwin/arm64"}
+        settings = {"vcs.revision": info["commit"], "vcs.modified": "false", "GOOS": "darwin",
+                    "GOARCH": "arm64", "CGO_ENABLED": "1", "-ldflags": "PRIVATE-CANARY"}
+        def metadata(**changes):
+            return json.dumps({
+                "Path": "github.com/herald-email/herald-mail-app/cmd/herald",
+                "GoVersion": info["go_version"],
+                "Settings": [{"Key": key, "Value": val} for key, val in {**settings, **changes}.items()],
+            })
+
+        for change in ({"vcs.revision": "b" * 40}, {"vcs.modified": "true"},
+                       {"GOARCH": "amd64"}, {"GOOS": "linux"}, {"CGO_ENABLED": "0"}):
+            with patch.object(evidence, "command", return_value=metadata(**change)):
+                with self.assertRaises(ValueError):
+                    evidence.check_binary("testfile", "herald", info)
+        with patch.object(evidence, "command", return_value=metadata()):
+            evidence.check_binary("testfile", "herald", info)
+            with self.assertRaises(ValueError):
+                evidence.check_binary("testfile", "herald-mcp-server", info)
+            with self.assertRaises(ValueError):
+                evidence.check_binary("testfile", "herald", dict(info, go_version="go1.26.11"))
+
+    @patch.object(evidence, "check_binary")
+    def test_release_tar_command_excludes_macos_metadata(self, check):
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory) / "herald-v1-darwin-arm64"
             stage.mkdir()
@@ -62,11 +86,13 @@ class EvidenceTest(unittest.TestCase):
                 ["tar", "-czf", str(path), "-C", directory, stage.name],
                 env=dict(os.environ, COPYFILE_DISABLE="1"), check=True,
             )
-            result = evidence.release_hashes(path)
+            result = evidence.release_hashes(path, {})
+            self.assertEqual(check.call_count, 3)
             self.assertNotIn("PRIVATE-CANARY", json.dumps(result))
             self.assertEqual(set(result["binary_sha256"]), set(evidence.BINARIES))
 
-    def test_release_hashes_are_for_packaged_bytes(self):
+    @patch.object(evidence, "check_binary")
+    def test_release_hashes_are_for_packaged_bytes(self, check):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "herald-v1.2.3-linux-arm64.tar.gz"
             for names in (evidence.BINARIES[:-1], evidence.BINARIES):
@@ -78,9 +104,9 @@ class EvidenceTest(unittest.TestCase):
                         archive.addfile(info, io.BytesIO(data))
                 if len(names) == 2:
                     with self.assertRaises(ValueError):
-                        evidence.release_hashes(path)
+                        evidence.release_hashes(path, {})
                     continue
-                result = evidence.release_hashes(path)
+                result = evidence.release_hashes(path, {})
                 self.assertEqual(result["archive_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
                 self.assertEqual(result["binary_sha256"], {
                     name: hashlib.sha256(name.encode()).hexdigest() for name in names

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -60,8 +61,21 @@ def sha256(stream):
     return digest.hexdigest()
 
 
-def release_hashes(path):
-    # Hash the archive and its actual payload, without unpacking or invoking it.
+def check_binary(path, name, info):
+    # Build flags can contain private configuration. Never emit the metadata,
+    # even on a mismatch. Only compare release identity and toolchain fields.
+    data = json.loads(command("go", "version", "-m", "-json", str(path)))
+    expected = {"vcs.revision": info["commit"], "vcs.modified": "false", "CGO_ENABLED": "1"}
+    expected["GOOS"], expected["GOARCH"] = info["target"].split("/")
+    actual = {item["Key"]: item.get("Value") for item in data.get("Settings", []) if item["Key"] in expected}
+    if (actual != expected or data.get("GoVersion") != info["go_version"]
+            or data.get("Path") != "github.com/herald-email/herald-mail-app/cmd/" + name):
+        raise ValueError("Packaged binary does not match release checkout or target")
+
+
+def release_hashes(path, info):
+    # Only copy regular, allowlisted payloads to a private temporary file.
+    # Never extract archive paths or execute the packaged binaries.
     root = path.name.removesuffix(".tar.gz")
     binaries = {}
     with tarfile.open(path, "r:gz") as archive:
@@ -72,7 +86,11 @@ def release_hashes(path):
             if not entry.isfile() or entry.name != root + "/" + name or name not in BINARIES or name in binaries:
                 raise ValueError("Unexpected release contents")
             with archive.extractfile(entry) as payload:
-                binaries[name] = sha256(payload)
+                with tempfile.NamedTemporaryFile() as binary:
+                    shutil.copyfileobj(payload, binary)
+                    binary.seek(0)
+                    check_binary(binary.name, name, info)
+                    binaries[name] = sha256(binary)
     if set(binaries) != set(BINARIES):
         raise ValueError("Missing release binary")
     with path.open("rb") as stream:
@@ -164,7 +182,7 @@ if __name__ == "__main__":
             info = metadata()
             if not artifact.name.endswith("-" + info["target"].replace("/", "-") + ".tar.gz"):
                 raise ValueError("Wrong release target")
-            print(json.dumps({**info, **release_hashes(artifact)}, indent=2))
+            print(json.dumps({**info, **release_hashes(artifact, info), "build_identity_verified": True}, indent=2))
         else:
             checks(Path(sys.argv[2]), *sys.argv[3:])
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError):
