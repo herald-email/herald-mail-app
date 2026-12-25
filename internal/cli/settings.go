@@ -7,14 +7,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/herald-email/herald-mail-app/internal/migration"
 	"io"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/herald-email/herald-mail-app/internal/config"
+	"github.com/herald-email/herald-mail-app/internal/migration"
+	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 func runSettings(args []string, in io.Reader, out io.Writer) error {
@@ -46,7 +46,7 @@ func runSettings(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	original, err := os.ReadFile(resolved)
+	original, err := readSettingsSnapshot(resolved)
 	if err != nil {
 		return fmt.Errorf("settings require an existing config: %w", err)
 	}
@@ -84,7 +84,7 @@ func runSettings(args []string, in io.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "Cancelled. No changes saved.")
 		return p.in.Err()
 	}
-	latest, err := os.ReadFile(resolved)
+	latest, err := readSettingsSnapshot(resolved)
 	if err != nil {
 		return err
 	}
@@ -112,6 +112,17 @@ func runSettings(args []string, in io.Reader, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "Saved. Restart Herald and any MCP clients to use the new settings.")
 	return nil
+}
+
+// Snapshot the selected profile to detect changes during review without
+// migrating it or taking the profile lease until Save is confirmed.
+func readSettingsSnapshot(path string) ([]byte, error) {
+	file, err := storageguard.OpenRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
 }
 
 type settingsPrompt struct {
@@ -204,7 +215,7 @@ func (p *settingsPrompt) permissions(cfg *config.Config, mcpOnly bool) {
 		case "no":
 			cfg.Sharing.AI = ""
 		}
-		if cfg.Sharing.AI != cfg.SharingFingerprint("ai") {
+		if cfg.ValidateAIRecipients() != nil || cfg.Sharing.AI == "" || cfg.Sharing.AI != cfg.SharingFingerprint("ai") {
 			blocked = "Background AI requires AI sharing."
 		}
 		fmt.Fprintln(p.out, "Background AI automatically indexes, classifies and enriches mail and contacts.")

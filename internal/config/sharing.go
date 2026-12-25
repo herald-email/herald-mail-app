@@ -163,12 +163,17 @@ func (c *Config) GrantSharingPermissions(ai, background, mcp, write bool) {
 	}
 }
 
-// SetMCPSharing changes only the grant for attached clients.
+// SetMCPSharing changes read access only; revoking reads revokes actions too.
 func (c *Config) SetMCPSharing(allow bool) {
+	preserveWrite := c.sharingAllowed("mcp_write")
 	c.Sharing.Revision = rand.Text()
-	c.Sharing.MCP, c.Sharing.MCPWrite = "", ""
-	if allow {
-		c.Sharing.MCP = c.SharingFingerprint("mcp")
+	if !allow {
+		c.Sharing.MCP, c.Sharing.MCPWrite = "", ""
+		return
+	}
+	c.Sharing.MCP = c.SharingFingerprint("mcp")
+	if !preserveWrite {
+		c.Sharing.MCPWrite = ""
 	}
 }
 

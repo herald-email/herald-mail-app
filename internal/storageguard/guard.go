@@ -80,3 +80,41 @@ func CreateTemp(pattern string) (*os.File, error) {
 	}
 	return os.CreateTemp(dir, pattern)
 }
+
+// OpenRegular opens an operator-selected existing file inside its resolved
+// parent directory. Check both the selected path and its target before reading.
+func OpenRegular(path string) (*os.File, error) {
+	if err := Check(path); err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := Check(resolved); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := filepath.Base(resolved)
+	entry, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(entry, info) {
+		_ = file.Close()
+		return nil, os.ErrInvalid
+	}
+	return file, nil
+}

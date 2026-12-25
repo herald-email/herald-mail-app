@@ -301,3 +301,20 @@ func writeSyntheticReview(t *testing.T, cfg *Config, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestMCPReadGrantPreservesIndependentActionGrant(t *testing.T) {
+	cfg := &Config{}
+	cfg.GrantSharingPermissions(false, false, true, true)
+	cfg.SetMCPSharing(true)
+	if !cfg.sharingAllowed("mcp_write") {
+		t.Fatal("reviewing read access discarded the existing independent action grant")
+	}
+	cfg.SetMCPSharing(false)
+	if cfg.Sharing.MCP != "" || cfg.Sharing.MCPWrite != "" {
+		t.Fatal("revoking reads did not revoke both grants")
+	}
+	cfg.SetMCPSharing(true)
+	if cfg.Sharing.MCPWrite != "" {
+		t.Fatal("granting reads restored a revoked action grant")
+	}
+}

@@ -51,3 +51,40 @@ func TestClientPinsRequestHostAndPath(t *testing.T) {
 		t.Error("valid request was not sent")
 	}
 }
+
+func TestCatalogClientAllowsOnlyModelPagination(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+	}))
+	defer s.Close()
+	client := NewCatalogClient(s.URL+"/v1", time.Second)
+	defer client.CloseIdleConnections()
+	for _, request := range []struct{ method, path string }{
+		{"GET", "/v1/models?after_id=model-1"},
+		{"GET", "/v1/models?after=model-2"},
+	} {
+		req, _ := http.NewRequest(request.method, s.URL+request.path, nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	for _, request := range []struct{ method, path string }{
+		{"POST", "/v1/models?after=model"},
+		{"GET", "/v1/chat?after=model"},
+		{"GET", "/v1/models?secret=token"},
+		{"GET", "/v1/models?after=model&after=other"},
+		{"GET", "/outside/models?after=model"},
+	} {
+		req, _ := http.NewRequest(request.method, s.URL+request.path, nil)
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+			t.Fatalf("unexpected catalog query sent: %s", request.path)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("unexpected number of catalog requests: %d", calls.Load())
+	}
+}
