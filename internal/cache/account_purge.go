@@ -3,6 +3,7 @@ package cache
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -102,8 +103,7 @@ func (c *Cache) purgeScope(account models.AccountID, sourceIDs []models.SourceID
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
-			rows.Close()
-			return err
+			return errors.Join(err, rows.Close())
 		}
 		_, payload, _ := strings.Cut(key, ":")
 		var identity []string
@@ -125,10 +125,11 @@ func (c *Cache) purgeScope(account models.AccountID, sourceIDs []models.SourceID
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		return errors.Join(err, rows.Close())
+	}
+	if err := rows.Close(); err != nil {
 		return err
 	}
-	rows.Close()
 	for _, key := range keys {
 		if _, err := tx.Exec(`DELETE FROM cache_metadata WHERE key=?`, key); err != nil {
 			return err

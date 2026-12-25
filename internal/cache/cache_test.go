@@ -2054,3 +2054,37 @@ func TestUpdateStarred(t *testing.T) {
 		t.Error("expected IsStarred=false after UpdateStarred(false), got true")
 	}
 }
+
+func TestSearchScopedMailBoundPatterns(t *testing.T) {
+	c := newTestCache(t)
+	for _, email := range []*models.EmailData{
+		{SourceID: "work-mail", AccountID: "work", Folder: "INBOX", MessageID: "<literal@example.test>", Sender: "reports_100%@example.test", Subject: "Budget report", Date: time.Now()},
+		{SourceID: "work-mail", AccountID: "work", Folder: "INBOX", MessageID: "<decoy@example.test>", Sender: "reportsX100Z@example.test", Subject: "Other note", Date: time.Now()},
+		{SourceID: "personal-mail", AccountID: "personal", Folder: "INBOX", MessageID: "<other@example.test>", Sender: "reports_100%@example.test", Subject: "Budget report", Date: time.Now()},
+	} {
+		if err := c.CacheEmail(email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		query      string
+		senderOnly bool
+		expected   int
+	}{
+		{"reports_100%", true, 1},
+		{"' OR 1=1 --", true, 0},
+		{"budget reports", false, 1},
+		{"budget absent", false, 0},
+	}
+	for _, tc := range cases {
+		found, err := c.SearchScopedMail("work-mail", "work", "INBOX", tc.query, tc.senderOnly, 100)
+		if err != nil || len(found) != tc.expected {
+			t.Fatalf("query %q returned %d rows: %v", tc.query, len(found), err)
+		}
+		for _, row := range found {
+			if row.SourceID != "work-mail" || row.AccountID != "work" || row.MessageID != "<literal@example.test>" {
+				t.Fatalf("wrong scoped result: %s", row.MessageID)
+			}
+		}
+	}
+}

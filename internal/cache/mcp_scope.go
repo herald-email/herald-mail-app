@@ -3,6 +3,7 @@ package cache
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -39,40 +40,42 @@ func OpenReadOnly(path string) (*Cache, error) {
 		return nil, err
 	}
 	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, err
+		return nil, errors.Join(err, db.Close())
 	}
 	return &Cache{db: db}, nil
 }
 
 // SearchScopedMail restricts the query before ordering and limiting results.
 func (c *Cache) SearchScopedMail(sourceID, accountID, folder, query string, senderOnly bool, limit int) ([]*models.EmailData, error) {
-	where := []string{"source_id = ?", "account_id = ?"}
-	args := []any{sourceID, accountID}
-	if folder != "" {
-		where = append(where, "folder = ?")
-		args = append(args, folder)
-	}
-	if senderOnly {
-		where = append(where, "sender LIKE ? ESCAPE '\\'")
-		args = append(args, "%"+escapeLike(query)+"%")
-	} else {
-		groups := searchquery.TermVariantGroups(query)
+	// Use a bound JSON array of escaped LIKE alternatives. Every keyword
+	// group must match at least one sender or subject variant. A sender-only
+	// query uses a single escaped literal substring instead.
+	var groups [][]string
+	if !senderOnly {
+		groups = searchquery.TermVariantGroups(query)
 		if len(groups) == 0 {
 			return nil, nil
 		}
 		for _, group := range groups {
-			var alternatives []string
-			for _, term := range group {
-				alternatives = append(alternatives, "(sender LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')")
-				value := "%" + escapeLike(term) + "%"
-				args = append(args, value, value)
+			for i, term := range group {
+				group[i] = "%" + escapeLike(term) + "%"
 			}
-			where = append(where, "("+strings.Join(alternatives, " OR ")+")")
 		}
 	}
-	args = append(args, limit)
-	rows, err := c.db.Query(`SELECT source_id, account_id, COALESCE(local_id,''), COALESCE(uid_validity,0), message_id, COALESCE(uid,0), sender, subject, date, size, has_attachments, folder, COALESCE(is_read,0), COALESCE(is_starred,0), COALESCE(is_draft,0) FROM emails WHERE `+strings.Join(where, " AND ")+` ORDER BY date DESC, local_id LIMIT ?`, args...)
+	patterns, err := json.Marshal(groups)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.db.Query(`SELECT source_id, account_id, COALESCE(local_id,''), COALESCE(uid_validity,0), message_id, COALESCE(uid,0), sender, subject, date, size, has_attachments, folder, COALESCE(is_read,0), COALESCE(is_starred,0), COALESCE(is_draft,0)
+ FROM emails WHERE source_id=? AND account_id=? AND (?='' OR folder=?)
+ AND CASE WHEN ? THEN sender LIKE ? ESCAPE '\'
+ ELSE NOT EXISTS (
+  SELECT 1 FROM json_each(?) AS term_group WHERE NOT EXISTS (
+   SELECT 1 FROM json_each(term_group.value) AS pattern
+   WHERE sender LIKE pattern.value ESCAPE '\' OR subject LIKE pattern.value ESCAPE '\'
+  )
+ ) END
+ ORDER BY date DESC, local_id LIMIT ?`, sourceID, accountID, folder, folder, senderOnly, "%"+escapeLike(query)+"%", string(patterns), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -184,8 +187,7 @@ func (c *Cache) ScopedMailFolders(sourceID, accountID string) ([]CachedMailFolde
 	for observations.Next() {
 		var key, value string
 		if err := observations.Scan(&key, &value); err != nil {
-			observations.Close()
-			return nil, err
+			return nil, errors.Join(err, observations.Close())
 		}
 		var scope []string
 		var observation MailSyncObservation
@@ -197,10 +199,11 @@ func (c *Cache) ScopedMailFolders(sourceID, accountID string) ([]CachedMailFolde
 		}
 	}
 	if err := observations.Err(); err != nil {
-		observations.Close()
+		return nil, errors.Join(err, observations.Close())
+	}
+	if err := observations.Close(); err != nil {
 		return nil, err
 	}
-	observations.Close()
 	rows, err := c.db.Query(`SELECT folder, COUNT(*) FROM emails WHERE source_id=? AND account_id=? AND folder!='' GROUP BY folder`, sourceID, accountID)
 	if err != nil {
 		return nil, err
