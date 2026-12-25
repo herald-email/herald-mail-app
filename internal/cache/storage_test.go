@@ -141,3 +141,50 @@ func TestCacheRejectsURIRedirection(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyCacheEnforcesPrivateStorage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source.db")
+	if _, err := OpenReadOnly(path); err == nil {
+		t.Fatal("read-only open created missing database")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("missing database changed: %v", err)
+	}
+	c, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode int
+	if err := ro.db.QueryRow("PRAGMA temp_store").Scan(&mode); err != nil || mode != 2 {
+		t.Fatalf("read-only temporary storage=%d, %v", mode, err)
+	}
+	if err := ro.SetMetadata("test", "value"); err == nil {
+		t.Fatal("read-only cache accepted a write")
+	}
+	ro.Close()
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if ro, err := OpenReadOnly(path); err == nil {
+		ro.Close()
+		t.Fatal("read-only cache accepted unprotected file permissions")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	redirected := filepath.Join(t.TempDir(), "redirected.db")
+	if err := os.Symlink(redirected+".other", redirected+"-wal"); err != nil {
+		t.Fatal(err)
+	}
+	if ro, err := OpenReadOnly(redirected); err == nil {
+		ro.Close()
+		t.Fatal("read-only cache accepted redirected WAL")
+	}
+}

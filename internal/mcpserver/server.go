@@ -25,7 +25,6 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	"github.com/herald-email/herald-mail-app/internal/migration"
 	"github.com/herald-email/herald-mail-app/internal/models"
-	"github.com/herald-email/herald-mail-app/internal/retrieval"
 	rulesengine "github.com/herald-email/herald-mail-app/internal/rules"
 	buildversion "github.com/herald-email/herald-mail-app/internal/version"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -273,26 +272,11 @@ func Run(commandName string, args []string) error {
 	defer daemon.client.CloseIdleConnections()
 	daemon.probe()
 
-	s := newMCPServerWithDaemon(c, classifier, cfg, daemon)
+	s := newMCPServerWithProfile(c, classifier, cfg, daemon, reviewLocalAction, expanded)
 	if err := server.ServeStdio(s); err != nil {
 		return fmt.Errorf("MCP server error: %w", err)
 	}
 	return nil
-}
-
-type cacheRetrievalSource struct {
-	cache *cache.Cache
-}
-
-func (s cacheRetrievalSource) SearchEmails(folder, query string, bodySearch bool) ([]*models.EmailData, error) {
-	if bodySearch {
-		return s.cache.SearchEmailsFTS(folder, query)
-	}
-	return s.cache.SearchEmails(folder, query)
-}
-
-func (s cacheRetrievalSource) SearchEmailsCrossFolder(query string) ([]*models.EmailData, error) {
-	return s.cache.SearchEmailsCrossFolder(query)
 }
 
 // New tools require explicit write permission unless they have been
@@ -325,6 +309,10 @@ func newMCPServerWithDaemon(c *cache.Cache, classifier ai.AIClient, cfg *config.
 }
 
 func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.Config, daemon *daemonConnection, review func(context.Context, *config.Config, mcp.CallToolRequest) bool) *server.MCPServer {
+	return newMCPServerWithProfile(c, classifier, cfg, daemon, review, "")
+}
+
+func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config.Config, daemon *daemonConnection, review func(context.Context, *config.Config, mcp.CallToolRequest) bool, configPath string) *server.MCPServer {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
@@ -352,6 +340,7 @@ func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.
 		}),
 	)
 	addCalendarTools(s, c, daemon)
+	registerScopedMailTools(s, c, cfg, configPath, daemon)
 
 	// Tool: list_recent_emails
 	s.AddTool(
@@ -401,55 +390,6 @@ func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.
 				}
 				sb.WriteString(fmt.Sprintf("  %s  %-40s  %s%s%s  %s\n",
 					e.Date.Format("2006-01-02 15:04"), e.Sender, e.Subject, att, unread, mcpMessageIDRef(e)))
-			}
-			return mcp.NewToolResultText(sb.String()), nil
-		},
-	)
-
-	// Tool: search_emails
-	s.AddTool(
-		mcp.NewTool("search_emails",
-			mcp.WithDescription("Search emails by sender or subject keyword using shared Herald retrieval semantics (case-insensitive, up to 100 results)"),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("folder",
-				mcp.Required(),
-				mcp.Description("IMAP folder name"),
-			),
-			mcp.WithString("query",
-				mcp.Required(),
-				mcp.Description("Search query matched against sender address and subject"),
-			),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			folder, err := req.RequireString("folder")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			query, err := req.RequireString("query")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-
-			result, err := retrieval.Search(ctx, cacheRetrievalSource{cache: c}, nil, retrieval.Request{
-				Folder: folder,
-				Query:  query,
-				Mode:   retrieval.ModeKeyword,
-				Limit:  100,
-			})
-			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("search error: %v", err)), nil
-			}
-			emails := result.Emails
-			if len(emails) == 0 {
-				return mcp.NewToolResultText(fmt.Sprintf("No emails found matching %q in %s", query, folder)), nil
-			}
-
-			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("Found %d emails matching %q in %s:\n\n", len(emails), query, folder))
-			for _, e := range emails {
-				sb.WriteString(fmt.Sprintf("  [%s]  From: %-45s  %s  %s\n",
-					e.Date.Format("2006-01-02"), e.Sender, e.Subject, mcpMessageIDRef(e)))
 			}
 			return mcp.NewToolResultText(sb.String()), nil
 		},
@@ -660,43 +600,6 @@ func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.
 			for _, e := range emails {
 				sb.WriteString(fmt.Sprintf("  %s  %-40s  %s  %s\n",
 					e.Date.Format("2006-01-02 15:04"), e.Sender, e.Subject, mcpMessageIDRef(e)))
-			}
-			return mcp.NewToolResultText(sb.String()), nil
-		},
-	)
-
-	// Tool: search_by_sender
-	s.AddTool(
-		mcp.NewTool("search_by_sender",
-			mcp.WithDescription("Find all emails matching a sender address or domain, optionally scoped to a folder"),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("sender",
-				mcp.Required(),
-				mcp.Description("Sender address or domain substring to match"),
-			),
-			mcp.WithString("folder",
-				mcp.Description("IMAP folder to scope the search (omit for all folders)"),
-			),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			sender, err := req.RequireString("sender")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			folder := req.GetString("folder", "")
-			emails, err := c.SearchBySender(sender, folder)
-			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("error: %v", err)), nil
-			}
-			if len(emails) == 0 {
-				return mcp.NewToolResultText(fmt.Sprintf("No emails found from %q", sender)), nil
-			}
-			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("Found %d emails from %q:\n\n", len(emails), sender))
-			for _, e := range emails {
-				sb.WriteString(fmt.Sprintf("  [%s] %-20s  %s  %s  %s\n",
-					e.Folder, e.Date.Format("2006-01-02"), e.Sender, e.Subject, mcpMessageIDRef(e)))
 			}
 			return mcp.NewToolResultText(sb.String()), nil
 		},
@@ -1137,49 +1040,6 @@ func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.
 				for _, e := range recentEmails {
 					sb.WriteString(fmt.Sprintf("- %s %s  %s\n", e.Date.Format("2006-01-02"), e.Subject, mcpMessageIDRef(e)))
 				}
-			}
-			return mcp.NewToolResultText(sb.String()), nil
-		},
-	)
-
-	// Tool: list_folders
-	s.AddTool(
-		mcp.NewTool("list_folders",
-			mcp.WithDescription("List all email folders available in the local cache"),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			folders, err := c.GetCachedFolders()
-			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("error: %v", err)), nil
-			}
-			if len(folders) == 0 {
-				return mcp.NewToolResultText("No folders found in cache. Open the TUI to sync first."), nil
-			}
-			return mcp.NewToolResultText(strings.Join(folders, "\n")), nil
-		},
-	)
-
-	// Tool: get_server_info
-	s.AddTool(
-		mcp.NewTool("get_server_info",
-			mcp.WithDescription("Get herald configuration and status information"),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			var sb strings.Builder
-			sb.WriteString("Herald Server Info:\n")
-			sb.WriteString(fmt.Sprintf("IMAP: %s:%d\n", cfg.Server.Host, cfg.Server.Port))
-			sb.WriteString(fmt.Sprintf("AI provider: %s\n", cfg.AI.Provider))
-			if cfg.Ollama.Host != "" {
-				sb.WriteString(fmt.Sprintf("Ollama: %s (%s)\n", cfg.Ollama.Host, cfg.Ollama.Model))
-			}
-			if daemon != nil && daemon.available.Load() {
-				sb.WriteString("Daemon: running\n")
-			} else {
-				sb.WriteString("Daemon: unavailable\n")
 			}
 			return mcp.NewToolResultText(sb.String()), nil
 		},
@@ -2456,40 +2316,6 @@ func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.
 				return mcp.NewToolResultText(fmt.Sprintf("Sync started (%d new emails found)", resp.NewEmails)), nil
 			}
 			return mcp.NewToolResultText("Sync started"), nil
-		},
-	)
-
-	// Tool: get_sync_status
-	s.AddTool(
-		mcp.NewTool("get_sync_status",
-			mcp.WithDescription("Get per-folder email counts from the IMAP server"),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			body, status, err := daemon.get("/v1/sync/status")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			if status != 200 {
-				return mcp.NewToolResultError(fmt.Sprintf("daemon error (status %d): %s", status, string(body))), nil
-			}
-			var folderStatus map[string]struct {
-				Total  int `json:"Total"`
-				Unseen int `json:"Unseen"`
-			}
-			if err := json.Unmarshal(body, &folderStatus); err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("parse error: %v", err)), nil
-			}
-			if len(folderStatus) == 0 {
-				return mcp.NewToolResultText("No folders found"), nil
-			}
-			var sb strings.Builder
-			sb.WriteString("Sync status:\n")
-			for folder, st := range folderStatus {
-				sb.WriteString(fmt.Sprintf("- %s: %d messages, %d unseen\n", folder, st.Total, st.Unseen))
-			}
-			return mcp.NewToolResultText(sb.String()), nil
 		},
 	)
 

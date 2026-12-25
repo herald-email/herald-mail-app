@@ -661,10 +661,11 @@ These commands make the MCP surface discoverable from the main `herald --help` p
 - [x] `unsubscribe_sender` — hard-unsubscribe via List-Unsubscribe header
 - [x] `soft_unsubscribe_sender` — auto-move future emails to a folder
 - [x] `sync_all_folders` / `get_sync_status`
+- [x] Scoped MCP account and folder inventory, cache freshness and scoped keyword/sender search (#159).
 
 ### TUI ↔ MCP shared state
 
-Both processes read and write the same configured SQLite cache database via WAL mode. Classifications set via `classify_email` appear immediately in the TUI's Tag column. Emails deleted via `delete_email` disappear from the TUI on the next render.
+Both processes read and write the same configured SQLite cache database via WAL mode. The scoped MCP discovery and keyword/sender search tools additionally inspect source-specific caches and expose the coverage of each cache. Classifications set via `classify_email` appear immediately in the TUI's Tag column. Emails deleted via `delete_email` disappear from the TUI on the next render.
 
 ### Simultaneous TUI + MCP operation
 

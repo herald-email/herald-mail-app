@@ -2,6 +2,7 @@ package cache
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -90,6 +91,47 @@ func (c *Cache) purgeScope(account models.AccountID, sourceIDs []models.SourceID
 	} {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+scope, args...); err != nil {
 			return fmt.Errorf("purge %s: %w", table, err)
+		}
+	}
+	// Scoped observations follow the same account/source ownership policy as mail rows.
+	rows, err := tx.Query(`SELECT key FROM cache_metadata WHERE key GLOB 'mail_folder_inventory:*' OR key GLOB 'mail_sync_observation:*'`)
+	if err != nil {
+		return err
+	}
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return err
+		}
+		_, payload, _ := strings.Cut(key, ":")
+		var identity []string
+		if json.Unmarshal([]byte(payload), &identity) != nil || len(identity) < 2 {
+			continue
+		}
+		if account != "" && identity[1] == string(account) {
+			keys = append(keys, key)
+			continue
+		}
+		if account != "" && identity[1] != "" && identity[1] != "default" {
+			continue
+		}
+		for _, source := range sourceIDs {
+			if identity[0] == string(source) {
+				keys = append(keys, key)
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, key := range keys {
+		if _, err := tx.Exec(`DELETE FROM cache_metadata WHERE key=?`, key); err != nil {
+			return err
 		}
 	}
 	var fts bool

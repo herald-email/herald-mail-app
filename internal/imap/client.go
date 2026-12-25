@@ -736,6 +736,10 @@ func (c *Client) ProcessEmailsIncremental(folder string) error {
 	} else {
 		logger.Debug("ProcessEmailsIncremental: persisted sync state folder=%s uidvalidity=%d uidnext=%d", folder, mbox.UidValidity, mbox.UidNext)
 	}
+	sourceID, accountID := c.sourceScope()
+	if err := c.cache.RecordMailSync(string(sourceID), string(accountID), folder, "synced", &totalMessages); err != nil {
+		logger.Warn("Failed to record mail sync observation: %v", err)
+	}
 	return nil
 }
 

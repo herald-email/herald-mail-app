@@ -1855,6 +1855,11 @@ func configForMailSource(profile *config.Config, configPath string, source confi
 	return &child
 }
 
+// SourceCachePath returns the per-source cache path used by multi-account local backends.
+func SourceCachePath(basePath, configPath, sourceID string) string {
+	return derivedSourceCachePath(basePath, configPath, sourceID)
+}
+
 func derivedSourceCachePath(basePath, configPath, sourceID string) string {
 	sourceID = sanitizeAccountCachePart(sourceID)
 	if strings.TrimSpace(basePath) != "" {

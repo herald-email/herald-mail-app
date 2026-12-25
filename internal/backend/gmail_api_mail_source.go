@@ -212,7 +212,12 @@ func (s *GmailAPIMailSource) GetFolderStatus(ctx context.Context, folders []stri
 func (s *GmailAPIMailSource) ProcessEmailsIncremental(ctx context.Context, folder string) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	return s.processEmailsIncremental(ctx, folder, true)
+	err := s.processEmailsIncremental(ctx, folder, true)
+	if err == nil {
+		// Gmail list/get bootstrap is bounded, including subsequent history deltas.
+		_ = s.cache.RecordMailSync(string(s.id), string(s.accountID), folder, "partial", nil)
+	}
+	return err
 }
 
 func (s *GmailAPIMailSource) processEmailsIncremental(ctx context.Context, folder string, progress bool) error {
@@ -495,6 +500,7 @@ func (s *GmailAPIMailSource) PollForNewEmails(ctx context.Context, folder string
 	if err := s.processEmailsIncremental(ctx, folder, false); err != nil {
 		return nil, err
 	}
+	_ = s.cache.RecordMailSync(string(s.id), string(s.accountID), folder, "partial", nil)
 	after, err := s.cache.GetEmailsSortedByDate(folder)
 	if err != nil {
 		return nil, err

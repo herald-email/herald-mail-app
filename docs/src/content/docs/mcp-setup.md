@@ -83,9 +83,28 @@ Add to `~/.codeium/windsurf/mcp_config.json`:
 
 ## Codex
 
+Start a session with an explicit profile path and only the five cache-discovery and search tools enabled in this Codex client. In Herald, open **Settings → AI**, grant MCP read access for this profile, leave MCP actions disabled, and save.
+
 ```sh
-CODEX_MCP_SERVERS='{"herald":{"command":"herald","args":["mcp","-config","~/.herald/conf.yaml"]}}' codex
+codex \
+  -c 'mcp_servers.herald.command="herald"' \
+  -c 'mcp_servers.herald.args=["mcp","-config","/absolute/path/profile.yaml"]' \
+  -c 'mcp_servers.herald.enabled_tools=["get_server_info","get_sync_status","list_folders","search_emails","search_by_sender"]'
 ```
+
+The client-side allowlist limits tools available in that session. The Herald read grant still covers the profile, and revocation applies to an already-running server.
+
+### Account-specific search
+
+Call `get_server_info` or `list_folders` to discover stable `source_id` and `account_id` values. Then, for example, invoke `search_emails` with:
+
+```json
+{"source_id":"work-mail","folder":"INBOX","query":"expense report"}
+```
+
+`search_by_sender`, `search_emails`, `list_folders`, `get_server_info`, and `get_sync_status` accept both selectors. If supplied together, both must match. An omitted selector includes every matching configured mail source. An unqualified folder name such as `INBOX` covers that folder across the selected sources. `search_by_sender` also supports omitting the folder to search all cached folders.
+
+These tools return cache-only results, including the source/account scope, last-known folder inventory and attempted folders, cached row counts, last successful folder sync, and historical freshness. `recent`/`stale` use a 15-minute threshold. `offline` means the last recorded connection attempt failed; `unknown` means there is insufficient evidence; `partial` identifies incomplete coverage. An equal cached and server count from the last sync is historical evidence only. Unopened folders, bounded Gmail syncs, old caches without scoped observations, or unavailable sources may be incomplete. A zero result applies only to the cache searched. Discovery and searches never trigger a provider sync. The multi-account TUI's source-specific cache and the daemon's primary cache may both be listed for the same source.
 
 ## Available tool categories
 
