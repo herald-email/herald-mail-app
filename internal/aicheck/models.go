@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 )
 
 // ModelSource identifies a single connection, including unsaved settings.
@@ -46,7 +47,8 @@ func (src ModelSource) ListModels(ctx context.Context) (Catalog, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := aipolicy.NewCatalogClient(src.Endpoint, 6*time.Second)
+	defer client.CloseIdleConnections()
 	var result Catalog
 	after := ""
 	for range 20 {

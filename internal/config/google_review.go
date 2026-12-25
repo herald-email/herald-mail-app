@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -71,10 +70,7 @@ func (c *Config) googleReviewAt(path, kind string) error {
 		return errGoogleReview
 	}
 	path += GoogleReviewFileSuffix
-	if err := storageguard.Check(path); err != nil {
-		return errGoogleReview
-	}
-	file, err := os.Open(path)
+	file, err := storageguard.OpenRegular(path)
 	if err != nil {
 		return errGoogleReview
 	}

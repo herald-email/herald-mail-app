@@ -319,3 +319,14 @@ func TestSettingsInlineBatchFilterAndDeferredConsent(t *testing.T) {
 		t.Fatal("wrong batch after reload")
 	}
 }
+
+func TestSettingsInlineConsentRejectsInvalidRecipientBeforeReview(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.AI.Provider = "openai"
+	cfg.OpenAI.BaseURL = "http://untrusted.example.test/v1"
+	s := inlineRow(t, cfg, settingsPanelSectionAI, "AI sharing")
+	s.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if s.menu.pending != nil || !strings.Contains(s.panelStatus, "invalid AI endpoint") {
+		t.Fatal("invalid recipient was staged for permission review")
+	}
+}

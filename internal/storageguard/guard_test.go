@@ -116,3 +116,28 @@ func TestVerifyIgnoresStorageRiskAcceptance(t *testing.T) {
 		t.Fatal("risk acceptance must apply only to the launch check")
 	}
 }
+
+func TestOpenRegularResolvesSelectedFileAndRejectsDirectory(t *testing.T) {
+	t.Setenv(AcceptRiskEnv, "1")
+	profile := filepath.Join(t.TempDir(), "profile.yaml")
+	if err := os.WriteFile(profile, []byte("synthetic profile"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	selected := filepath.Join(t.TempDir(), "selected.yaml")
+	if err := os.Symlink(profile, selected); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenRegular(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatal("expected the selected profile")
+	}
+	if file, err := OpenRegular(filepath.Dir(profile)); err == nil {
+		file.Close()
+		t.Fatal("opened directory as profile")
+	}
+}

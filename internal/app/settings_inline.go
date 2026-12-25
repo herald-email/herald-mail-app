@@ -74,7 +74,7 @@ func setPanelSharing(cfg *config.Config, kind string, allow bool) {
 	switch kind {
 	case "ai":
 		cfg.Sharing.AI, cfg.Sharing.Background = "", ""
-		if allow && cfg.AI.Provider != "disabled" {
+		if allow && cfg.AI.Provider != "disabled" && cfg.ValidateAIRecipients() == nil {
 			cfg.Sharing.AI = cfg.SharingFingerprint("ai")
 		}
 	case "background":
@@ -170,13 +170,19 @@ func (s *Settings) previewSwitch(d *inlineEdit, kind string, on bool) bool {
 		if on {
 			cfg := s.providerConfig()
 			s.applyConnections(&cfg)
+			if kind != "mcp" {
+				if err := cfg.ValidateAIRecipients(); err != nil {
+					s.panelStatus = err.Error()
+					return false
+				}
+			}
 			switch kind {
 			case "mcp":
-				d.review = "Attached MCP clients can read cached mail, history, contacts, calendars and memories across all accounts and forward results to their AI providers. Actions require separate permission."
+				d.review = "Attached MCP clients can read cached mail, history, contacts, calendars and memories across all accounts and forward results to their AI providers. Actions require separate permission and local approval."
 			case "ai":
-				d.review = "Share mail, attachments, contacts, calendars and prompts across all accounts with\n" + cfg.SharingRecipientOrigins()
+				d.review = "Share mail, attachments, contacts, calendars and prompts across all accounts with\n" + cfg.SharingRecipientOrigins() + "\nAccounts — " + cfg.SharingAccounts()
 			case "background":
-				d.review = "Automatically index and classify mail and enrich contacts across all accounts with\n" + cfg.SharingRecipientOrigins()
+				d.review = "Automatically index and classify mail and enrich contacts across all accounts with\n" + cfg.SharingRecipientOrigins() + "\nAccounts — " + cfg.SharingAccounts()
 			}
 		} else if kind == "ai" {
 			d.review = "Turning off AI sharing also stops background AI."
