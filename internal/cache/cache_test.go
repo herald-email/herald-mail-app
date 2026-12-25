@@ -510,6 +510,15 @@ func TestPurgeAccountCacheRemovesOnlySelectedAccount(t *testing.T) {
 		t.Fatalf("seed cleanup rule: %v", err)
 	}
 
+	for _, account := range []string{"work", "personal"} {
+		if err := c.StoreScopedMailFolderList(account+"-mail", account, []string{"INBOX", "Empty"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.RecordMailSync(account+"-mail", account, "INBOX", "synced", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err := c.PurgeAccountCache("work", []models.SourceID{"work-mail", "work-calendar"}); err != nil {
 		t.Fatalf("PurgeAccountCache: %v", err)
 	}
@@ -522,6 +531,19 @@ func TestPurgeAccountCacheRemovesOnlySelectedAccount(t *testing.T) {
 	if got := countRowsWhere(t, c, "emails", `COALESCE(account_id, 'default') = 'personal'`); got != 1 {
 		t.Fatalf("personal emails after purge = %d, want 1", got)
 	}
+	work, err := c.ScopedMailFolders("work-mail", "work")
+	if err != nil || len(work) != 0 {
+		t.Fatalf("purged scoped inventory: %+v %v", work, err)
+	}
+	observation, err := c.MailSyncObservation("work-mail", "work", "INBOX")
+	if err != nil || observation.LastSuccess != nil {
+		t.Fatalf("purged observation: %+v %v", observation, err)
+	}
+	personal, err := c.ScopedMailFolders("personal-mail", "personal")
+	if err != nil || len(personal) != 2 {
+		t.Fatalf("personal inventory: %+v %v", personal, err)
+	}
+
 }
 
 func TestGetEmailByRefUsesScopedLocalID(t *testing.T) {
@@ -2030,5 +2052,39 @@ func TestUpdateStarred(t *testing.T) {
 	}
 	if got.IsStarred {
 		t.Error("expected IsStarred=false after UpdateStarred(false), got true")
+	}
+}
+
+func TestSearchScopedMailBoundPatterns(t *testing.T) {
+	c := newTestCache(t)
+	for _, email := range []*models.EmailData{
+		{SourceID: "work-mail", AccountID: "work", Folder: "INBOX", MessageID: "<literal@example.test>", Sender: "reports_100%@example.test", Subject: "Budget report", Date: time.Now()},
+		{SourceID: "work-mail", AccountID: "work", Folder: "INBOX", MessageID: "<decoy@example.test>", Sender: "reportsX100Z@example.test", Subject: "Other note", Date: time.Now()},
+		{SourceID: "personal-mail", AccountID: "personal", Folder: "INBOX", MessageID: "<other@example.test>", Sender: "reports_100%@example.test", Subject: "Budget report", Date: time.Now()},
+	} {
+		if err := c.CacheEmail(email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		query      string
+		senderOnly bool
+		expected   int
+	}{
+		{"reports_100%", true, 1},
+		{"' OR 1=1 --", true, 0},
+		{"budget reports", false, 1},
+		{"budget absent", false, 0},
+	}
+	for _, tc := range cases {
+		found, err := c.SearchScopedMail("work-mail", "work", "INBOX", tc.query, tc.senderOnly, 100)
+		if err != nil || len(found) != tc.expected {
+			t.Fatalf("query %q returned %d rows: %v", tc.query, len(found), err)
+		}
+		for _, row := range found {
+			if row.SourceID != "work-mail" || row.AccountID != "work" || row.MessageID != "<literal@example.test>" {
+				t.Fatalf("wrong scoped result: %s", row.MessageID)
+			}
+		}
 	}
 }

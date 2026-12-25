@@ -88,11 +88,13 @@ Cursor `.cursor/mcp.json`:
 }
 ```
 
-Codex:
+Codex users can configure an explicit local profile and limit the session to read-only discovery and search. See the [Codex setup and scoped search example](/mcp-setup/#codex).
 
-```sh
-CODEX_MCP_SERVERS='{"herald":{"command":"herald","args":["mcp","-config","~/.herald/conf.yaml"]}}' codex
-```
+## Account and cache coverage
+
+`get_server_info`, `list_folders`, `get_sync_status`, `search_emails`, and `search_by_sender` accept optional `source_id` and `account_id` selectors. Discovery returns configured mail source identities and known folders with cache freshness evidence. With no source/account selector, a folder search covers that name across all configured mail sources, including repeated folder names. Both selectors together intersect the scope. No selector grants new access.
+
+Results include the cache scope and observations even for zero matches. Freshness refers to recorded sync attempts, and a missing or stale cache cannot establish that a message is absent from the provider. These five tools never initiate a live sync. Other mail tools retain their existing behavior and consent requirements.
 
 ## Tool Categories
 

@@ -576,6 +576,16 @@ cat /tmp/herald-existing-attachment.txt
 
 ---
 
+### TC-MCP-25 — Account-scoped cache search (#159)
+
+Use a synthetic two-mail-source profile with an INBOX in each, a known empty folder, and distinct senders/subjects. Exercise the real stdio MCP entrypoint with MCP read consent enabled and action consent disabled.
+
+- [x] Discovery names source/account IDs and known empty folders; selecting a source or account narrows results.
+- [x] Unqualified folder searches cover the named folder in all configured sources; invalid and mismatched selectors error.
+- [x] Positive and zero-match keyword/sender results identify cache scope and last successful sync, including unknown/stale/partial/offline coverage.
+- [x] Discovery and search do not initiate provider sync, create missing caches, or bypass consent/revocation or storage protection.
+- [x] When primary daemon and TUI source caches both contain a message, search returns the scoped message once and describes both cache views.
+
 ## Result Format
 
 After completing all test cases, write up findings using this structure:

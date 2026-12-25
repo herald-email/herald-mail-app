@@ -546,12 +546,38 @@ func (b *LocalBackend) loadWorker() {
 	}
 }
 
+func (b *LocalBackend) storeMailFolderList(folders []string) error {
+	if err := b.cache.StoreFolderList(folders); err != nil {
+		return err
+	}
+	if b.cfg != nil {
+		if source, ok := firstConfiguredMailSource(b.cfg); ok {
+			return b.cache.StoreScopedMailFolderList(source.ID, source.AccountID, folders)
+		}
+	}
+	return nil
+}
+
+func (b *LocalBackend) recordMailSync(folder, state string) {
+	if b.cfg == nil || b.cache == nil {
+		return
+	}
+	source, ok := firstConfiguredMailSource(b.cfg)
+	if !ok {
+		return
+	}
+	if err := b.cache.RecordMailSync(source.ID, source.AccountID, folder, state, nil); err != nil {
+		logger.Warn("Failed to record mail sync observation: %v", err)
+	}
+}
+
 func (b *LocalBackend) runLoad(req folderLoadRequest) {
 	ctx := b.lifetime()
 	start := time.Now()
 	b.setActiveLoad(req)
 	defer b.clearActiveLoad(req)
 	b.tracef("runLoad started: folder=%s generation=%d", req.Folder, req.Generation)
+	b.recordMailSync(req.Folder, "syncing")
 
 	b.sendProgress(models.ProgressInfo{
 		Phase:   "connecting",
@@ -565,6 +591,9 @@ func (b *LocalBackend) runLoad(req folderLoadRequest) {
 
 	b.tracef("connecting IMAP: folder=%s generation=%d", req.Folder, req.Generation)
 	if err := b.mailSource.Connect(ctx); err != nil {
+		if ctx.Err() == nil {
+			b.recordMailSync(req.Folder, "offline")
+		}
 		logger.Error("Failed to connect to IMAP: %v", err)
 		b.sendProgress(models.ProgressInfo{
 			Phase:   "error",
@@ -588,7 +617,7 @@ func (b *LocalBackend) runLoad(req folderLoadRequest) {
 		b.foldersMu.Lock()
 		b.cachedFolders = append(b.cachedFolders[:0], folders...)
 		b.foldersMu.Unlock()
-		if err := b.cache.StoreFolderList(folders); err != nil {
+		if err := b.storeMailFolderList(folders); err != nil {
 			logger.Warn("Failed to persist folder list cache: %v", err)
 		}
 		logger.Info("Primed %d folders after connect", len(folders))
@@ -601,6 +630,9 @@ func (b *LocalBackend) runLoad(req folderLoadRequest) {
 	}
 	b.tracef("starting ProcessEmailsIncremental: folder=%s generation=%d", req.Folder, req.Generation)
 	if err := b.mailSource.ProcessEmailsIncremental(ctx, req.Folder); err != nil {
+		if ctx.Err() == nil {
+			b.recordMailSync(req.Folder, "error")
+		}
 		logger.Error("Failed to process emails: %v", err)
 		b.sendProgress(models.ProgressInfo{
 			Phase:   "error",
@@ -856,7 +888,7 @@ func (b *LocalBackend) ListFolders() ([]string, error) {
 		b.cachedFolders = append(b.cachedFolders[:0], folders...)
 		b.foldersMu.Unlock()
 		if b.cache != nil {
-			if err := b.cache.StoreFolderList(folders); err != nil {
+			if err := b.storeMailFolderList(folders); err != nil {
 				logger.Warn("Failed to persist folder list cache: %v", err)
 			}
 		}
@@ -1717,6 +1749,9 @@ func (b *LocalBackend) startPollingFolder(folder string, interval int, offset ti
 				emails, err := b.mailSource.PollForNewEmails(ctx, folder, lastDate)
 				if err != nil {
 					logger.Warn("Polling error: %v", err)
+					if ctx.Err() == nil {
+						b.recordMailSync(folder, "error")
+					}
 					continue
 				}
 				logger.Debug("Polling complete: folder=%s arrivals=%d elapsed=%s", folder, len(emails), time.Since(tickStart))
