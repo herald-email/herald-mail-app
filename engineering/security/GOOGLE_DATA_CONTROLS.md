@@ -38,3 +38,5 @@ These controls supply implementation evidence for Google's verification review. 
 - [x] Regression coverage includes PKCE challenge/exchange binding, migration failure, multi-account storage, ciphertext tampering, consent revocation, changed recipients, agent requests, background embeddings, and MCP reads.
 - [ ] Confirm production AI providers' retention/training settings and approved transport endpoints before recording the verification video.
 - [ ] Record the actual deployed build's consent and revocation flows; a synthetic demo is not evidence of Google scope use.
+
+The optional processing hold in [Google provider eligibility](GOOGLE_PROVIDER_ELIGIBILITY.md#runtime-review-hold-sec-05) is evaluated separately from the four affirmative sharing grants. A valid grant cannot clear an unreviewed deployment. The review sidecar is checked at the same request boundary; `herald google-data-review` reports the current fingerprint and decision status without printing credentials.

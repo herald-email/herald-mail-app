@@ -1356,6 +1356,7 @@ func (m *Model) SetConfig(cfg *config.Config) {
 	m.applyThemeConfig(cfg)
 	m.applyCalendarConfig(cfg)
 	m.applyChatAgentConfig(cfg)
+	m.refreshRuleEngine()
 	m.syncAccountIdentityFromBackend()
 }
 

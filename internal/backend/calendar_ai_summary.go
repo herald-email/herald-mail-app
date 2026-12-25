@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/herald-email/herald-mail-app/internal/ai"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
@@ -121,7 +122,7 @@ func calendarAISummaryMessages(summary models.CalendarAISummary) []ai.ChatMessag
 	return []ai.ChatMessage{
 		{
 			Role:    "system",
-			Content: "Summarize cached calendar and mail context for a terminal email/calendar client. Return concise sections named Summary and Actions. Do not mention provider IDs, sync tokens, ETags, OAuth, or mutation controls.",
+			Content: "Summarize cached calendar and mail context for a terminal email/calendar client. Return concise sections named Summary and Actions. Do not mention provider IDs, sync tokens, ETags, OAuth, or mutation controls. " + aipolicy.UntrustedInstruction,
 		},
 		{
 			Role:    "user",
@@ -199,6 +200,7 @@ func calendarSummaryTimeRange(event models.CalendarEvent) string {
 }
 
 func safeSummaryText(value string) string {
+	value = aipolicy.ScreenRetrieved(value).Text
 	value = strings.ReplaceAll(value, "\n", " ")
 	value = strings.ReplaceAll(value, "\r", " ")
 	return strings.Join(strings.Fields(value), " ")

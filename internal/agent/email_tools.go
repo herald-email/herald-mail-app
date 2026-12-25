@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/fugue-labs/gollem/core"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/retrieval"
 )
@@ -314,17 +316,25 @@ func (s *EmailToolService) emailContexts(ctx context.Context, messageIDs []strin
 			return nil, 0, false, errScope
 		}
 		var body string
-		if scoped && ref.LocalID != "" {
+		if getter, ok := s.source.(interface {
+			GetAIContextBodyByRef(models.MessageRef) (string, error)
+		}); ok {
+			body, err = getter.GetAIContextBodyByRef(email.MessageRef())
+		} else if scoped && ref.LocalID != "" {
 			body, err = byRef.GetBodyTextByRef(ref)
 		} else {
 			body, err = s.source.GetBodyText(id)
+		}
+		if errors.Is(err, aipolicy.ErrRetrievedContent) {
+			body = err.Error()
+			err = nil
 		}
 		if err != nil {
 			return nil, total, total > len(ids), err
 		}
 		contexts = append(contexts, EmailContext{
 			EmailMetadata: metadataForEmail(email),
-			BodySnippet:   boundedText(body, s.opts.MaxContextChars),
+			BodySnippet:   boundedText(aipolicy.ScreenRetrieved(body).Text, s.opts.MaxContextChars),
 			ThreadHint:    threadHint(email.Subject),
 		})
 	}

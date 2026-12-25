@@ -28,7 +28,7 @@ func (m *Model) applyChatAgentConfig(cfg *config.Config) {
 		m.statusMessage = fmt.Sprintf("Chat agent unavailable: %v", err)
 		return
 	}
-	model = &sharingModel{Model: model, cfg: cfg, fingerprint: cfg.SharingFingerprint("ai")}
+	model = &sharingModel{Model: model, cfg: cfg, fingerprint: cfg.SharingFingerprint("ai"), reviewFingerprint: cfg.GoogleReviewFingerprint("ai")}
 	runnerOptions := agent.RunnerOptionsForProviderConfig(providerCfg)
 	if m.backend != nil {
 		m.chatTools = "mail"
@@ -123,12 +123,13 @@ func chatAgentProviderConfig(cfg *config.Config) agent.ProviderConfig {
 // Check every provider request, including agent follow-up/tool turns.
 type sharingModel struct {
 	core.Model
-	cfg         *config.Config
-	fingerprint string
+	cfg               *config.Config
+	fingerprint       string
+	reviewFingerprint string
 }
 
 func (m *sharingModel) Request(ctx context.Context, messages []core.ModelMessage, settings *core.ModelSettings, params *core.ModelRequestParameters) (*core.ModelResponse, error) {
-	if m.fingerprint != m.cfg.SharingFingerprint("ai") {
+	if m.fingerprint != m.cfg.SharingFingerprint("ai") || (m.cfg.RequiresGoogleDataReview() && m.reviewFingerprint != m.cfg.GoogleReviewFingerprint("ai")) {
 		return nil, fmt.Errorf("AI destinations changed; reopen settings")
 	}
 	if err := m.cfg.CheckSharing("ai"); err != nil {
@@ -137,7 +138,7 @@ func (m *sharingModel) Request(ctx context.Context, messages []core.ModelMessage
 	return m.Model.Request(ctx, messages, settings, params)
 }
 func (m *sharingModel) RequestStream(ctx context.Context, messages []core.ModelMessage, settings *core.ModelSettings, params *core.ModelRequestParameters) (core.StreamedResponse, error) {
-	if m.fingerprint != m.cfg.SharingFingerprint("ai") {
+	if m.fingerprint != m.cfg.SharingFingerprint("ai") || (m.cfg.RequiresGoogleDataReview() && m.reviewFingerprint != m.cfg.GoogleReviewFingerprint("ai")) {
 		return nil, fmt.Errorf("AI destinations changed; reopen settings")
 	}
 	if err := m.cfg.CheckSharing("ai"); err != nil {

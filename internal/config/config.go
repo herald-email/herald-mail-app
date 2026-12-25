@@ -165,18 +165,19 @@ type AccountGroup struct {
 
 // Config represents the application configuration
 type Config struct {
-	MCPApprovalCommand    string               `yaml:"mcp_approval_command,omitempty"`
-	ServiceRef            string               `yaml:"service_ref,omitempty" json:"-"`
-	PendingServiceCleanup []string             `yaml:"pending_service_cleanup,omitempty" json:"-"`
-	PendingGoogleCleanup  []googleCleanupEntry `yaml:"pending_google_cleanup,omitempty" json:"-"`
-	Sharing               SharingConfig        `yaml:"sharing,omitempty"`
-	googleBase            map[string]string    // per-session versions of hydrated Google credentials
-	sharingPath           string
-	sharingBase           SharingConfig // consent observed by this settings session
-	sharingScope          string        // account and destination fingerprint at load time
-	BridgeCertificate     string        `yaml:"bridge_certificate,omitempty"` // optional absolute path for local Proton Mail Bridge
-	Vendor                string        `yaml:"vendor"`                       // gmail | protonmail | fastmail | outlook | icloud
-	Cache                 struct {
+	MCPApprovalCommand       string               `yaml:"mcp_approval_command,omitempty"`
+	ServiceRef               string               `yaml:"service_ref,omitempty" json:"-"`
+	PendingServiceCleanup    []string             `yaml:"pending_service_cleanup,omitempty" json:"-"`
+	PendingGoogleCleanup     []googleCleanupEntry `yaml:"pending_google_cleanup,omitempty" json:"-"`
+	GoogleDataReviewRequired bool                 `yaml:"google_data_review_required,omitempty"`
+	Sharing                  SharingConfig        `yaml:"sharing,omitempty"`
+	googleBase               map[string]string    // per-session versions of hydrated Google credentials
+	sharingPath              string
+	sharingBase              SharingConfig // consent observed by this settings session
+	sharingScope             string        // account and destination fingerprint at load time
+	BridgeCertificate        string        `yaml:"bridge_certificate,omitempty"` // optional absolute path for local Proton Mail Bridge
+	Vendor                   string        `yaml:"vendor"`                       // gmail | protonmail | fastmail | outlook | icloud
+	Cache                    struct {
 		DatabasePath  string `yaml:"database_path,omitempty"`
 		StoragePolicy string `yaml:"storage_policy,omitempty"` // lightweight | no_attachments | preserve_all
 	} `yaml:"cache,omitempty"`
@@ -809,6 +810,12 @@ func (c *Config) Save(path string) error {
 		return err
 	}
 	protected.Sharing = sharing
+	// Preserve the hold after source removal while cached and derived data may remain.
+	protected.GoogleDataReviewRequired = c.RequiresGoogleDataReview()
+	if disk, readErr := readProtectedConfig(path); readErr == nil {
+		protected.GoogleDataReviewRequired = protected.GoogleDataReviewRequired || disk.RequiresGoogleDataReview()
+	}
+
 	if err := protected.queueGoogleCleanup(path); err != nil {
 		return err
 	}
@@ -827,6 +834,7 @@ func (c *Config) Save(path string) error {
 	// Only bind a new config or update an edited settings snapshot. Token
 	// refreshes never modify the consent state of a live client.
 	if c.sharingPath == "" || c.sharingScope != scope || c.Sharing != c.sharingBase {
+		c.GoogleDataReviewRequired = protected.GoogleDataReviewRequired
 		c.sharingPath = path
 		c.sharingScope = scope
 		c.Sharing = sharing

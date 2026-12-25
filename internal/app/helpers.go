@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -49,6 +50,9 @@ func describeImagesCmd(classifier ai.AIClient, images []models.InlineImage) []te
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			desc, err := visionAI.DescribeImage(ctx, img.Data, img.MIMEType)
+			if err == nil {
+				desc = aipolicy.ScreenRetrieved(desc).Text
+			}
 			return ImageDescMsg{ContentID: img.ContentID, Description: desc, Err: err}
 		})
 	}
@@ -118,6 +122,9 @@ func (m *Model) listenForDeletionResults() tea.Cmd {
 func (m *Model) newRuleEngine() *rules.Engine {
 	engine := rules.NewWithNotifier(m.backend, m.backend, ai.WithPriority(m.classifier, ai.PriorityBackground), m.notifier)
 	engine.DryRun = m.dryRun
+	if cfg := m.cfg; cfg != nil {
+		engine.ExternalActionGuard = func() error { return cfg.CheckGoogleExternalAutomation() }
+	}
 	return engine
 }
 

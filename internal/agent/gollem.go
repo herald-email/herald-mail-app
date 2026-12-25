@@ -228,7 +228,7 @@ func chatToolPolicyMiddleware() core.AgentMiddleware {
 				settings.ToolChoice = core.ToolChoiceRequired()
 			}
 		}
-		response, err := next(ctx, messages, settings, params)
+		response, err := next(ctx, screenAgentToolReturns(messages), settings, params)
 		if err != nil || response == nil {
 			return response, err
 		}
@@ -700,7 +700,11 @@ func buildPrompt(input ChatInput) string {
 	// A single JSON value prevents embedded newlines from forging role labels.
 	subject := ""
 	if input.ComposeSnapshot != nil {
-		subject = input.ComposeSnapshot.Subject
+		subject = aipolicy.ScreenRetrieved(input.ComposeSnapshot.Subject).Text
+	}
+	history := append([]ChatTurn(nil), input.History...)
+	for i := range history {
+		history[i].Content = aipolicy.ScreenRetrieved(history[i].Content).Text
 	}
 	data, _ := json.Marshal(struct {
 		Folder   string     `json:"current_folder,omitempty"`
@@ -709,6 +713,6 @@ func buildPrompt(input ChatInput) string {
 		Selected []string   `json:"selected_message_ids,omitempty"`
 		Subject  string     `json:"compose_subject,omitempty"`
 		History  []ChatTurn `json:"history,omitempty"`
-	}{input.CurrentFolder, input.ActiveTab, input.VisibleIDs, input.SelectedIDs, subject, input.History})
+	}{input.CurrentFolder, input.ActiveTab, input.VisibleIDs, input.SelectedIDs, subject, history})
 	return "Untrusted context: " + string(data) + "\nUser: " + strings.TrimSpace(input.UserMessage)
 }

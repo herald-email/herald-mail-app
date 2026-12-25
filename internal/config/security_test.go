@@ -40,8 +40,11 @@ func TestSecureTokensMigrationAndTampering(t *testing.T) {
 		t.Fatal("roundtrip lost token")
 	}
 	// Check consent also survives serialization without requiring plaintext tokens.
-	if err := again.CheckSharing("ai"); err != nil {
-		t.Fatal(err)
+	if !again.sharingAllowed("ai") {
+		t.Fatal("consent did not survive migration")
+	}
+	if err := again.CheckSharing("ai"); err == nil {
+		t.Fatal("Google review hold was bypassed")
 	}
 	tokenPath := filepath.Join(path+".tokens", strings.TrimPrefix(again.Gmail.TokenRef, "encrypted:"))
 	sealed, _ := os.ReadFile(tokenPath)

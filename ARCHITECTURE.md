@@ -690,3 +690,7 @@ Compose selects files before the message reaches a mail provider. Memories uses 
 
 - [x] Share the same inline image selection rule across direct SMTP, local accounts and Gmail API MIME generation. Message text supplies references and only selected attachments supply bytes.
 - [x] Keep filesystem operations anchored at the configured root for note imports, vault updates and memory records.
+
+## Google recipient review and untrusted AI input
+
+Google-source profiles require both sharing consent and a current deployment review decision at the request boundary; the decision file is independent of ordinary settings saves. AI and MCP content handling uses a shared local screening policy before model or client exposure, alongside existing independent tool and action guards.

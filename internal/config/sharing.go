@@ -229,6 +229,9 @@ func (c *Config) CheckSharing(kind string) error {
 	if !c.sharingAllowed(kind) {
 		return denied()
 	}
+	if err := c.CheckGoogleDataReview(kind); err != nil {
+		return err
+	}
 	if c.sharingPath != "" {
 		data, err := os.ReadFile(c.sharingPath)
 		if err != nil {
@@ -242,6 +245,12 @@ func (c *Config) CheckSharing(kind string) error {
 		latest.applyDefaults()
 		if !latest.sharingAllowed(kind) || latest.SharingFingerprint(kind) != c.SharingFingerprint(kind) {
 			return denied()
+		}
+		if err := latest.googleReviewAt(c.sharingPath, kind); err != nil {
+			return err
+		}
+		if (latest.RequiresGoogleDataReview() || c.RequiresGoogleDataReview()) && latest.GoogleReviewFingerprint(kind) != c.GoogleReviewFingerprint(kind) {
+			return errGoogleReview
 		}
 	}
 	return nil

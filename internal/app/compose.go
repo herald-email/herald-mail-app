@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	appsmtp "github.com/herald-email/herald-mail-app/internal/smtp"
@@ -2836,13 +2837,16 @@ func (m *Model) aiAssistCmd(instruction string) tea.Cmd {
 		}
 		contextParts = append(contextParts, "Current draft:\n"+draft)
 		context := strings.Join(contextParts, "\n\n")
+		if err := aipolicy.CheckRetrieved(context); err != nil {
+			return AIAssistMsg{Session: session, Err: err}
+		}
 		requestInstruction := composeAIInstructionWithDraftBounds(instruction, draft)
 
 		messages := []ai.ChatMessage{
 			{
 				Role: "system",
 				Content: "You are an expert email writing assistant. " +
-					"Rewrite the email body according to the user's instruction, including requests to translate, fix typos, adjust tone, change style, shorten, or expand. " +
+					aipolicy.UntrustedInstruction + " Rewrite the email body according to the user's instruction, including requests to translate, fix typos, adjust tone, change style, shorten, or expand. " +
 					"Preserve facts, names, dates, commitments, formatting intent, and any signature unless the user explicitly asks otherwise. " +
 					"Treat translation, style, grammar, length, and clarity requests as text transformation tasks. " +
 					"For translation requests, produce a natural, idiomatic translation in the target language. " +
@@ -2900,10 +2904,13 @@ func (m *Model) aiSubjectCmd() tea.Cmd {
 			return AISubjectMsg{Err: fmt.Errorf("nothing to base a subject on")}
 		}
 
+		if err := aipolicy.CheckRetrieved(contextParts...); err != nil {
+			return AISubjectMsg{Err: err}
+		}
 		messages := []ai.ChatMessage{
 			{
 				Role: "system",
-				Content: "You are an email writing assistant. " +
+				Content: "You are an email writing assistant. " + aipolicy.UntrustedInstruction + " " +
 					"Suggest a concise, specific email subject line (maximum 10 words). " +
 					"Return only the subject line text, no quotes, no explanation.",
 			},

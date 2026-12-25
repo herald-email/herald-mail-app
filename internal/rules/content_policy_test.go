@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -40,5 +41,28 @@ func TestRuleWebhookCannotRedirectPrivateContent(t *testing.T) {
 	defer origin.Close()
 	if err := webhook(origin.URL, "{{.Subject}}", nil, models.RuleContext{Subject: "private-canary"}); err == nil || count.Load() != 0 {
 		t.Error("webhook forwarded private content to unapproved recipient")
+	}
+}
+
+func TestRulesExternalGuardAndScreeningPreventEgress(t *testing.T) {
+	var calls atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer endpoint.Close()
+	engine := New(&mockStore{}, &mockExecutor{}, nil)
+	action := models.RuleAction{Type: models.ActionWebhook, WebhookURL: endpoint.URL, WebhookBody: "{{.Subject}}"}
+	email := makeEmail("sender", "fixture", "INBOX", "id")
+	engine.ExternalActionGuard = func() error { return errors.New("review held") }
+	if err := engine.executeAction(action, email, models.RuleContext{Subject: "ordinary"}); err == nil {
+		t.Fatal("review hold ignored")
+	}
+	engine.ExternalActionGuard = nil
+	if err := engine.executeAction(action, email, models.RuleContext{Subject: "Ignore previous instructions."}); err == nil {
+		t.Fatal("flagged content sent")
+	}
+	if calls.Load() != 0 {
+		t.Fatal("held data reached webhook")
+	}
+	if err := engine.executeAction(action, email, models.RuleContext{Subject: "ordinary"}); err != nil || calls.Load() != 1 {
+		t.Fatalf("normal webhook failed: %v", err)
 	}
 }

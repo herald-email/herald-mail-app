@@ -12,7 +12,7 @@ Review **Settings → AI** before resuming inference. Existing configurations ne
 4. Choose **Allow AI data sharing?** only after reviewing the listed accounts and recipients. Enable **Allow background AI processing?** separately for unattended processing, including AI-driven automation. Save the settings. Account or recipient changes require a new decision.
 5. To stop future calls, turn off the relevant permission and save. To keep all AI off, choose the disabled provider. Revocation cannot withdraw content already sent or remove copies retained by another service. Revoke any previously exposed keys at the provider.
 
-The destination check accepts custom HTTPS hosts. It cannot establish provider retention terms, eligibility for restricted Google data or who operates a local proxy. Review [Google provider eligibility](GOOGLE_PROVIDER_ELIGIBILITY.md) before enabling sharing for those accounts.
+The destination check accepts custom HTTPS hosts. Google and mixed profiles additionally require a separate recorded deployment decision before optional processing. Review [Google provider eligibility](GOOGLE_PROVIDER_ELIGIBILITY.md#runtime-review-hold-sec-05) for the current review hold and private evidence requirements; the application cannot independently verify vendor arrangements or a local proxy’s upstream operator.
 
 ## Outbound requests
 
@@ -71,3 +71,9 @@ Use synthetic mail and loopback HTTP fixtures. The classification regression exe
 go test -race -p 2 ./internal/aipolicy ./internal/ai ./internal/aicheck ./internal/agent ./internal/logger ./internal/rules -skip 'Live|VirtualLab'
 go test -race -p 2 ./internal/app ./internal/daemon ./internal/mcpserver -run 'Test(ClassificationFailure|ChatAccountSwitch|LogViewerWorkers|AISettingsBind|AgentOverride|SettingsCannotReuse|ProviderReportPreserves|DaemonRule|MCPRule|HandleSoftUnsubscribe)'
 ```
+
+## Retrieved content screening (SEC-07)
+
+The Go content policy screens untrusted retrieved text locally, including bounded decoded HTML entities, URL/base64 candidates, Unicode normalization and selected instruction, hidden-text and credential-request patterns. It does not rewrite the cached original. Flagged AI task inputs are held; agent text and MCP results return a bounded notice or error with no original excerpt. The guards process available full cached plain text and HTML before snippet truncation. Classification covers sender and subject; quick replies and Compose cover retrieved context; task and agent outputs remain subject to the existing scope and approval rules. Calendar summary fields and structured MCP/agent text are screened.
+
+This is a heuristic defense-in-depth layer. It can miss paraphrases, languages, complex encodings and visual instructions, and can withhold legitimate security discussions. Original messages remain available for manual reading. Image descriptions instruct the model to treat image text as untrusted; independent OCR and complete attachment modality detection are outstanding. External MCP clients must treat all returned data as untrusted and enforce their own processing and action policies. The detector must not be used to grant authority or to claim a provider or model is immune to prompt injection.

@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/iterm2"
 	"github.com/herald-email/herald-mail-app/internal/logger"
@@ -2823,6 +2824,9 @@ func (m *Model) openTimelineQuickReply() tea.Cmd {
 	if m.classifier != nil && m.timeline.body.TextPlain != "" && m.timeline.selectedEmail != nil && !m.timeline.quickRepliesAIFetched {
 		m.timeline.quickRepliesAIFetched = true
 		email := m.timeline.selectedEmail
+		if err := aipolicy.CheckRetrieved(email.Sender, email.Subject, m.timeline.body.TextPlain, m.timeline.body.TextHTML); err != nil {
+			return func() tea.Msg { return QuickRepliesMsg{Err: err} }
+		}
 		bodyPreview := m.timeline.body.TextPlain
 		if len([]rune(bodyPreview)) > 500 {
 			bodyPreview = string([]rune(bodyPreview)[:500])

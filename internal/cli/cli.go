@@ -466,6 +466,7 @@ const (
 	rootCommandSSH
 	rootCommandMigrate
 	rootCommandStorageCheck
+	rootCommandGoogleReview
 	rootCommandBridgeTrust
 )
 
@@ -521,6 +522,8 @@ func rootCommandFromArgs(args []string) (rootCommand, []string) {
 		return rootCommandBridgeTrust, args[2:]
 	case "storage-check":
 		return rootCommandStorageCheck, args[2:]
+	case "google-data-review":
+		return rootCommandGoogleReview, args[2:]
 	case "migrate":
 		return rootCommandMigrate, args[2:]
 	case "serve":
@@ -650,6 +653,11 @@ func Main() {
 	switch cmd {
 	case rootCommandBridgeTrust:
 		if code := runBridgeTrust(args, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
+	case rootCommandGoogleReview:
+		if code := runGoogleDataReview(args, os.Stdout, os.Stderr); code != 0 {
 			os.Exit(code)
 		}
 		return
@@ -853,6 +861,7 @@ func printRootHelp(w io.Writer, executable string, fs *flag.FlagSet) {
 	fmt.Fprintf(w, "  %s ssh     # Serve the Herald TUI over SSH (legacy wrapper: herald-ssh-server)\n", executable)
 	fmt.Fprintf(w, "  %s bridge-trust -cert <file> # Trust a local Proton Mail Bridge public certificate\n", executable)
 	fmt.Fprintf(w, "  %s storage-check # Verify profile storage volumes without writing files\n", executable)
+	fmt.Fprintf(w, "  %s google-data-review # Inspect recipient review fingerprints and holds\n", executable)
 	fmt.Fprintf(w, "  %s migrate # Upgrade or recover a profile (--check, --dry-run, --rollback)\n", executable)
 	fmt.Fprintf(w, "  %s serve   # Start the Herald daemon\n", executable)
 	fmt.Fprintf(w, "  %s status  # Show daemon status\n", executable)

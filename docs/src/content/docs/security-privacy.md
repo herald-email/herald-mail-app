@@ -20,6 +20,10 @@ Press `S`, open **Settings → AI** and check the accounts and destinations show
 
 To stop future requests, choose **No** for the permissions you want to revoke, check the four choices on the save screen and select **Save**. Review them again after changing accounts or destinations. Requests already sent cannot be recalled. Manage existing copies with each recipient.
 
+In builds that include `herald google-data-review`, profiles with Gmail OAuth or Google Calendar data also require a current recipient review decision before AI or MCP access can proceed. This hold includes mixed profiles and retained data after account removal. Run `herald google-data-review -config <profile>` to inspect review status. Consent is a separate requirement. Local and hosted model configurations require documented evidence of their actual processing behavior; changing models, recipients or protected credentials requires an updated review.
+
+Herald screens retrieved text for suspicious instruction and credential-request patterns before supported AI and MCP operations. Flagged text may be withheld from the AI/client. The original message remains available in the normal mail reader. Screening has limits and cannot independently approve actions.
+
 Review [automation rules](/features/rules-automation/) separately in **Settings → Sync & Cleanup**. Notifications, webhooks and commands can share message details even when AI and MCP are off.
 
 ## Local files

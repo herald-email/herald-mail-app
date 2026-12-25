@@ -1482,7 +1482,11 @@ func (s *Settings) buildForm() {
 				return ""
 			}
 			preview := s.sharingPreviewConfig()
-			return "AI uses mail, contacts, calendar, attachments, prompts and retained history. Accounts — " + preview.SharingAccounts() + "\nDestinations\n" + preview.SharingRecipients() + "\nProviders may retain data. Revoking stops future calls."
+			text := "AI uses mail, contacts, calendar, attachments, prompts and retained history. Accounts — " + preview.SharingAccounts() + "\nDestinations\n" + preview.SharingRecipients() + "\nProviders may retain data. Revoking stops future calls."
+			if preview.RequiresGoogleDataReview() {
+				text += " Google data also requires a current recipient review (herald google-data-review)."
+			}
+			return text
 		}), []any{&s.aiProvider, &s.ollamaHost, &s.openAIBaseURL, &s.embeddingProvider}).Affirmative("Allow").Negative("No").Value(&s.allowAISharing),
 		huh.NewConfirm().Title("Allow background AI processing?").Description("Optional: index, classify and enrich mail and contacts automatically, even while you are not using AI. Uses destinations above; requires AI permission.").Affirmative("Allow").Negative("No").Value(&s.allowBackgroundSharing),
 		huh.NewConfirm().Title("Allow MCP clients to read all accounts?").Description("Clients may forward mail, contacts, calendars and history to their providers. Accounts — " + s.cfg.SharingAccounts()).Affirmative("Allow").Negative("No").Value(&s.allowMCPSharing),

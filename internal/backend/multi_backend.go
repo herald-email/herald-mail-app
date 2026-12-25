@@ -1082,6 +1082,19 @@ func (m *MultiBackend) aggregateEmbeddingRefs(folder string, scopedFn func(scope
 	return refs, nil
 }
 
+func (m *MultiBackend) GetAIContextBodyByRef(ref models.MessageRef) (string, error) {
+	slot, ref, err := m.slotForRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if getter, ok := slot.backend.(interface {
+		GetAIContextBodyByRef(models.MessageRef) (string, error)
+	}); ok {
+		return getter.GetAIContextBodyByRef(ref)
+	}
+	return m.GetBodyTextByRef(ref)
+}
+
 func (m *MultiBackend) GetBodyTextByRef(ref models.MessageRef) (string, error) {
 	slot, ref, err := m.slotForRef(ref)
 	if err != nil {

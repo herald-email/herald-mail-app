@@ -2934,6 +2934,15 @@ These controls protect Google account credentials and make private-data sharing 
 - [x] Saving newly granted AI permission activates chat and classification immediately; revoking it blocks subsequent requests without restarting.
 - [x] Mail setup and account editing expose a masked Password command; saving preserves existing argv commands and never executes them.
 
+### SEC-05 and SEC-07 — provider review and untrusted content
+
+Use invented fixtures and fake providers to exercise the Google review hold and the local content checks.
+
+- [x] Google and mixed-account profiles cannot use unreviewed inference, background jobs, MCP or external automation; ordinary local mail and non-Google profiles continue working.
+- [x] A matching, unexpired review decision and separate consent are required; changing models, credentials, endpoints or accounts invalidates the decision, including after reload and revocation.
+- [x] Suspicious retrieved headers, body text and tool results are withheld or explicitly flagged before inference or MCP return; original mail remains readable.
+- [x] Benign newsletters, multilingual text and ordinary drafts remain usable. Model output cannot expand permitted account or tool scope.
+
 ### Issue #83 — Gmail arrivals and reconciliation
 
 Verify that Gmail history polling delivers new mail promptly and that reconciliation cannot hide a fresh arrival or hold up a user-requested load. Use deterministic provider fixtures for cursor and cancellation checks; demo captures only verify the surrounding TUI.

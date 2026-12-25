@@ -614,3 +614,7 @@ List test cases that passed with no issues:
 ```
 
 Only open a bug or UX item when something is clearly wrong or clearly improvable.
+
+## SEC-05 and SEC-07 regressions
+
+Use a synthetic cache and fake model. Confirm a Google or mixed profile without a current review decision cannot list or read mail even with MCP consent. Confirm a non-Google fixture continues to work, action approval remains independent, flagged cached plain text or HTML is withheld before return or inference, and legitimate cached text remains readable. A missing scoped body must never fall back to an identical Message-ID in a different account.

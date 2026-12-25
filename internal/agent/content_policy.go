@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fugue-labs/gollem/core"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/searchquery"
 )
@@ -138,4 +139,30 @@ func (s *turnScope) reviewedResult(result ChatResult) (ChatResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// Copy request parts so the SDK history and local authority tracking retain
+// their original records. Only the outbound representation is screened.
+func screenAgentToolReturns(messages []core.ModelMessage) []core.ModelMessage {
+	out := append([]core.ModelMessage(nil), messages...)
+	for i, message := range out {
+		request, ok := message.(core.ModelRequest)
+		if !ok {
+			continue
+		}
+		request.Parts = append([]core.ModelRequestPart(nil), request.Parts...)
+		for j, part := range request.Parts {
+			value, ok := part.(core.ToolReturnPart)
+			if !ok {
+				continue
+			}
+			if err := aipolicy.CheckStructuredRetrieved(value.Content); err != nil {
+				value.Content = err.Error()
+				value.Images = nil
+			}
+			request.Parts[j] = value
+		}
+		out[i] = request
+	}
+	return out
 }

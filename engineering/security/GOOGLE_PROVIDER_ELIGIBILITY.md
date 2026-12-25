@@ -4,7 +4,7 @@ This review for #125 compares public sources checked on 20 December 2026 UTC wit
 
 ## Decision for the verification build
 
-Use a profile with all sharing permissions off and no external automation for Google data until a route is approved. Use invented fixtures without Google API data to exercise unreviewed integrations. These are release instructions, and the distinction matters because a user can still opt into configured recipients at runtime.
+Use a profile with all sharing permissions off and no external automation for Google data until a route is approved. Use invented fixtures without Google API data to exercise unreviewed integrations. The verification profile stays on hold until a current independent decision has been recorded for each proposed processing purpose.
 
 | Route | Decision now | What could change it |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ Use a profile with all sharing permissions off and no external automation for Go
 | Operator-controlled, offline inference | Candidate only | Prove that every model, embedding and tool endpoint is local, that cloud features, exports, telemetry and prompt logging are off, and that the operator controls storage, backups and access. Capture egress evidence using synthetic data. |
 | Hosted, delegated, proxied or otherwise unverified inference and automation | Hold for review | Approve each exact deployment and downstream recipient against the evidence requirements below. Exclude destinations that permit incompatible reuse. |
 
-Consent in [sharing.go](../../internal/config/sharing.go) binds to the account set and configured destinations. [Transport checks](../../internal/aipolicy/endpoint.go) constrain connections and redirects. The grant depends on provider names and base URLs. It does not bind the model, key owner, tenant, storage flags or every downstream processor. Herald does not enforce a Google-specific provider allowlist. If Google or the assessor requires technical exclusion, hold release until an enforceable restriction covers every affected route, including mixed inboxes, cached history and derived data. A recorded opt-in alone cannot clear a provider.
+Consent in [sharing.go](../../internal/config/sharing.go) binds to the account set and configured destinations. [Transport checks](../../internal/aipolicy/endpoint.go) constrain connections and redirects. The original consent grant depends on provider names and base URLs. The separate runtime review hold described below covers Google and mixed profiles, including retained content while the profile marker remains. Its fingerprint binds account and deployment configuration; the assessor must verify actual tenant settings, subprocessors, onward destinations and remaining storage/provenance cases. A recorded opt-in alone cannot clear a provider.
 
 ## What needs protection
 
@@ -84,3 +84,27 @@ Keep commercial agreements and reviewed screenshots in restricted maintainer sto
 - [ ] Trace separate chat, background, embedding, agent and tool requests with synthetic data. Verify refusal before consent, destination changes, revocation, restarts, redirects and follow-ups.
 - [ ] Compare the deployed [privacy notice](https://herald-mail.app/privacy/), in-app disclosures and actual requests. Correct missing recipients or misleading claims before enabling the route.
 - [ ] Resolve ambiguous transfers, human review, local inference boundaries, retention exceptions and any required technical restrictions with Google or the assigned assessor. File the written decision, review date, expiry and owner for each approved route.
+
+## Runtime review hold (SEC-05)
+
+A profile with Gmail OAuth or Google Calendar sources now holds optional processing until a current deployment decision exists. Mixed profiles share this conservative hold because cached history, embeddings and agent results can combine accounts. A saved profile retains its hold after Google source removal while cached or derived data may remain. Ordinary mail/calendar operations and non-Google profiles continue using their existing authorization.
+
+The review record is separate from sharing consent. Run `herald google-data-review -config <profile>` to inspect the four purpose-specific fingerprints. Eligible means the operator has recorded an independent decision for the **entire configuration** for that purpose, including the separate task, embedding and agent recipients. A changed account, route, model, protected service-credential reference or approval command invalidates the record. The application rechecks the saved decision on requests, queued work and follow-up agent turns.
+
+An assessor or authorized operator can retain the decision in a private evidence record and atomically place a JSON file protected by mode 0600 on Unix or a private ACL on Windows at `<profile>.google-data-review.json`. The map keys are `ai`, `background`, `mcp` and `mcp_write`. Each permitted key requires an exact fingerprint from the command, a non-empty private evidence reference, and a future RFC 3339 expiry. For example, this intentionally non-functional template shows the format:
+
+```json
+{
+  "ai": {
+    "fingerprint": "<reviewed fingerprint>",
+    "evidence": "<private approved decision reference>",
+    "expires": "<RFC3339 expiry>"
+  }
+}
+```
+
+A Kimi AI or background decision additionally requires `contract_evidence` referencing a binding restriction on reuse. No standard Kimi route is approved. Keep the sidecar out of source control and omit held routes. Delete or replace the record to stop subsequent requests; storage/parse errors and expired or mismatched records fail closed. Separate affirmative user consent is still required.
+
+MCP approval evidence must cover the actual trusted attached client and its downstream services, because stdio cannot authenticate a client operator from self-reported identity. The runtime review cannot independently verify tenant-side settings or contractual evidence, including a local server's onward traffic; use the private worksheet and reassess when the external facts change. The configured service credential reference is an identity binding, never a credential value in the report. External rule webhooks and shell commands are held for Google profiles until per-action review is implemented. The hold is intentionally conservative for mixed sources. A pre-existing orphaned cache without a source or retained profile marker requires separate provenance review before use. Do not remove the marker to reuse held data.
+
+The verification profile must contain no fabricated or synthetic approval record. Test fixtures exercise allow/deny transitions without approving a real deployment.

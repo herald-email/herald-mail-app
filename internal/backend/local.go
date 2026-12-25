@@ -1637,6 +1637,10 @@ func (b *LocalBackend) GetBodyText(messageID string) (string, error) {
 	return b.cache.GetBodyText(messageID)
 }
 
+func (b *LocalBackend) GetAIContextBodyByRef(ref models.MessageRef) (string, error) {
+	return b.cache.GetAIContextBodyByRef(ref)
+}
+
 func (b *LocalBackend) GetBodyTextByRef(ref models.MessageRef) (string, error) {
 	return b.cache.GetBodyTextByRef(ref)
 }

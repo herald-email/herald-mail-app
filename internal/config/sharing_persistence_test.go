@@ -3,9 +3,11 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func savedSharingConfig(t *testing.T) (string, func() *Config) {
@@ -17,6 +19,7 @@ func savedSharingConfig(t *testing.T) (string, func() *Config) {
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
+	writeSyntheticReview(t, cfg, path)
 	return path, func() *Config {
 		t.Helper()
 		c, err := Load(path)
@@ -134,6 +137,7 @@ func TestSharingRegrantAfterAccountChange(t *testing.T) {
 	if err := session.Save(path); err != nil {
 		t.Fatalf("fresh consent rejected: %v", err)
 	}
+	writeSyntheticReview(t, read(), path)
 	requireSharing(t, read(), true, false, false)
 }
 
@@ -178,6 +182,7 @@ func TestSharingStaleRefreshPreservesNewRecipient(t *testing.T) {
 	if actual.Ollama.Host != current.Ollama.Host {
 		t.Fatal("restored former recipient")
 	}
+	writeSyntheticReview(t, actual, path)
 	requireSharing(t, actual, true, false, true)
 }
 
@@ -268,6 +273,7 @@ func TestSharingFirstSaveDuringTokenRotation(t *testing.T) {
 	if err := active.Save(path); err != nil {
 		t.Fatal(err)
 	}
+	writeSyntheticReview(t, active, path)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -279,4 +285,19 @@ func TestSharingFirstSaveDuringTokenRotation(t *testing.T) {
 		requireSharing(t, active, true, true, true)
 	}
 	<-done
+}
+
+func writeSyntheticReview(t *testing.T, cfg *Config, path string) {
+	t.Helper()
+	decisions := map[string]GoogleReviewDecision{}
+	for _, kind := range []string{"ai", "background", "mcp", "mcp_write"} {
+		decisions[kind] = GoogleReviewDecision{Fingerprint: cfg.GoogleReviewFingerprint(kind), Evidence: "synthetic fixture only", Expires: time.Now().Add(time.Hour)}
+	}
+	raw, err := json.Marshal(decisions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path+GoogleReviewFileSuffix, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 }

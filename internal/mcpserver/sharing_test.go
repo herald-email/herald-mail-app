@@ -39,3 +39,14 @@ func TestMCPConsentBlocksPrivateDataAndRevokes(t *testing.T) {
 		t.Fatalf("MCP calendar gate missing: %s", denied)
 	}
 }
+
+func TestMCPGoogleReviewHoldPrecedesReadEvenWithConsent(t *testing.T) {
+	c := newScopedMutationTestMCP(t)
+	cfg := &config.Config{Sources: []config.SourceConfig{{ID: "synthetic-google", Kind: "mail", Provider: "gmail"}}}
+	cfg.GrantSharingPermissions(true, true, true, true)
+	s := newMCPServerWithConfig(c, nil, cfg)
+	got := callVirtualLabTool(t, s, 1, "list_recent_emails", map[string]any{"folder": "INBOX"})
+	if !strings.Contains(got, "Google data processing is on hold") {
+		t.Fatalf("MCP read escaped Google review hold: %s", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/ai"
+	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -69,6 +70,9 @@ func (m *Model) startContactEnrichmentIfNeeded() tea.Cmd {
 func embedChunksForEmail(email *models.EmailData, bodyText string, classifier ai.AIClient) ([]models.EmbeddingChunk, error) {
 	if classifier == nil || email == nil || bodyText == "" {
 		return nil, nil
+	}
+	if err := aipolicy.CheckRetrieved(email.Sender, email.Subject, bodyText); err != nil {
+		return nil, err
 	}
 	cleaned := ai.StripQuotedText(bodyText)
 	if cleaned == "" {

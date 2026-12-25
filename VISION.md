@@ -1021,6 +1021,8 @@ These controls protect Google account credentials and make private-data sharing 
 
 - [x] Protect desktop OAuth with PKCE and secure token persistence.
 - [x] Let users explicitly allow and revoke AI, background processing, and MCP sharing.
+- [x] Hold optional processing of Google-derived data until a dated recipient decision matches the configured deployment and permission.
+- [x] Screen untrusted retrieved content before AI and MCP use, preserve normal mail reading, and retain independent tool/action authorization.
 
 ## Account session recovery
 

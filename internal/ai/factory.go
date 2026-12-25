@@ -17,9 +17,10 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		return nil, err
 	}
 	fingerprint := cfg.SharingFingerprint("ai")
+	reviewFingerprint := cfg.GoogleReviewFingerprint("ai")
 	guard := func(client *ManagedClient) AIClient {
 		client.consent = func(background bool) error {
-			if cfg.SharingFingerprint("ai") != fingerprint {
+			if cfg.SharingFingerprint("ai") != fingerprint || (cfg.RequiresGoogleDataReview() && cfg.GoogleReviewFingerprint("ai") != reviewFingerprint) {
 				return fmt.Errorf("AI destinations changed; rebuild client after consent")
 			}
 			if err := cfg.CheckSharing("ai"); err != nil {

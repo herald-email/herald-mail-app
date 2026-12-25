@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/fugue-labs/gollem/core"
 	"github.com/herald-email/herald-mail-app/internal/config"
+	"strings"
 	"testing"
 )
 
@@ -55,5 +56,20 @@ func TestSharingAgentBlocksRequestsAfterRevocation(t *testing.T) {
 	m.SetConfig(&config.Config{})
 	if m.chatAgent != nil {
 		t.Fatal("unconsented agent enabled")
+	}
+}
+
+func TestGoogleReviewNoticeInSharingSettings(t *testing.T) {
+	cfg := &config.Config{Sources: []config.SourceConfig{{ID: "fixture-mail", Kind: "mail", Provider: "gmail", Google: config.GoogleConfig{Email: "fixture@example.test"}}}}
+	cfg.AI.Provider = "disabled"
+	for _, size := range [][2]int{{220, 50}, {80, 24}} {
+		s := NewSettings(SettingsModePanel, cfg)
+		s.panelSection = settingsPanelSectionAI
+		s.buildForm()
+		rendered := renderSettingsViewContainingForTest(t, s, size[0], size[1], "Allow AI data sharing?")
+		normalized := strings.Join(strings.Fields(rendered), " ")
+		if !strings.Contains(normalized, "Google data") && size[0] == 220 {
+			t.Fatalf("review notice missing: %s", rendered)
+		}
 	}
 }
