@@ -42,7 +42,7 @@ func TestSettingsLayoutMenuFitsAndFilters(t *testing.T) {
 		s.setSize(size[0], size[1])
 		view := stripANSI(s.renderPanel())
 		if strings.Count(view, "Settings") != 1 || !strings.Contains(view, "Layout") || !strings.Contains(view, "Signature") || strings.Count(view, "\n")+1 > 20 {
-			t.Errorf("%d×%d category list should have a single heading and fit all ten categories in 20 rows:\n%s", size[0], size[1], view)
+			t.Errorf("%d×%d category list should have a single heading and fit all categories in 20 rows:\n%s", size[0], size[1], view)
 		}
 	}
 	s := NewSettings(SettingsModePanel, nil)
@@ -68,7 +68,7 @@ func TestSettingsLayoutSavesOnlyPreferences(t *testing.T) {
 	s.setSize(80, 24)
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
-	for i := 0; i < 9; i++ {
+	for i := 0; i < len(settingsCategories)-1; i++ {
 		s = updateSettingsForTest(t, s, down)
 	}
 	s, _ = updateAndPumpSettingsForTest(t, s, enter)
@@ -116,8 +116,8 @@ func TestSettingsLayoutCancelRestoresSavedPreferences(t *testing.T) {
 			exit = enter
 		}
 		s, msgs := updateAndPumpSettingsForTest(t, s, exit)
-		if s.done || s.panelSection != settingsPanelSectionMenu || s.layoutPrefs != want || s.panelMenuChoice != string(settingsPanelSectionLayout) {
-			t.Fatalf("cancel=%v should restore menu and %v, got %q/%q %v (%#v)", cancel, want, s.panelSection, s.panelMenuChoice, s.layoutPrefs, msgs)
+		if s.done || s.panelSection != settingsPanelSectionMenu || s.layoutPrefs != want || string(s.menu.matches()[s.menu.cursor].section) != string(settingsPanelSectionLayout) {
+			t.Fatalf("cancel=%v should restore menu and %v, got %q/%q %v (%#v)", cancel, want, s.panelSection, string(s.menu.matches()[s.menu.cursor].section), s.layoutPrefs, msgs)
 		}
 		s, _ = updateAndPumpSettingsForTest(t, s, enter)
 		if s.panelSection != settingsPanelSectionLayout || s.layoutPrefs != want {
@@ -162,7 +162,7 @@ func TestSettingsLayoutResizeRestoresAllChoices(t *testing.T) {
 	s.setSize(80, 18)
 	s.setSize(80, 24)
 	view := stripANSI(s.renderPanel())
-	if !strings.Contains(view, "Accounts") || !strings.Contains(view, "> Layout") {
+	if !strings.Contains(view, "Accounts") || !strings.Contains(view, "› Layout") {
 		t.Errorf("restored menu lost rows or focus:\n%s", view)
 	}
 	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -181,7 +181,7 @@ func TestSettingsLayoutFilterShowsOnlyOneExit(t *testing.T) {
 	s.setSize(80, 24)
 	s = updateSettingsForTest(t, s, keyRunes("/"))
 	view := stripANSI(s.renderPanel())
-	if strings.Contains(view, "esc exit") || !strings.Contains(s.keyHints(), "esc: exit filter") {
+	if strings.Contains(view, "esc exit ") && !strings.Contains(view, "esc exit filter") || !strings.Contains(s.keyHints(), "esc: exit filter") {
 		t.Errorf("contradictory Escape hints:\n%s\n%s", view, s.keyHints())
 	}
 }

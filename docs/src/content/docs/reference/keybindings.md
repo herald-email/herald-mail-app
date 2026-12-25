@@ -23,7 +23,7 @@ This reference lists user-facing keys backed by Herald's current key handlers an
 | `L` | Toggle log viewer. |
 | `ctrl+r` | Refresh the current folder outside Timeline reply contexts. |
 | `S` | Open settings. |
-| `Alt+A` | Open the account switcher in Default browse contexts when multiple accounts exist. |
+| `Alt+Shift+A` | Open Accounts. Select an account and press `r` to sign in again, including for a single account. |
 | `?` | Open context-sensitive shortcut help in browse and non-text contexts. When help is open, `/` searches help and `?`, `esc`, or `q` closes it. |
 | `esc` | Close or unwind the active transient state. |
 
@@ -230,7 +230,7 @@ Default exposes command IDs for custom keymaps including `pane.next`, `pane.prev
 | Rule editor | Launched from Settings Sync & Cleanup; form navigation, `esc` cancel. |
 | Prompt editor | Launched from Settings Sync & Cleanup; form navigation, `esc` cancel. |
 | Cleanup manager | Launched from Settings Sync & Cleanup; `n` new, `enter` edit, `d`/`D` delete, `r` run all, `j`/`k` move, `esc` close or cancel edit. |
-| Settings | `enter` opens categories or accepts form controls, `/` filters the menu, `tab` moves fields, and `esc` unwinds filter/category state before closing. |
+| Settings | `↑` and `↓` preview categories. `/` filters by task, including `/mcp`, `/cache`, `/rules` and `/identities`. `→` or `tab` focuses saved values. `↑` and `↓` select a setting. `space` toggles switches. `←` and `→` adjust values, including Provider for chat and Embed provider for embeddings. On Chat model or Embeddings, `enter` opens model search, `←` and `→` cycle through models and `space` starts manual entry. Type to filter, use `↑` or `↓`, then `enter` to select. In the list, `ctrl+t` tests the highlighted model and shows its response time beside its name. `ctrl+b` followed by `enter` tests all current matches and ranks successful requests fastest first. `ctrl+e` edits the search text as a custom ID. Press `t` on a model row to test that model and see its response time. `esc` cancels that test. In AI, `end` selects Test connection. Press `enter` to send sample text to both models before saving. API charges may apply. On either endpoint or API key, `enter` edits the field in place. Keys are masked. `tab` changes panes and keeps edits. `r` reviews changes. `ctrl+s` saves all inline edits. `esc` undoes a selected edit or asks to discard all from the sidebar. On other text rows, `enter` starts or finishes typing, `ctrl+u` clears the field and `esc` cancels typing. `↑` and `↓` keep the text and move to another row. `ctrl+s` includes the active field. |
 | OAuth wait | `enter` opens browser to authorization URL. |
 
 ## Related Pages

@@ -670,9 +670,7 @@ func TestVirtualLabSSHCRTThemeSettings(t *testing.T) {
 	h.waitForVisible(t, "Join meeting")
 	h.sendKey(t, "S")
 	h.waitForVisible(t, "Theme Selection")
-	for i := 0; i < 6; i++ {
-		h.sendKey(t, "\x1b[B")
-	}
+	h.sendKey(t, "/theme selection")
 	h.sendKey(t, "enter")
 	h.waitForFocus(t, "Current Theme")
 	h.sendKey(t, "\t")

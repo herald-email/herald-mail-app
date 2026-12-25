@@ -444,7 +444,7 @@ func TestSettingsPanelOpensTopLevelCategoryMenu(t *testing.T) {
 
 	rendered := renderSettingsViewForTest(t, s, 80, 24)
 
-	for _, want := range []string{"Accounts", "AI", "Sync & Cleanup", "Memories", "Keyboard", "Theme Selection", "Theme Editor", "Signature"} {
+	for _, want := range []string{"Accounts", "AI", "Sync & Cleanup", "Memories", "Keyboard", "Theme Selection", "Theme Editor", "Signature", "MCP access"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("expected settings menu to include %q, got:\n%s", want, rendered)
 		}
@@ -453,6 +453,121 @@ func TestSettingsPanelOpensTopLevelCategoryMenu(t *testing.T) {
 		if strings.Contains(rendered, notWant) {
 			t.Fatalf("expected settings menu not to show category form field %q, got:\n%s", notWant, rendered)
 		}
+	}
+}
+
+func TestSettingsMenuSearchByTask(t *testing.T) {
+	for query, section := range map[string]settingsPanelSection{
+		"ai": settingsPanelSectionAI, "calendar": settingsPanelSectionCalendar,
+		"mcp": settingsPanelSectionMCP, "rules": settingsPanelSectionSync,
+		"cache": settingsPanelSectionSync, "embeddings": settingsPanelSectionAI,
+		"identities": settingsPanelSectionAccounts,
+	} {
+		t.Run(query, func(t *testing.T) {
+			s := NewSettings(SettingsModePanel, nil)
+			s.setSize(80, 24)
+			for _, c := range "/" + query {
+				s = updateSettingsForTest(t, s, keyRunes(string(c)))
+			}
+			view := renderSettingsViewForTest(t, s, 80, 24)
+			if !strings.Contains(view, "esc exit filter") || strings.Count(view, "esc exit") != 1 {
+				t.Fatalf("expected a single filter-specific Esc hint:\n%s", view)
+			}
+			s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+			if s.menu.details && s.form == nil {
+				if s.menu.matches()[s.menu.cursor].section != section {
+					t.Fatalf("/%s selected wrong category", query)
+				}
+				return
+			}
+			if s.panelSection != section {
+				t.Fatalf("/%s opened %q instead of %q", query, s.panelSection, section)
+			}
+		})
+	}
+}
+
+func TestSettingsSidebarKeepsSelectionAfterSave(t *testing.T) {
+	m := pressSettingsPanelForTest(t, makeSizedModel(t, 80, 24))
+	s := openSettingsPanelCategoryForTest(t, m.settingsPanel, "MCP access")
+	s.allowMCPSharing = true
+	m.applySettingsSaved(SettingsSavedMsg{Config: s.buildConfig(), ReturnToMenu: true})
+	view := renderSettingsViewForTest(t, m.settingsPanel, 80, 24)
+	if !strings.Contains(view, "› MCP access") || !strings.Contains(strings.Join(strings.Fields(view), " "), "Client access On") {
+		t.Fatalf("saved category or new state missing:\n%s", view)
+	}
+}
+
+func TestSettingsSidebarKeyBindings(t *testing.T) {
+	s := NewSettings(SettingsModePanel, nil)
+	for _, k := range []tea.KeyPressMsg{keyRunes("G"), keyRunes("g"), {Code: 'n', Mod: tea.ModCtrl}} {
+		s = updateSettingsForTest(t, s, k)
+	}
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !s.menu.details || s.menu.matches()[s.menu.cursor].section != settingsPanelSectionAI {
+		t.Fatal("expected AI values after Ctrl+N and Enter")
+	}
+}
+
+func TestSettingsMenuKeepsHintsWhenOpenedWithShift(t *testing.T) {
+	m := pressSettingsPanelForTest(t, makeSizedModel(t, 80, 24))
+	m.modifierHintMods = tea.ModShift
+	if hints := stripANSI(m.renderKeyHints()); !strings.Contains(hints, "/: filter") {
+		t.Fatalf("Settings hints replaced by unrelated actions: %s", hints)
+	}
+}
+
+func TestSettingsMenuFilterUpdatesBackdrop(t *testing.T) {
+	m := pressSettingsPanelForTest(t, makeSizedModel(t, 80, 24))
+	_ = m.View()
+	for _, c := range "/mcp" {
+		m.Update(keyRunes(string(c)))
+	}
+	view := stripANSI(m.View().Content)
+	backdrop := stripANSI(m.settingsBackdrop.Content)
+	if !strings.Contains(backdrop, "esc: exit filter") || strings.Contains(backdrop, "esc: exit settings") {
+		t.Errorf("footer still describes unfiltered settings:\n%s", backdrop)
+	}
+	if !strings.Contains(view, "herald settings mcp") {
+		t.Errorf("the CLI command must stay together in the preview")
+	}
+}
+
+func TestSettingsSidebarNavigationAndResize(t *testing.T) {
+	s := NewSettings(SettingsModePanel, nil)
+	view := renderSettingsViewForTest(t, s, 80, 24)
+	if !strings.Contains(view, "1/11") || !strings.Contains(view, "sending identities") {
+		t.Fatalf("missing list position or Accounts preview:\n%s", view)
+	}
+	s = updateSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnd})
+	view = renderSettingsViewForTest(t, s, 65, 16)
+	if !strings.Contains(view, "11/11") || !strings.Contains(view, "Signature") {
+		t.Fatalf("short sidebar did not scroll to the selection:\n%s", view)
+	}
+	s = updateSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyHome})
+	for _, c := range "/mcp" {
+		s = updateSettingsForTest(t, s, keyRunes(string(c)))
+	}
+	view = renderSettingsViewForTest(t, s, 80, 24)
+	if !strings.Contains(view, "1 match") || !strings.Contains(view, "MCP access") || strings.Contains(view, "Theme Editor") {
+		t.Fatalf("filter did not narrow the list:\n%s", view)
+	}
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+	view = renderSettingsViewForTest(t, s, 220, 50)
+	if !strings.Contains(view, "Theme Editor") || !strings.Contains(view, "Allow attached MCP clients access?") {
+		t.Fatalf("wide editor lost sidebar or content:\n%s", view)
+	}
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEscape})
+	view = renderSettingsViewForTest(t, s, 80, 24)
+	if !strings.Contains(view, "1 match") || !strings.Contains(view, "MCP access") {
+		t.Fatalf("Esc lost the active category:\n%s", view)
+	}
+	for _, c := range "/unknown" {
+		s = updateSettingsForTest(t, s, keyRunes(string(c)))
+	}
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if view = renderSettingsViewForTest(t, s, 80, 24); !strings.Contains(view, "No matching settings") || s.panelSection != settingsPanelSectionMenu {
+		t.Fatalf("expected empty result and recovery hint:\n%s", view)
 	}
 }
 
@@ -588,6 +703,9 @@ func TestSettingsPanelAICategorySkipsAccountValidation(t *testing.T) {
 
 	if !strings.Contains(rendered, "AI Setup") {
 		t.Fatalf("expected AI category to show compact AI setup presets without account fields, got:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "MCP access") || !strings.Contains(rendered, "permissions") {
+		t.Fatalf("missing directions to permissions and standalone MCP access:\n%s", rendered)
 	}
 	for _, notWant := range []string{"Email address", "Password", "IMAP Host", "Email Signature"} {
 		if strings.Contains(rendered, notWant) {

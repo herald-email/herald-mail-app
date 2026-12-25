@@ -11,7 +11,10 @@ import (
 const titleTabGap = " "
 
 func (m *Model) topSyncStripSegments() (string, string) {
-	message := strings.TrimSpace(m.progressInfo.Message)
+	message, failed := m.syncProgressText()
+	if failed {
+		return "Sync failed", message
+	}
 	if message == "" {
 		return "Live sync in progress", "waiting for IMAP updates"
 	}
@@ -382,8 +385,10 @@ func (m *Model) renderStatusBar() string {
 	if m.embeddingTotal > 0 && m.embeddingDone < m.embeddingTotal {
 		parts = append(parts, fmt.Sprintf("embed %d/%d", m.embeddingDone, m.embeddingTotal))
 	}
-	if m.loading && strings.TrimSpace(m.progressInfo.Message) != "" {
-		parts = append(parts, m.progressInfo.Message)
+	if m.loading {
+		if message, _ := m.syncProgressText(); message != "" {
+			parts = append(parts, message)
+		}
 	}
 
 	// Folder counts

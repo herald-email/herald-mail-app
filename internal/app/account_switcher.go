@@ -408,7 +408,7 @@ func (m *Model) renderAccountSwitcherPanel() string {
 			line = m.theme.Focus.SelectionActive.Style().Render(line)
 		}
 		lines = append(lines, line)
-		if status.Error != "" {
+		if status.Error != "" && !accountNeedsSignIn(backend.AccountStatus{Error: status.Error}) {
 			lines = append(lines, m.theme.Severity.Caution.Style().Render("    "+truncateVisual(status.Error, contentW-4)))
 		}
 	}

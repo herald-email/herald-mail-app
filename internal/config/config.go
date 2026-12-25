@@ -2,8 +2,10 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -203,16 +205,20 @@ type Config struct {
 		Interval            int  `yaml:"interval"`              // fallback poll seconds, default: 60
 		Background          bool `yaml:"background"`            // sync other folders, default: true
 		Notify              bool `yaml:"notify"`                // status bar flash, default: true
-		PollIntervalMinutes int  `yaml:"poll_interval_minutes"` // 0 = IDLE only; default 5
-		IDLEEnabled         bool `yaml:"idle_enabled"`          // default true
+		PollIntervalMinutes int  `yaml:"poll_interval_minutes"` // saved preference, 0 resets to 60s
+		IDLEEnabled         bool `yaml:"idle_enabled"`          // saved preference for Idle
 	} `yaml:"sync"`
 	Notifications NotificationConfig `yaml:"notifications,omitempty"`
 	Semantic      struct {
-		Enabled   bool    `yaml:"enabled"`    // default: true when AI is configured
-		Provider  string  `yaml:"provider"`   // ollama | openai; default: inferred from AI provider
-		Model     string  `yaml:"model"`      // default: provider embedding model
-		BatchSize int     `yaml:"batch_size"` // default: 20
-		MinScore  float64 `yaml:"min_score"`  // default: 0.65
+		Independent   bool    `yaml:"independent,omitempty"` // keep the selected role when chat presets change
+		OpenAIBaseURL string  `yaml:"openai_base_url,omitempty"`
+		OpenAIAPIKey  string  `yaml:"openai_api_key,omitempty" json:"-"`
+		OllamaHost    string  `yaml:"ollama_host,omitempty"`
+		Enabled       bool    `yaml:"enabled"`    // default: true when AI is configured
+		Provider      string  `yaml:"provider"`   // ollama | openai; default: inferred from AI provider
+		Model         string  `yaml:"model"`      // default: provider embedding model
+		BatchSize     int     `yaml:"batch_size"` // default: 20
+		MinScore      float64 `yaml:"min_score"`  // default: 0.65
 	} `yaml:"semantic"`
 	Gmail struct {
 		TokenRef     string `yaml:"token_ref,omitempty"`
@@ -452,7 +458,17 @@ func (c *Config) EffectiveEmbeddingIdentity() string {
 	if c == nil {
 		return EmbeddingProviderOllama + ":" + defaultOllamaEmbeddingModel
 	}
-	return c.EffectiveEmbeddingProvider() + ":" + c.EffectiveEmbeddingModel()
+	identity := c.EffectiveEmbeddingProvider() + ":" + c.EffectiveEmbeddingModel()
+	// Preserve existing cache identities for inherited connections. Dedicated
+	// endpoints can serve different vectors under the same model name.
+	endpoint := c.Semantic.OllamaHost
+	if c.EffectiveEmbeddingProvider() == EmbeddingProviderOpenAI {
+		endpoint = c.Semantic.OpenAIBaseURL
+	}
+	if endpoint != "" {
+		identity += fmt.Sprintf("@%x", sha256.Sum256([]byte(strings.TrimRight(endpoint, "/"))))
+	}
+	return identity
 }
 
 func (c *Config) EffectiveMemoryDirectory() (string, error) {
@@ -979,6 +995,18 @@ func (c *Config) ApplyStorageDefaults() {
 			}
 		}
 	}
+}
+
+// PollSeconds converts a settings choice to a fallback interval that fits
+// both the runtime's integer seconds and a time.Duration on every platform.
+func PollSeconds(minutes int) (int, bool) {
+	if minutes < 0 || minutes > math.MaxInt/60 || int64(minutes) > math.MaxInt64/int64(time.Minute) {
+		return 0, false
+	}
+	if minutes == 0 {
+		return 60, true
+	}
+	return minutes * 60, true
 }
 
 // Load retains legacy credential migration for existing library callers.

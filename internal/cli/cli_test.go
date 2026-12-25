@@ -353,6 +353,12 @@ func TestRootCommandFromArgsRoutesSubcommands(t *testing.T) {
 			wantArgs: nil,
 		},
 		{
+			name:     "settings",
+			args:     []string{"herald", "settings", "mcp", "-config", "test.yaml"},
+			want:     rootCommandSettings,
+			wantArgs: []string{"mcp", "-config", "test.yaml"},
+		},
+		{
 			name:     "mcp",
 			args:     []string{"herald", "mcp", "--demo"},
 			want:     rootCommandMCP,
@@ -401,6 +407,8 @@ func TestRootHelpTextAdvertisesMCPAndSSHSubcommands(t *testing.T) {
 	help := buf.String()
 
 	for _, want := range []string{
+		"herald settings",
+		"herald settings mcp",
 		"herald mcp",
 		"herald ssh",
 		"herald-mcp-server",

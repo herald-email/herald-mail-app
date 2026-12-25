@@ -67,6 +67,21 @@ High-level milestones. Detailed feature status is in each section below.
 - [x] Contact book
 - [x] First-run setup wizard (detected when no config exists; account type, credentials, AI config steps)
 - [x] Settings panel accessible via `S` key (saves to `~/.herald/conf.yaml`)
+- [x] Select an embedding provider with the arrow keys and save its model, endpoint and masked key independently of chat.
+- [x] Browse the configured providers’ model lists with Left and Right and save both selections together.
+- [x] Search the complete provider model list from either model row with Enter. Select a result or return to manual input.
+- [x] Test both draft AI connections with sample text and see separate chat and embedding results before saving.
+- [x] Test either AI model directly on its row and see the response time beside each model before saving.
+- [x] Compare response times for multiple candidates inside each searchable model list before choosing a model.
+- [x] Test every model matching the current search and rank successful responses fastest first without changing the draft.
+- [x] Preview the saved multiline signature and identify account overrides in Settings.
+- [x] Switch AI providers with the arrow keys and edit their endpoints and masked API keys in the same Settings draft.
+- [x] Edit model names, memory paths and source folders directly in Settings and save them with changes in other categories.
+- [x] Stage inline changes across Settings categories, undo individual edits and save all changes together after reviewing any new permissions.
+- [x] Adjust switches, numeric preferences and lists in the Settings pane. Preview and save or cancel a change without opening a form.
+- [x] Browse saved values in the right pane, edit a selected setting, and navigate Memories while record counts load in the background.
+- [x] Search and scroll through Settings categories with a side panel, see the selected category before editing and manage MCP access independently of AI setup.
+- [x] Run `herald settings` to review permissions, sync, offline cache and keyboard choices in a terminal, or `herald settings mcp` to review just MCP access before saving.
 - [x] Configurable keyboard profiles (Default, Vim, Emacs, Custom) with a central command catalog and git-friendly custom keymap files
 - [x] App-level theme system with terminal inheritance, Herald dark/light built-ins, local YAML installs, and Settings-based role editing
 - [x] Privacy-safe logging by default, with `-unsafe-logs` as an explicit local opt-in for unredacted diagnostics

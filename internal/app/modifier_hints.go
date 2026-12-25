@@ -79,6 +79,9 @@ func (m *Model) activeModifierMods() tea.KeyMod {
 }
 
 func (m *Model) activeModifierHintLayer() modifierHintLayer {
+	if m.showSettings {
+		return modifierHintNone
+	}
 	mods := hintRelevantMods(m.activeHintMods)
 	if mods == 0 {
 		mods = hintRelevantMods(m.modifierHintMods)

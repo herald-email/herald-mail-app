@@ -1127,7 +1127,7 @@ Press Ctrl+C once in Timeline, Compose, Calendar, and an overlay; Herald stays o
 **Steps:**
 1. From Timeline, press `S` to open settings.
 2. Repeat from Compose, Cleanup, and Contacts to confirm the current screen remains visible behind the panel.
-3. At `220x50`, capture the settings menu, confirm it lists `Accounts`, `AI`, `Sync & Cleanup`, `Keyboard`, `Theme Selection`, `Theme Editor`, and `Signature`, then close it with `Esc`.
+3. At `220x50`, capture the settings menu, confirm it lists `Accounts`, `AI`, `MCP access`, `Sync & Cleanup`, `Memories`, `Calendar`, `Keyboard`, `Theme Selection`, `Theme Editor`, and `Signature`, then close it with `Esc`.
 4. At `80x24`, reopen settings and confirm the modal footer says `enter open` and `esc exit`, while the bottom hint bar says `enter: open category`, `/: filter`, and `esc: exit settings`.
 5. Reopen settings, enter `Signature`, edit the multiline field, save, and confirm the menu returns without requiring account or AI fields.
 6. Reopen settings, enter `Signature`, press `Esc`, and confirm Settings returns to the top-level menu before a second `Esc` exits.
@@ -2926,8 +2926,30 @@ These controls protect Google account credentials and make private-data sharing 
 
 - [x] OAuth uses a fresh S256 PKCE challenge per flow and supplies its verifier only at exchange.
 - [x] OAuth tokens migrate from YAML into secure storage; failed writes leave the original config intact.
+- [x] Simulate a multiline Google `invalid_grant` during startup with cached mail. Check that the sync strip, status and Accounts panel give sign-in instructions without a JSON dump. Open Accounts and press `r` on the affected account. A connection timeout must still show a network error.
 - [x] AI sharing and background processing require separate affirmative consent; changing destinations or accounts invalidates consent.
 - [x] MCP refuses access without explicit consent; demo remains available.
+- [x] Cycle Embed provider with Left and Right while retaining the chat connection. Edit the embedding model, URL and masked OpenAI key, undo or review, save and reload. Verify separate hosts receive only their role’s requests, old grants expire, and per-host Ollama checks and cache invalidation work.
+- [x] Use Left and Right on Chat model and Embeddings. Verify separate staged connections, cached cycling in both directions, cancellation, manual entry on failure and one combined save.
+- [x] Press Enter on Chat model and Embeddings, type while loading, filter all provider IDs, scroll and resize, cancel without changing the draft, then choose both models and save once. Verify Space for manual entry.
+- [x] In AI, stage separate endpoints, keys and models, then press Enter on Test connection. Verify independent results, cancellation, retry, stale result rejection and masked errors. Check that only synthetic input is sent and nothing changes on disk until Ctrl+S.
+- [x] Press t on Chat model and Embeddings independently. Check that only the selected service receives a request, its elapsed time appears by the model and the other result survives retry or cancellation. Check both timings after a combined test and invalidate a result by browsing a new model.
+- [x] In each model dropdown use Ctrl+T on two filtered results, then move and filter while requests run. Verify timings follow the IDs, plain t searches, Esc cancels pending checks, connections stay isolated and Enter stages only the chosen model.
+- [x] Filter the chat and embedding dropdowns, press Ctrl+B and confirm the match count. Verify bounded requests include off-screen matches, exclude other IDs and keep the original set while filtering. Check fastest successes first, failures last, stable focus, cancellation and no automatic selection.
+- [x] Check that Signature shows the saved multiline text, distinguishes mail account overrides and opens the editor with the actual default.
+- [x] Change Provider with Left and Right. Verify the model, endpoint and masked key rows follow the provider. Stage related edits, review and save once. Check invalid URLs, cancellation, mixed providers, key isolation and renewed consent when recipients change.
+- [x] Edit Chat model and Embeddings in place alongside a switch. Verify cursor movement, paste, resize, empty input rejection, per-field cancellation, provider isolation, validation failure recovery and a single save from the active input. Check memory paths and folder lists.
+- [x] Stage two preferences, change sections, filter, resize and return. Check the unsaved count, row undo and discard confirmation. Save once from either pane, reload and verify all choices. Confirm permissions together and retry a simulated write failure without losing the draft.
+- [x] In Settings, focus a row with Tab. Use Left for Off, Right for On, Space to toggle and arrows to adjust choices. Verify Esc discards, Enter saves in place, permissions show scope before approval and a resize preserves the draft. Verify the detailed editors remain available.
+- [x] Browse current values in the Settings sidebar. AI shows the saved provider, models and separate colored On/Off values. Move into the right pane and edit an individual model or permission without changing unrelated settings. Check cancellation and return focus.
+- [x] Open Memories with a delayed store. The editor responds immediately, displays loading then counts or an unavailable message and ignores late results after leaving.
+- [x] When `herald mcp` is blocked, follow its instructions to `S` → `MCP access`. Verify that the scope, Allow/No choice and Save are visible at 80×24 without opening AI Setup.
+- [x] With AI disabled, allow MCP and save. Verify that the same config now works with `herald mcp`. Check that Esc discards changes, Keep on preserves existing access, Turn off plus Save revokes access, and both operations preserve existing AI and background permissions.
+- [x] Open Settings at 220×50 and 80×24. Move through the category list with arrows, see the preview follow, and use Enter to edit. Verify that the sidebar marks the active category on wide terminals, Esc returns to that category and smaller screens can scroll to every item.
+- [x] Filter by `mcp`, `cache`, `rules`, `identities` and `embeddings`. Check that the results open the matching categories and that an empty result gives a recovery hint. Verify the 50×15 guard and resize recovery.
+- [x] Run `herald settings` with a test config. Verify explicit Yes, No and Keep choices for AI, background processing and MCP, plus sync, offline cache and keyboard preferences. Check invalid input, cancellation, EOF, the review before saving and a reload of the saved choices.
+- [x] Compare Sync & Cleanup with the CLI. Both display the active IMAP IDLE and poll settings. A minute value updates the runtime interval in seconds, zero resets it to 60 seconds and leaving an existing 90-second interval unchanged preserves it.
+- [x] Run `herald settings mcp` without an AI provider. Verify approval, refusal and revocation against `herald mcp` using the same config. MCP stdio must never prompt.
 - [x] Consent controls render at 220×50, 80×24 and recover from 50×15.
 
 - [x] Settings > AI presents independent AI, background and MCP choices on one scrollable permission page, with no stray wrapped words at 80×24.

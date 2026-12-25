@@ -145,8 +145,9 @@ credentials:
 | `ollama.model` | Local chat/classification model. Default `gemma3:4b`. Setup and changed AI settings verify that the model is installed locally before saving. |
 | `ollama.embedding_model` | Local embedding model. Default `nomic-embed-text-v2-moe`. Setup and changed AI settings verify that the model is installed locally before saving. |
 | `sync.interval` | Fallback poll seconds. Default `60`. |
-| `sync.poll_interval_minutes` | Poll interval in minutes for settings-oriented sync. |
-| `sync.idle_enabled` | Enables IMAP IDLE when supported. |
+| `sync.poll_interval_minutes` | Minute value stored by Settings. Entering zero resets `sync.interval` to 60 seconds. |
+| `sync.idle` | Enables IMAP IDLE when supported. |
+| `sync.idle_enabled` | Saved preference updated with `sync.idle` when you edit IMAP IDLE in Settings. |
 | `sync.background` | Enables background sync of other folders. |
 | `sync.notify` | Enables status notification behavior. |
 | `notifications.enabled` | Enables desktop notification delivery. Default `true`. |
@@ -159,7 +160,12 @@ credentials:
 | `calendar.week_start` | Calendar week layout: `monday` by default, or `sunday` for Apple Calendar-style US weeks. |
 | `calendar.selected_calendars` | Persisted allow-list of visible calendar collection keys; provider URLs, tokens, ETags, and event IDs stay out of YAML. |
 | `semantic.enabled` | Enables semantic search indexing and automatic background embedding/contact enrichment when AI is configured. Keep `false` to avoid background body fetches and embedding work. |
-| `semantic.model` | Embedding model name. Defaults to Ollama embedding model. When Ollama is selected, setup validates this effective embedding model and shows `ollama pull <model>` when it is missing. |
+| `semantic.provider` | Embedding provider, either `ollama` or `openai`. Defaults to OpenAI for OpenAI chat and Ollama otherwise. |
+| `semantic.independent` | Keeps a customized embedding provider when you change the chat provider in the panel. |
+| `semantic.ollama_host` | Optional embedding server URL. Defaults to `ollama.host`. |
+| `semantic.openai_base_url` | Optional OpenAI-compatible embedding URL. A dedicated URL requires its own key. |
+| `semantic.openai_api_key` | Credential for the embedding service. When both OpenAI embedding fields are absent, Herald uses the existing OpenAI connection. Protect the config file as a secret. |
+| `semantic.model` | Embedding model name. Defaults to the selected provider’s embedding model. When Ollama is selected, setup validates this effective embedding model and shows `ollama pull <model>` when it is missing. |
 | `semantic.batch_size` | Embedding batch size. Default `20`. |
 | `semantic.min_score` | Minimum semantic result score. Default `0.30`. |
 | `gmail.access_token` | Legacy access token migrated to protected storage on load. |

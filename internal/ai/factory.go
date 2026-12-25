@@ -35,6 +35,11 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 	}
 	embeddingProvider := cfg.EffectiveEmbeddingProvider()
 	embeddingModel := cfg.EffectiveEmbeddingModel()
+	embeddingURL := cfg.EmbeddingEndpoint()
+	embeddingKey := cfg.EmbeddingAPIKey()
+	if cfg.AI.Provider != "disabled" && embeddingProvider == config.EmbeddingProviderOpenAI && embeddingKey == "" && (cfg.Semantic.OpenAIBaseURL != "" || cfg.AI.Provider != "openai") {
+		return nil, fmt.Errorf("OpenAI embeddings require an API key")
+	}
 	wrapLocal := func(client AIClient) AIClient {
 		if client == nil {
 			return nil
@@ -56,20 +61,20 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 		}))
 	}
 	newOllamaEmbedding := func() AIClient {
-		if cfg.Ollama.Host == "" {
+		if embeddingURL == "" {
 			return nil
 		}
-		ollama := New(strings.TrimSpace(cfg.Ollama.Host), cfg.Ollama.Model)
+		ollama := New(embeddingURL, cfg.Ollama.Model)
 		if embeddingModel != "" {
 			ollama.SetEmbeddingModel(embeddingModel)
 		}
 		return wrapLocal(ollama)
 	}
 	newOpenAIEmbedding := func() AIClient {
-		if cfg.OpenAI.APIKey == "" {
+		if embeddingKey == "" {
 			return nil
 		}
-		openai := NewOpenAICompatClient(cfg.OpenAI.APIKey, strings.TrimSpace(cfg.OpenAI.BaseURL), cfg.OpenAI.Model)
+		openai := NewOpenAICompatClient(embeddingKey, embeddingURL, cfg.OpenAI.Model)
 		if embeddingModel != "" {
 			openai.SetEmbeddingModel(embeddingModel)
 		}
@@ -107,7 +112,7 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 			openaiBase.SetEmbeddingModel(embeddingModel)
 		}
 		openai := wrapExternal(openaiBase)
-		if embeddingProvider != config.EmbeddingProviderOpenAI {
+		if embeddingProvider != config.EmbeddingProviderOpenAI || cfg.Semantic.OpenAIBaseURL != "" || cfg.Semantic.OpenAIAPIKey != "" {
 			if embedding := embeddingClient(); embedding != nil {
 				return NewCompositeClient(openai, embedding), nil
 			}
@@ -123,7 +128,7 @@ func NewFromConfig(cfg *config.Config) (AIClient, error) {
 			c.SetEmbeddingModel(embeddingModel)
 		}
 		ollama := wrapLocal(c)
-		if embeddingProvider != config.EmbeddingProviderOllama {
+		if embeddingProvider != config.EmbeddingProviderOllama || cfg.Semantic.OllamaHost != "" {
 			if embedding := embeddingClient(); embedding != nil {
 				return NewCompositeClient(ollama, embedding), nil
 			}

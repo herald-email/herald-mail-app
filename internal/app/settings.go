@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -81,6 +82,7 @@ const (
 	settingsPanelSectionIdentityRemove settingsPanelSection = "identity-remove"
 	settingsPanelSectionAddAccount     settingsPanelSection = "add-account"
 	settingsPanelSectionAI             settingsPanelSection = "ai"
+	settingsPanelSectionMCP            settingsPanelSection = "mcp"
 	settingsPanelSectionSync           settingsPanelSection = "sync-cleanup"
 	settingsPanelSectionMemories       settingsPanelSection = "memories"
 	settingsPanelSectionCalendar       settingsPanelSection = "calendar"
@@ -128,6 +130,7 @@ func isThemeSettingsSection(section settingsPanelSection) bool {
 
 // SettingsSavedMsg is sent when the user completes the form and saves.
 type SettingsSavedMsg struct {
+	Inline                     bool
 	Config                     *config.Config
 	ReturnToMenu               bool
 	ReclaimOfflineCacheStorage bool
@@ -188,8 +191,7 @@ type Settings struct {
 	firstRunPreferenceAction      string
 	firstRunCustomizePreferences  bool
 	panelSection                  settingsPanelSection
-	panelMenuChoice               string
-	panelMenuFilter               string
+	menu                          settingsMenu
 	panelStatus                   string
 	layoutPrefs                   config.LayoutPreferences
 	savedLayoutPrefs              config.LayoutPreferences
@@ -287,6 +289,8 @@ type Settings struct {
 	memoryPromptTemplateChoice     string
 	memoryStoreStats               memory.StoreStats
 	memoryObsidianSyncState        memory.ObsidianSyncState
+	memoryStatsLoading             bool
+	cancelMemoryStats              context.CancelFunc
 
 	// form field backing variables — calendar
 	calendarWeekStart string
@@ -320,21 +324,27 @@ type conditionalSettingsField struct {
 	hide  func() bool
 }
 
-// settingsTitleNote evaluates cheap titles on the UI loop, when Huh builds
+// settingsNote evaluates cheap text on the UI loop, when Huh builds
 // the group view. Unlike Note.TitleFunc, it never reads form backing values
 // from an asynchronous command and reflects input changes in the same frame.
-type settingsTitleNote struct {
+type settingsNote struct {
 	*huh.Note
-	title func() string
+	title       func() string
+	description func() string
 }
 
-func (n *settingsTitleNote) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
+func (n *settingsNote) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
 	_, cmd := n.Note.Update(msg)
 	return n, cmd
 }
 
-func (n *settingsTitleNote) View() string {
-	n.Note.Title(n.title())
+func (n *settingsNote) View() string {
+	if n.title != nil {
+		n.Note.Title(n.title())
+	}
+	if n.description != nil {
+		n.Note.Description(n.description())
+	}
 	return n.Note.View()
 }
 
@@ -474,6 +484,7 @@ type settingsPanelLayout struct {
 	formWidth    int
 	formHeight   int
 	themePreview bool
+	sidebar      bool
 }
 
 // setLayoutPreferences keeps the saved choices separate from the open form.
@@ -515,7 +526,6 @@ func NewSettingsWithPathAndOptions(mode SettingsMode, existing *config.Config, c
 		mailSymbols:                   true,
 		syncIDLE:                      true, // sensible default
 		saveButton:                    true,
-		panelMenuChoice:               string(settingsPanelSectionAccounts),
 		accountsMenuChoice:            settingsAccountEditAddMail,
 		addAccountChoice:              settingsAccountEditAddMail,
 		accountEditMode:               settingsAccountEditExisting,
@@ -620,7 +630,11 @@ func NewSettingsWithPathAndOptions(mode SettingsMode, existing *config.Config, c
 	}
 	s.aiSetupPreset = s.inferAISetupPreset()
 	if s.syncPollStr == "" {
-		s.syncPollStr = "5" // default only on first run; 0 is valid (IDLE-only mode)
+		s.syncPollStr = "5"
+	}
+	if mode == SettingsModePanel && existing != nil {
+		s.syncPollStr = pollMinutesField(existing)
+		s.syncIDLE = existing.Sync.Idle
 	}
 	if s.cleanupScheduleStr == "" {
 		s.cleanupScheduleStr = "0"
@@ -994,20 +1008,31 @@ func (s *Settings) memoryResearchStatusLine() string {
 	return fmt.Sprintf("Safe external research: %s / private body web research: %s", external, privateBodies)
 }
 
-func (s *Settings) refreshMemoryStoreStats() {
-	if s == nil {
-		return
+type settingsMemoryStatsMsg struct {
+	form  *huh.Form
+	stats memory.StoreStats
+	vault memory.ObsidianSyncState
+}
+
+func (s *Settings) loadMemoryStats() tea.Cmd {
+	settings := s.buildMemorySettingsConfig(s.cfg.Memories)
+	form := s.form
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	s.cancelMemoryStats = cancel
+	return func() tea.Msg {
+		defer cancel()
+		return settingsMemoryStatsMsg{
+			form:  form,
+			stats: memory.StoreStatsForSettings(ctx, settings),
+			vault: memory.ObsidianSyncStateForSettings(ctx, settings),
+		}
 	}
-	settings := memory.DefaultSettings()
-	if s.cfg != nil {
-		settings = s.cfg.Memories
-	}
-	memorySettings := s.buildMemorySettingsConfig(settings)
-	s.memoryStoreStats = memory.StoreStatsForSettings(context.Background(), memorySettings)
-	s.memoryObsidianSyncState = memory.ObsidianSyncStateForSettings(context.Background(), memorySettings)
 }
 
 func (s *Settings) memoryStoreStatsLine() string {
+	if s.memoryStatsLoading {
+		return "Memory records: loading…"
+	}
 	stats := s.memoryStoreStats
 	if stats.Unavailable {
 		detail := strings.TrimSpace(stats.Error)
@@ -1021,7 +1046,7 @@ func (s *Settings) memoryStoreStatsLine() string {
 
 func (s *Settings) memoryObsidianSyncLine() string {
 	state := s.memoryObsidianSyncState
-	if !s.memoryObsidianEnabled {
+	if !s.memoryObsidianEnabled || s.memoryStatsLoading {
 		return ""
 	}
 	if state.Unavailable {
@@ -1316,6 +1341,37 @@ func (s *Settings) formLabel(render func() string) func() string {
 	return func() string { return *text.Load() }
 }
 
+func settingsImageStyleOptions() []huh.Option[string] {
+	return []huh.Option[string]{
+		huh.NewOption("Follow theme", "auto"),
+		huh.NewOption("Original", "original"),
+		huh.NewOption("Amber CRT", "amber-crt"),
+		huh.NewOption("Burnt Amber CRT", "burnt-amber-crt"),
+		huh.NewOption("Vault Green CRT", "vault-green-crt"),
+		huh.NewOption("Dark Olive CRT", "dark-olive-crt"),
+		huh.NewOption("Gloom CRT (original colors)", "gloom-crt"),
+		huh.NewOption("Old Color TV", "old-color-tv"),
+		huh.NewOption("Worn VHS", "worn-vhs"),
+		huh.NewOption("Haunted Broadcast", "haunted-broadcast"),
+	}
+}
+
+func settingsReasoningOptions() []huh.Option[string] {
+	return []huh.Option[string]{
+		huh.NewOption("Low (fastest)", agent.ReasoningEffortLow),
+		huh.NewOption("Medium", agent.ReasoningEffortMedium),
+		huh.NewOption("High", agent.ReasoningEffortHigh),
+		huh.NewOption("XHigh (slowest)", agent.ReasoningEffortXHigh),
+	}
+}
+
+func reasoningField(value *string) huh.Field {
+	return huh.NewSelect[string]().
+		Title("Chat Reasoning Effort").
+		Options(settingsReasoningOptions()...).
+		Value(value)
+}
+
 // buildForm constructs the huh.Form with groups for account, AI provider, and sync preferences.
 func (s *Settings) buildForm() {
 	s.refreshLabels = nil
@@ -1325,7 +1381,7 @@ func (s *Settings) buildForm() {
 		return
 	}
 	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMenu {
-		s.buildPanelMenuForm()
+		s.initMenu()
 		return
 	}
 	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAccounts {
@@ -1476,6 +1532,11 @@ func (s *Settings) buildForm() {
 			Value(&s.alsoAddCalendar),
 	).Title("Google account")
 
+	mcpAccess := huh.NewConfirm().
+		Title("Allow attached MCP clients access?").
+		Description("Clients can read cached mail, history, contacts, calendars and memories from all accounts, and forward results to their AI providers. Actions require separate permission and local approval.").
+		Affirmative("Allow").Negative("No").Value(&s.allowMCPSharing)
+	sharingTitle := "AI stays off until you allow access"
 	sharingFields := []huh.Field{
 		huh.NewConfirm().Title("Allow AI data sharing?").DescriptionFunc(s.formLabel(func() string {
 			if s.mode == SettingsModePanel && s.panelSection != settingsPanelSectionAI {
@@ -1492,18 +1553,30 @@ func (s *Settings) buildForm() {
 		huh.NewConfirm().Title("Allow MCP clients to read all accounts?").Description("Clients may forward mail, contacts, calendars and history to their providers. Accounts — " + s.cfg.SharingAccounts()).Affirmative("Allow").Negative("No").Value(&s.allowMCPSharing),
 		huh.NewConfirm().Title("Also allow MCP actions?").Description("Send, delete, save files, sync, use AI and change calendars. Each action requires local approval via mcp_approval_command.").Affirmative("Allow").Negative("No").Value(&s.allowMCPWrites),
 	}
+	if s.panelSection == settingsPanelSectionMCP {
+		sharingTitle = "MCP access (currently off)"
+		if s.menu.mcp {
+			sharingTitle = "MCP access (currently on)"
+			mcpAccess.Title("Turn off MCP access?").Affirmative("Turn off").Negative("Keep on").Value(&s.menu.change)
+		}
+		sharingFields = []huh.Field{mcpAccess}
+	}
 	if s.mode == SettingsModePanel {
 		sharingFields = append(sharingFields, huh.NewConfirm().Title(s.sharingSaveTitle()).TitleFunc(s.formLabel(s.sharingSaveTitle), []any{&s.allowAISharing, &s.allowBackgroundSharing, &s.allowMCPSharing, &s.allowMCPWrites, &s.aiProvider}).Affirmative("Save").Negative("Cancel").Value(&s.saveButton))
 	}
-	sharingGroup := huh.NewGroup(sharingFields...).Title("AI stays off until you allow access")
+	sharingGroup := huh.NewGroup(sharingFields...).Title(sharingTitle)
 
 	s.refreshAISetupPresetFromRoles()
 
 	// Group 3 — Compact AI setup presets
+	presetHelp := "Choose a preset, or use advanced manual config to assign chat and embeddings separately."
+	if s.panelSection == settingsPanelSectionAI {
+		presetHelp = "Review AI permissions after setup. For MCP only, press Esc and open MCP access."
+	}
 	aiProviderGroup := huh.NewGroup(
 		huh.NewSelect[string]().
-			Title("AI Setup").
-			Description("Choose a preset, or use advanced manual config to assign chat and embeddings separately.").
+			Title("Provider preset").
+			Description(presetHelp).
 			Options(aiSetupPresetOptions(s.aiSetupPreset)...).
 			Value(&s.aiSetupPreset),
 	).Title("AI Setup")
@@ -1573,15 +1646,7 @@ func (s *Settings) buildForm() {
 		huh.NewInput().Title("OpenAI Base URL").Inline(true).Placeholder(defaultOpenAIBaseURL).Value(&s.openAIBaseURL).Validate(validateAIEndpoint),
 		s.openAIKeyInputs[0],
 		huh.NewInput().Title("OpenAI Model").Inline(true).Placeholder(defaultChatModel).Value(&s.openAIModel),
-		huh.NewSelect[string]().
-			Title("Chat Reasoning Effort").
-			Options(
-				huh.NewOption("Low (fastest)", agent.ReasoningEffortLow),
-				huh.NewOption("Medium", agent.ReasoningEffortMedium),
-				huh.NewOption("High", agent.ReasoningEffortHigh),
-				huh.NewOption("XHigh (slowest)", agent.ReasoningEffortXHigh),
-			).
-			Value(&s.agentReasoningEffort),
+		reasoningField(&s.agentReasoningEffort),
 	).WithHideFunc(func() bool { return configAIProvider(s.aiProvider) != "openai" })
 
 	externalEmbeddingFields := []huh.Field{
@@ -1661,17 +1726,23 @@ func (s *Settings) buildForm() {
 	).Title("Offline Cache")
 
 	// Group 4 — Sync & Cleanup preferences
+	pollPlaceholder := "5"
+	if pollMinutesField(s.cfg) == "" {
+		pollPlaceholder = fmt.Sprintf("Keep %ds", s.cfg.Sync.Interval)
+	}
 	syncGroup := huh.NewGroup(
 		huh.NewInput().
-			Title("Poll Interval (minutes)").
+			Title("Poll Interval (minutes, 0 = 60s)").
 			Inline(true).
-			Description("0 = use IMAP IDLE only").
-			Placeholder("5").
+			Placeholder(pollPlaceholder).
 			Value(&s.syncPollStr).
 			Validate(func(v string) error {
+				if v == "" && pollMinutesField(s.cfg) == "" {
+					return nil
+				}
 				n, err := strconv.Atoi(v)
-				if err != nil || n < 0 {
-					return errors.New("must be a non-negative integer")
+				if _, ok := config.PollSeconds(n); err != nil || !ok {
+					return errors.New("enter a valid number of minutes or 0 for the default")
 				}
 				return nil
 			}),
@@ -1680,11 +1751,12 @@ func (s *Settings) buildForm() {
 			Value(&s.syncIDLE),
 		huh.NewSelect[string]().
 			Title("Cleanup Tools").
+			Description("Press W, P or C to open a tool without saving edits.").
 			Options(
 				huh.NewOption("Keep editing settings", settingsCleanupToolNone),
-				huh.NewOption("Automation rules", settingsCleanupToolAutomation),
-				huh.NewOption("Custom prompts", settingsCleanupToolPrompts),
-				huh.NewOption("Cleanup rules", settingsCleanupToolRules),
+				huh.NewOption("W  Automation rules", settingsCleanupToolAutomation),
+				huh.NewOption("P  Custom prompts", settingsCleanupToolPrompts),
+				huh.NewOption("C  Cleanup rules", settingsCleanupToolRules),
 			).
 			Value(&s.cleanupToolSelection),
 		offlineCacheSelect(),
@@ -1695,9 +1767,8 @@ func (s *Settings) buildForm() {
 			Negative("Skip").
 			Value(&s.reclaimOfflineCacheStorage),
 		huh.NewInput().
-			Title("Auto-Cleanup Schedule (hours)").
+			Title("Auto-Cleanup Schedule (hours, 0 = disabled)").
 			Inline(true).
-			Description("0 = disabled").
 			Placeholder("24").
 			Value(&s.cleanupScheduleStr).
 			Validate(func(v string) error {
@@ -1709,43 +1780,18 @@ func (s *Settings) buildForm() {
 			}),
 	).Title("Sync & Cleanup")
 
-	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMemories {
-		s.refreshMemoryStoreStats()
+	if s.panelSection == settingsPanelSectionMemories && s.menu.edit.action == "" && s.cancelMemoryStats == nil {
+		s.memoryStatsLoading = true
+	}
+	var memoryStatus huh.Field = &settingsNote{Note: huh.NewNote().Title("Current status"), description: s.memoryStatusDescription}
+	if s.mode != SettingsModePanel {
+		memoryStatus = hideSettingsFieldWhen(huh.NewNote(), func() bool { return true })
 	}
 	memorySetupGroup := huh.NewGroup(
 		huh.NewNote().
 			Title("Herald Memories").
 			Description("Store local, source-backed relationship context for replies, contacts, chat, and optional Obsidian output."),
-		hideSettingsFieldWhen(
-			huh.NewNote().
-				Title("Current status").
-				DescriptionFunc(s.formLabel(func() string {
-					if s.mode == SettingsModePanel && s.panelSection != settingsPanelSectionMemories {
-						return ""
-					}
-					return s.memoryStatusDescription()
-				}), []any{
-					&s.memoryEnabled,
-					&s.memoryDirectory,
-					&s.memorySourceFolders,
-					&s.memoryTaskChoices,
-					&s.memoryVaultPath,
-					&s.memoryObsidianEnabled,
-					&s.memoryYAMLHeaders,
-					&s.memoryLinkMode,
-					&s.memoryTagMode,
-					&s.memoryUpdateCadence,
-					&s.memoryLowConfidenceDisposition,
-					&s.memoryChatThresholdStr,
-					&s.memoryDossierThresholdStr,
-					&s.memoryObsidianThresholdStr,
-					&s.memoryComposeThresholdStr,
-					&s.memoryMatchThresholdStr,
-					&s.memoryStaleAfterDaysStr,
-					&s.memoryRetentionDaysStr,
-				}),
-			func() bool { return s.mode != SettingsModePanel },
-		),
+		memoryStatus,
 		huh.NewConfirm().
 			Title("Herald Memories").
 			Affirmative("On").
@@ -1938,7 +1984,7 @@ func (s *Settings) buildForm() {
 	composeGroup := huh.NewGroup(
 		huh.NewText().
 			Title("Email Signature").
-			Description("Enter=newline. Tab=Save. Empty disables. Bare -- gets space.").
+			Description("Enter=newline. Tab moves to Save. Empty disables. Bare -- gets space.").
 			Placeholder("-- \nYour Name").
 			Lines(5).
 			Value(&s.signatureText),
@@ -1981,18 +2027,7 @@ func (s *Settings) buildForm() {
 			Title("Current Theme").
 			Options(settingsThemeOptions()...).
 			Value(&s.themeName),
-		huh.NewSelect[string]().Title("Image style").Description("Static CRT effects for inline images. Open/save keeps originals.").Options(
-			huh.NewOption("Follow theme", "auto"),
-			huh.NewOption("Original", "original"),
-			huh.NewOption("Amber CRT", "amber-crt"),
-			huh.NewOption("Burnt Amber CRT", "burnt-amber-crt"),
-			huh.NewOption("Vault Green CRT", "vault-green-crt"),
-			huh.NewOption("Dark Olive CRT", "dark-olive-crt"),
-			huh.NewOption("Gloom CRT (original colors)", "gloom-crt"),
-			huh.NewOption("Old Color TV", "old-color-tv"),
-			huh.NewOption("Worn VHS", "worn-vhs"),
-			huh.NewOption("Haunted Broadcast", "haunted-broadcast"),
-		).Value(&s.imageStyle),
+		huh.NewSelect[string]().Title("Image style").Description("Static CRT effects for inline images. Open/save keeps originals.").Options(settingsImageStyleOptions()...).Value(&s.imageStyle),
 		huh.NewConfirm().Title("Mail symbols and emoji").Description("Stars, unread, attachment and thread markers. Off uses plain text for limited fonts.").Affirmative("On").Negative("Plain text").Value(&s.mailSymbols),
 		huh.NewConfirm().Title("Wide emoji in Timeline").Description("Auto may show [emoji] in lists and [] in split readers and Save. Choose Wide for two-cell emoji.").Affirmative("Wide").Negative("Auto").Value(&s.wideEmoji),
 		huh.NewInput().
@@ -2057,10 +2092,14 @@ func (s *Settings) buildForm() {
 			Value(&s.saveButton),
 	).Title("Theme Editor")
 
+	signatureHelp := "Enter=newline. Tab moves to Save. Empty disables. Bare -- gets space."
+	if s.menu.edit.action == "sourceSignature" {
+		signatureHelp = s.menu.edit.label + " · Clear to use default. Tab moves to Save."
+	}
 	panelSignatureGroup := huh.NewGroup(
 		huh.NewText().
 			Title("Email Signature").
-			Description("Enter=newline. Tab=Save. Empty disables. Bare -- gets space.").
+			Description(signatureHelp).
 			Placeholder("-- \nYour Name").
 			Lines(5).
 			Value(&s.signatureText),
@@ -2153,7 +2192,7 @@ func (s *Settings) buildForm() {
 	).Title("Connect mail account")
 
 	existingAccountEditGroup := huh.NewGroup(
-		&settingsTitleNote{
+		&settingsNote{
 			Note: huh.NewNote().DescriptionFunc(s.formLabel(func() string {
 				capability := s.accountDetailCapability()
 				if capability == "" {
@@ -2390,6 +2429,10 @@ func (s *Settings) buildForm() {
 				}
 			}
 		case settingsPanelSectionAI:
+			if focused := s.aiValueGroup(); focused != nil {
+				groups = []*huh.Group{focused}
+				break
+			}
 			groups = []*huh.Group{
 				aiProviderGroup,
 				advancedAIGroup,
@@ -2404,12 +2447,18 @@ func (s *Settings) buildForm() {
 			if s.hasAIModelWarning() {
 				groups = append([]*huh.Group{ollamaWarningGroup}, groups...)
 			}
+		case settingsPanelSectionMCP:
+			groups = []*huh.Group{sharingGroup}
 		case settingsPanelSectionSync:
 			groups = []*huh.Group{
 				syncGroup,
 				saveGroup.Title("Sync & Cleanup"),
 			}
 		case settingsPanelSectionMemories:
+			if group := map[string]*huh.Group{"tasks": memoryTasksGroup, "vault": memoryObsidianGroup, "extraction": memoryExtractionGroup, "advanced": memoryAdvancedGroup}[s.menu.edit.action]; group != nil {
+				groups = []*huh.Group{group, saveGroup.Title("Memories")}
+				break
+			}
 			groups = []*huh.Group{
 				memorySetupGroup,
 				memoryTasksGroup,
@@ -2526,24 +2575,6 @@ func (s *Settings) layoutGroup() *huh.Group {
 	return huh.NewGroup(spacing, files,
 		huh.NewConfirm().Affirmative("Save").Negative("Cancel").Value(&s.saveButton),
 	).Title("Layout")
-}
-
-func (s *Settings) buildPanelMenuForm() {
-	menu := s.newSettingsMenu()
-	s.panelLists = []*huh.Select[string]{menu.Select}
-	s.form = huh.NewForm(huh.NewGroup(menu)).
-		WithTheme(huh.ThemeFunc(s.settingsFormTheme)).
-		WithShowHelp(true).
-		WithShowErrors(true).
-		WithKeyMap(settingsPanelMenuKeyMap())
-
-	if s.width > 0 {
-		s.form = s.form.WithWidth(s.formWidth())
-	}
-	if s.height > 0 {
-		s.form = s.form.WithHeight(s.formHeight())
-	}
-	s.prepareFormForView()
 }
 
 func (s *Settings) buildAccountsListForm() {
@@ -2916,6 +2947,11 @@ func themeColorSwatch(label, value string) string {
 	}
 	block := lipgloss.NewStyle().Background(color).Render("  ")
 	return fmt.Sprintf("%s %s %s", label, block, value)
+}
+
+func (s *Settings) focusedFieldFiltering() bool {
+	field, ok := s.form.GetFocusedField().(interface{ GetFiltering() bool })
+	return ok && field.GetFiltering()
 }
 
 func (s *Settings) focusedFieldHandlesKey(msg tea.KeyPressMsg) bool {
@@ -3652,21 +3688,24 @@ func (s *Settings) keyHints() string {
 
 	escHelp := s.focusedFieldEscHelp()
 	if s.panelSection == settingsPanelSectionMenu {
-		if menu, ok := s.form.GetFocusedField().(*settingsMenu); ok {
-			if menu.matches == 0 {
-				return "type: edit filter  │  esc: clear filter"
-			}
-			if menu.matches == 1 && !menu.editing {
-				return "enter: open  │  /: edit filter  │  esc: clear filter"
-			}
-		}
-		switch escHelp {
-		case "apply filter":
-			return "type: filter  │  enter: open  │  esc: apply filter"
-		case "exit filter":
+		switch {
+		case s.menu.picker != nil:
+			return strings.ReplaceAll(s.menu.picker.help(), " • ", "  │  ")
+		case s.menu.lookup != nil:
+			return "esc cancel lookup  │  enter search  │  ↑↓ move"
+		case s.menu.input != nil:
+			return strings.ReplaceAll(inlineTextHelp, " • ", "  │  ")
+		case s.menu.pending != nil:
+			return strings.ReplaceAll(s.draftHelp(), " • ", "  │  ")
+		case s.menu.details:
+			return strings.ReplaceAll(s.valueHelp(), " • ", "  │  ")
+		case s.menu.filter.Focused() && len(s.menu.matches()) > 0:
 			return "type: filter  │  esc: exit filter  │  enter: open category"
-		case "clear filter":
-			return "↑/↓: move  │  enter: open category  │  /: filter  │  esc: clear filter"
+		case s.menu.filter.Value() != "":
+			if len(s.menu.matches()) == 0 {
+				return "type: filter  │  esc: clear filter"
+			}
+			return "enter: open  │  esc: clear filter"
 		default:
 			return "enter: open category  │  /: filter  │  esc: exit settings"
 		}
@@ -3707,9 +3746,8 @@ func (s *Settings) keyHints() string {
 }
 
 func (s *Settings) returnToPanelMenu() tea.Cmd {
-	choice := string(s.panelSection)
-	if choice == "" {
-		choice = s.panelMenuChoice
+	if s.cancelMemoryStats != nil {
+		s.cancelMemoryStats()
 	}
 	next := NewSettingsWithPathAndOptions(
 		SettingsModePanel,
@@ -3722,13 +3760,10 @@ func (s *Settings) returnToPanelMenu() tea.Cmd {
 	next.panelTheme = s.panelTheme
 	next.width = s.width
 	next.height = s.height
-	next.panelMenuChoice = choice
-	next.panelMenuFilter = s.panelMenuFilter
-	next.panelStatus = ""
+	next.menu.restoreFocus(s.panelSection, s.menu)
+	next.aiModelWarning = s.aiModelWarning
 	*s = *next
-	// Form fields and callbacks must bind to the active instance, not next.
-	s.buildForm()
-	return s.form.Init()
+	return nil
 }
 
 func (s *Settings) returnToAccountsList() tea.Cmd {
@@ -3743,9 +3778,8 @@ func (s *Settings) returnToAccountsList() tea.Cmd {
 	next.panelTheme = s.panelTheme
 	next.width = s.width
 	next.height = s.height
+	next.menu.restoreFocus(settingsPanelSectionAccounts, s.menu)
 	next.panelSection = settingsPanelSectionAccounts
-	next.panelMenuChoice = string(settingsPanelSectionAccounts)
-	next.panelMenuFilter = s.panelMenuFilter
 	next.accountsMenuChoice = s.accountsMenuChoice
 	if !settingsListHasOption(next.accountListOptions(), next.accountsMenuChoice) {
 		next.accountsMenuChoice = settingsAccountEditAddMail
@@ -3782,7 +3816,9 @@ func (s *Settings) panelLayout() settingsPanelLayout {
 		h = 24
 	}
 
-	panelW := shortcutHelpMaxWidth
+	// Reserve room for the category rail without squeezing the existing editors.
+	sidebar := w >= 102 && s.panelSection != settingsPanelSectionMenu
+	panelW := shortcutHelpMaxWidth + settingsRailSpace
 	if maxW := w - 4; maxW < panelW {
 		panelW = maxW
 	}
@@ -3794,7 +3830,14 @@ func (s *Settings) panelLayout() settingsPanelLayout {
 	}
 
 	panelH := 36
-	if maxH := h - 4; maxH < panelH {
+	if s.panelSection == settingsPanelSectionMenu || s.panelSection == settingsPanelSectionMCP || s.panelSection == settingsPanelSectionAI && s.menu.edit.action != "" {
+		panelH = 23
+	}
+	margin := 4
+	if s.panelSection == settingsPanelSectionMenu && h < 20 {
+		margin = 3
+	}
+	if maxH := h - margin; maxH < panelH {
 		panelH = maxH
 	}
 	if panelH < 10 {
@@ -3808,11 +3851,16 @@ func (s *Settings) panelLayout() settingsPanelLayout {
 	// Allow room for a save notice without hiding the last category.
 	switch s.panelSection {
 	case settingsPanelSectionMenu:
-		panelH = min(panelH, 18+len(wrapLines(strings.TrimSpace(s.panelStatus), max(20, panelW-10))))
+		if !s.menu.details && s.menu.pending == nil {
+			panelH = min(panelH, 20)
+		}
 	case settingsPanelSectionLayout:
 		panelH = min(panelH, 20)
 	}
 	formW := panelW - 6
+	if sidebar {
+		formW -= settingsRailSpace
+	}
 	if formW < 20 {
 		formW = 20
 	}
@@ -3833,6 +3881,7 @@ func (s *Settings) panelLayout() settingsPanelLayout {
 		formWidth:    formW,
 		formHeight:   formH,
 		themePreview: themePreview,
+		sidebar:      sidebar,
 	}
 }
 
@@ -3870,6 +3919,13 @@ func (s *Settings) wizardBoxWidth() int {
 
 // Init implements tea.Model.
 func (s *Settings) Init() tea.Cmd {
+	if s.form == nil {
+		return nil
+	}
+	if s.panelSection == settingsPanelSectionMemories && s.menu.edit.action == "" && s.cancelMemoryStats == nil {
+		s.memoryStatsLoading = true
+		return tea.Batch(s.form.Init(), s.loadMemoryStats())
+	}
 	return s.form.Init()
 }
 
@@ -3888,11 +3944,46 @@ func (s *Settings) ResetForRetry() tea.Cmd {
 	if s.mode == SettingsModeWizard && s.firstRunAccountOnly {
 		s.form.NextGroup()
 	}
-	return s.form.Init()
+	return s.Init()
+}
+
+// Fixed modal shortcuts are available in the summary and the form.
+func (s *Settings) settingsCleanupShortcut(msg tea.KeyPressMsg) tea.Cmd {
+	var tool string
+	switch shortcutKey(msg) {
+	case "W":
+		tool = settingsCleanupToolAutomation
+	case "P":
+		tool = settingsCleanupToolPrompts
+	case "C":
+		tool = settingsCleanupToolRules
+	default:
+		return nil
+	}
+	if s.menu.pending != nil {
+		s.panelStatus = "Save or discard changes before opening a tool."
+		return nil
+	}
+	s.done = true
+	return func() tea.Msg { return SettingsToolRequestedMsg{Tool: tool} }
 }
 
 // Update implements tea.Model.
 func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if s.done {
+		return s, nil
+	}
+	if result, ok := msg.(settingsMemoryStatsMsg); ok {
+		if s.form != result.form || s.panelSection != settingsPanelSectionMemories {
+			return s, nil
+		}
+		s.memoryStoreStats, s.memoryObsidianSyncState = result.stats, result.vault
+		s.memoryStatsLoading = false
+	}
+	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMenu {
+		return s, s.updateMenu(msg)
+	}
+
 	// Going back to change a recipient must not carry an earlier affirmative choice.
 	_, key := msg.(tea.KeyPressMsg)
 	_, paste := msg.(tea.PasteMsg)
@@ -3923,10 +4014,6 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}()
 	}
 
-	if s.done {
-		return s, nil
-	}
-
 	formMsg := msg
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -3945,17 +4032,9 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return s, cmd
 			}
 		}
-		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionSync {
-			switch shortcutKey(msg) {
-			case "W":
-				s.done = true
-				return s, func() tea.Msg { return SettingsToolRequestedMsg{Tool: settingsCleanupToolAutomation} }
-			case "P":
-				s.done = true
-				return s, func() tea.Msg { return SettingsToolRequestedMsg{Tool: settingsCleanupToolPrompts} }
-			case "C":
-				s.done = true
-				return s, func() tea.Msg { return SettingsToolRequestedMsg{Tool: settingsCleanupToolRules} }
+		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionSync && !s.focusedFieldFiltering() {
+			if cmd := s.settingsCleanupShortcut(msg); cmd != nil {
+				return s, cmd
 			}
 		}
 		if s.mode == SettingsModeWizard && msg.Code == tea.KeyEscape {
@@ -3973,14 +4052,7 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if s.panelSection == settingsPanelSectionAccount || s.panelSection == settingsPanelSectionAddAccount {
 					return s, s.returnToAccountsList()
 				}
-				if s.panelSection == settingsPanelSectionAccounts {
-					return s, s.returnToPanelMenu()
-				}
-				if s.panelSection != settingsPanelSectionMenu {
-					return s, s.returnToPanelMenu()
-				}
-				s.done = true
-				return s, func() tea.Msg { return SettingsCancelledMsg{} }
+				return s, s.returnToPanelMenu()
 			}
 		}
 		if s.shouldOpenThemePickerFromManualInput(msg) {
@@ -4026,23 +4098,13 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Check if the form just completed.
 	if s.form.State == huh.StateCompleted && !s.done {
+		if s.cancelMemoryStats != nil {
+			s.cancelMemoryStats()
+		}
 		if s.isIdentitySection() {
 			return s, tea.Batch(cmd, s.completeIdentityForm())
 		}
 
-		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMenu {
-			menu := s.form.GetFocusedField().(*settingsMenu)
-			s.panelMenuFilter = menu.input.Value()
-			s.panelSection = settingsPanelSection(s.panelMenuChoice)
-			s.panelStatus = ""
-			s.saveButton = true
-			s.buildForm()
-			if s.panelSection == settingsPanelSectionLayout && menu.layoutField == 1 {
-				// Move focus only, without choosing or changing a preference.
-				s.form.NextField()
-			}
-			return s, tea.Batch(cmd, s.form.Init())
-		}
 		if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAccounts {
 			if s.openSelectedAccountFromList() {
 				return s, tea.Batch(cmd, s.form.Init())
@@ -4137,6 +4199,9 @@ func (s *Settings) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View implements tea.Model.
 func (s *Settings) View() tea.View {
+	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMenu {
+		return newHeraldView(lipgloss.Place(s.width, s.height, lipgloss.Center, lipgloss.Center, s.renderMenu()))
+	}
 	s.syncAIDefaults()
 	aiDefaultsChanged := s.syncExternalAIDefaults()
 	currentFormView := s.form.View()
@@ -4188,13 +4253,11 @@ func (s *Settings) View() tea.View {
 }
 
 func (s *Settings) renderPanel() string {
-	// The embedded lists already have an action bar below the panel.
-	// Render their natural height and keep just movement next to the list.
-	if s.panelSection == settingsPanelSectionMenu || s.panelSection == settingsPanelSectionAccounts {
+	if s.panelSection == settingsPanelSectionMenu {
+		return s.renderMenu()
+	}
+	if s.panelSection == settingsPanelSectionAccounts {
 		list := s.form.GetFocusedField().View()
-		if menu, ok := s.form.GetFocusedField().(*settingsMenu); ok && menu.matches <= 1 {
-			return s.renderPanelBox(list)
-		}
 		movement := defaultTheme.Chrome.FormHelp.Style().Render("↑ up • ↓ down")
 		return s.renderPanelBox(strings.Join([]string{list, s.panelDivider(), movement}, "\n"))
 	}
@@ -4211,6 +4274,18 @@ func (s *Settings) renderPanelWithFormView(currentFormView string) string {
 }
 
 func (s *Settings) renderPanelBox(formView string) string {
+	layout := s.panelLayout()
+	if layout.sidebar {
+		height := layout.formHeight + 2
+		if s.panelSection == settingsPanelSectionAccounts {
+			height = min(height, 12)
+		}
+		formView = lipgloss.JoinHorizontal(lipgloss.Top, s.renderCategoryRail(height, true), " ", formView)
+	}
+	return s.framePanel(formView)
+}
+
+func (s *Settings) framePanel(formView string) string {
 	layout := s.panelLayout()
 	border := defaultTheme.Setup.Border.ForegroundColor()
 	if s.panelTheme != nil {
@@ -4235,15 +4310,15 @@ func (s *Settings) renderPanelBox(formView string) string {
 }
 
 func (s *Settings) panelFormView() string {
+	if s.panelSection == settingsPanelSectionMenu {
+		return s.renderMenu()
+	}
 	return s.panelFormViewFrom(strings.TrimRight(s.form.View(), "\n"))
 }
 
 func (s *Settings) panelFormViewFrom(formView string) string {
 	if layout := s.panelLayout(); layout.themePreview {
 		formView = s.themePickerPreview(layout.formWidth) + "\n" + formView
-	}
-	if s.panelSection == settingsPanelSectionMenu {
-		formView = strings.Replace(formView, "enter submit", "enter open • esc exit", 1)
 	}
 	formView = s.panelFormViewWithCalendarProviderHelp(formView)
 	return s.panelFormViewWithFooterDivider(formView)
@@ -4377,6 +4452,34 @@ func settingsLooksLikeFooterHint(text string) bool {
 // this form (Daemon, Semantic, Classification.Prompts, OAuth tokens, etc.) are
 // preserved unchanged.
 func (s *Settings) buildConfig() *config.Config {
+	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionSign {
+		cfg := *s.cfg
+		text := normalizeSignatureText(s.signatureText)
+		if s.menu.edit.action == "sourceSignature" {
+			cfg.Sources = append([]config.SourceConfig(nil), cfg.Sources...)
+			cfg.Sources[s.menu.edit.field].Compose.Signature.Text = text
+		} else {
+			cfg.Compose.Signature.Text = text
+		}
+		return &cfg
+	}
+	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAI {
+		if cfg := s.editedAIConfig(); cfg != nil {
+			return cfg
+		}
+	}
+	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionMemories {
+		cfg := *s.cfg
+		cfg.Memories = s.buildMemorySettingsConfig(cfg.Memories)
+		return &cfg
+	}
+	if s.panelSection == settingsPanelSectionMCP {
+		cfg := *s.cfg
+		if !s.menu.mcp || s.menu.change {
+			cfg.SetMCPSharing(s.allowMCPSharing)
+		}
+		return &cfg
+	}
 	s.refreshAISetupPresetFromRoles()
 	s.applyAISetupPreset()
 	s.ensureProviderDefaults()
@@ -4490,11 +4593,23 @@ func (s *Settings) buildConfig() *config.Config {
 		cfg.AI.Agent = config.AgentConfig{}
 	}
 
-	// Sync & cleanup
-	if n, err := strconv.Atoi(s.syncPollStr); err == nil {
-		cfg.Sync.PollIntervalMinutes = n
+	// Keep runtime seconds and legacy preferences untouched unless edited.
+	if s.mode == SettingsModeWizard {
+		if n, err := strconv.Atoi(s.syncPollStr); err == nil {
+			cfg.Sync.PollIntervalMinutes = n
+		}
+		cfg.Sync.IDLEEnabled = s.syncIDLE
+	} else if s.panelSection == settingsPanelSectionSync {
+		if s.syncPollStr != pollMinutesField(s.cfg) {
+			minutes, err := strconv.Atoi(s.syncPollStr)
+			if seconds, ok := config.PollSeconds(minutes); err == nil && ok {
+				cfg.Sync.Interval, cfg.Sync.PollIntervalMinutes = seconds, minutes
+			}
+		}
+		if s.syncIDLE != s.cfg.Sync.Idle {
+			cfg.Sync.Idle, cfg.Sync.IDLEEnabled = s.syncIDLE, s.syncIDLE
+		}
 	}
-	cfg.Sync.IDLEEnabled = s.syncIDLE
 	cfg.Cache.StoragePolicy = config.NormalizeCacheStoragePolicy(s.cacheStoragePolicy)
 	if n, err := strconv.Atoi(s.cleanupScheduleStr); err == nil {
 		cfg.Cleanup.ScheduleHours = n
@@ -4539,10 +4654,23 @@ func (s *Settings) buildConfig() *config.Config {
 	return &cfg
 }
 
+// Keep a custom interval such as 90 seconds exact. An empty field shows
+// the current value as a placeholder until a whole minute is entered.
+func pollMinutesField(cfg *config.Config) string {
+	seconds := cfg.Sync.Interval
+	if seconds%60 != 0 {
+		return ""
+	}
+	if seconds == 60 && cfg.Sync.PollIntervalMinutes == 0 {
+		return "0"
+	}
+	return strconv.Itoa(seconds / 60)
+}
+
 func (s *Settings) buildMemorySettingsConfig(existing memory.Settings) memory.Settings {
 	settings := existing
 	settings.ApplyDefaults()
-	settings.Enabled = s.memoryEnabled
+	settings.SetEnabled(s.memoryEnabled)
 	settings.Immutable = true
 	settings.Directory = strings.TrimSpace(firstNonEmptyString(s.memoryDirectory, memory.DefaultDirectory))
 	settings.Profile = "obsidian-friendly"
@@ -4898,7 +5026,7 @@ func (s *Settings) requiresOllamaModelValidation(candidate *config.Config) bool 
 	if s.mode == SettingsModeWizard && s.firstRunPreferencesOnly {
 		return aicheck.OllamaConfigured(candidate)
 	}
-	if s.mode == SettingsModePanel && s.panelSection == settingsPanelSectionAI {
+	if s.mode == SettingsModePanel && (s.panelSection == settingsPanelSectionAI || s.panelSection == settingsPanelSectionMenu) {
 		return aicheck.RequiresOllamaModelValidation(s.cfg, candidate)
 	}
 	return false
@@ -5781,6 +5909,9 @@ func (s *Settings) sharingSaveTitle() string {
 			return "on"
 		}
 		return "off"
+	}
+	if s.panelSection == settingsPanelSectionMCP {
+		return "Save changes: MCP " + state(s.allowMCPSharing || (s.menu.mcp && !s.menu.change))
 	}
 	enabled := s.allowAISharing && configAIProvider(s.aiProvider) != "disabled"
 	return "Save changes: AI " + state(enabled) + " / Background " + state(enabled && s.allowBackgroundSharing) + " / MCP read " + state(s.allowMCPSharing) + " / actions " + state(s.allowMCPSharing && s.allowMCPWrites)

@@ -210,3 +210,51 @@ func TestMailConfigProjectionKeepsTokenReferenceScoped(t *testing.T) {
 	cfg.Gmail.TokenRef = "unrelated-google-token"
 	validateAccountSettingsCmd(SettingsSavedMsg{Config: cfg, ValidationSourceID: "proton"}, "")()
 }
+
+func TestGoogleRefreshFailureShowsRecoveryInsteadOfJSON(t *testing.T) {
+	m := makeSizedModel(t, 80, 24)
+	m.SetConfig(&config.Config{Sources: []config.SourceConfig{{ID: "solo", AccountID: "solo", Kind: "mail", Provider: "gmail", Google: config.GoogleConfig{Email: "solo@example.test"}}}})
+	m.timeline.emails = mockEmails()
+	m.updateTimelineTable()
+	m.loading = true
+	m.syncCountsSettled = false
+	message := "Connection failed: failed to refresh OAuth2 token: {\n  \"error\": \"invalid_grant\",\n  \"error_description\": \"Bad Request\"\n}"
+	m.Update(LoadingMsg{Info: models.ProgressInfo{Phase: "error", Message: message}})
+	assertClean := func(view string) {
+		t.Helper()
+		view = stripANSI(view)
+		for _, bad := range []string{"invalid_grant", "Bad Request", "Live sync in progress"} {
+			if strings.Contains(view, bad) {
+				t.Errorf("unexpected %q in %s", bad, view)
+			}
+		}
+	}
+	strip := stripANSI(m.renderTopSyncStrip())
+	assertClean(strip)
+	if strings.Contains(strip, "\n") || !strings.Contains(strip, "Accounts") || !strings.Contains(strip, "sign in") {
+		t.Errorf("expected one-line recovery action: %q", strip)
+	}
+	assertClean(m.renderStatusBar())
+	assertClean(m.renderLoadingView())
+	m.Update(SyncEventMsg{Event: models.FolderSyncEvent{Folder: "INBOX", Phase: models.SyncPhaseError, Message: message, Error: message}})
+	assertClean(m.renderStatusBar())
+	if !strings.Contains(stripANSI(m.renderStatusBar()), "r sign in") {
+		t.Error("missing sign-in key after sync ends")
+	}
+	if _, _, handled := m.handleAccountSwitcherKey(shortcutKeyPressMsg("alt+A")); !handled || !m.showAccountSwitcher {
+		t.Fatal("account switcher unavailable")
+	}
+	assertClean(m.renderAccountSwitcherPanel())
+	_, cmd, handled := m.handleAccountSwitcherKey(shortcutKeyPressMsg("r"))
+	if !handled || cmd == nil {
+		t.Fatal("could not start sign-in")
+	}
+	if msg, ok := cmd().(OAuthRequiredMsg); !ok || msg.ValidationSourceID != "solo" {
+		t.Fatal("incorrect OAuth sign-in target")
+	}
+	m.progressInfo = models.ProgressInfo{Phase: "error", Message: "Connection failed: context deadline exceeded"}
+	title, detail := m.topSyncStripSegments()
+	if strings.Contains(title, "progress") || !strings.Contains(detail, "deadline exceeded") {
+		t.Errorf("expected a network failure, got %q %q", title, detail)
+	}
+}

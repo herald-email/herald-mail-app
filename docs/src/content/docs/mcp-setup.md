@@ -20,13 +20,25 @@ go build -o bin/herald ./cmd/herald
 Use `./bin/herald` instead of `herald` in the examples below when you are
 testing the checkout binary directly.
 
-Use the same config path as the TUI:
+## Review MCP access
+
+For an existing config, run the following command in your terminal before connecting a client. You can also open Herald and press **Shift+S → MCP access**.
+
+```sh
+herald settings mcp -config ~/.herald/conf.yaml
+```
+
+Review what attached clients can access across all configured accounts. They can read cached data, request changes and forward results to their own providers. Choose **Yes** only for trusted clients, **No** to revoke access, or **Keep** to leave the current decision unchanged. Confirm your changes before saving. This leaves AI and background permissions unchanged.
+
+Start the server with the same config. `herald mcp` uses standard input for JSON-RPC and never prompts for permission.
 
 ```sh
 herald mcp -config ~/.herald/conf.yaml
 ```
 
 ## Quick smoke test
+
+Check that the server can list tools with the config you just reviewed.
 
 ```sh
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | herald mcp -config ~/.herald/conf.yaml
@@ -42,7 +54,7 @@ Use the same `-config` path for the TUI, daemon, and MCP server. Cache-only tool
 | --- | --- |
 | Recent/unread mail, keyword search, sender stats, contacts, rules, dry-run cleanup previews, and stored classifications | Run the TUI or daemon long enough to populate the SQLite cache. |
 | Body lookup, summaries, action items, and draft replies | Open the email in the TUI first so body text is cached. Listing outputs include `message_id=...` for follow-up calls. |
-| Semantic search, summaries, classification, and action-item extraction | Configure an AI provider such as Ollama, Claude, or OpenAI-compatible settings. |
+| Semantic search, summaries, classification, and action-item extraction | Configure an AI provider and grant AI sharing separately in [Settings](/features/settings/). |
 | Sync, drafts, attachments, sending, folder changes, and mail mutations | Start `herald serve -config ~/.herald/conf.yaml`; `herald status` should report a running daemon. |
 
 ## Claude Code

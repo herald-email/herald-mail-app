@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,20 +119,26 @@ type tagsResponse struct {
 // ValidateOllamaModels confirms that configured local Ollama model names are
 // present in /api/tags. It never pulls or runs a model.
 func ValidateOllamaModels(ctx context.Context, cfg *config.Config) Result {
-	host := ollamaHost(cfg)
-	result := Result{Host: host}
-	if !OllamaConfigured(cfg) {
-		return result
-	}
-	if err := aipolicy.Validate(host); err != nil {
-		return Result{Host: "[invalid endpoint]", Failure: err}
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaultOllamaTimeout)
 	defer cancel()
+	result := Result{Host: ollamaHost(cfg)}
+	for _, target := range ollamaTargets(cfg) {
+		result = validateHost(ctx, target.host, target.models)
+		if !result.OK() {
+			return result
+		}
+	}
+	return result
+}
 
+func validateHost(ctx context.Context, host string, models []MissingModel) Result {
+	if err := aipolicy.Validate(host); err != nil {
+		return Result{Host: "[invalid endpoint]", Failure: err}
+	}
+	result := Result{Host: host}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(host, "/")+"/api/tags", nil)
 	if err != nil {
 		result.Failure = aipolicy.RequestError(err)
@@ -163,7 +170,7 @@ func ValidateOllamaModels(ctx context.Context, cfg *config.Config) Result {
 			installed[name] = true
 		}
 	}
-	for _, required := range requiredModels(cfg) {
+	for _, required := range models {
 		if !modelInstalled(installed, required.Name) {
 			result.Missing = append(result.Missing, required)
 		}
@@ -172,55 +179,45 @@ func ValidateOllamaModels(ctx context.Context, cfg *config.Config) Result {
 }
 
 func RequiresOllamaModelValidation(previous, candidate *config.Config) bool {
-	if !OllamaConfigured(candidate) {
-		return false
-	}
-	if previous == nil || !OllamaConfigured(previous) {
-		return true
-	}
-	return strings.TrimRight(ollamaHost(previous), "/") != strings.TrimRight(ollamaHost(candidate), "/") ||
-		strings.Join(requiredModelNames(previous), "\x00") != strings.Join(requiredModelNames(candidate), "\x00")
+	next := ollamaTargets(candidate)
+	return len(next) > 0 && !slices.EqualFunc(ollamaTargets(previous), next, func(a, b ollamaTarget) bool {
+		return a.host == b.host && slices.Equal(a.models, b.models)
+	})
 }
 
 func OllamaConfigured(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	provider := strings.TrimSpace(cfg.AI.Provider)
-	if provider == "disabled" {
-		return false
-	}
-	return strings.TrimSpace(cfg.Ollama.Host) != "" && (usesOllamaChat(cfg) || cfg.EffectiveEmbeddingProvider() == config.EmbeddingProviderOllama)
+	return len(ollamaTargets(cfg)) > 0
 }
 
-func requiredModels(cfg *config.Config) []MissingModel {
-	if cfg == nil {
+type ollamaTarget struct {
+	host   string
+	models []MissingModel
+}
+
+// Query a shared host once. With separate hosts each only needs its own model.
+func ollamaTargets(cfg *config.Config) []ollamaTarget {
+	if cfg == nil || strings.TrimSpace(cfg.AI.Provider) == "disabled" {
 		return nil
 	}
-	var required []MissingModel
-	if usesOllamaChat(cfg) {
-		required = append(required, MissingModel{Role: "chat/classification", Name: modelValue(cfg.Ollama.Model, defaultOllamaModel)})
+	var targets []ollamaTarget
+	if usesOllamaChat(cfg) && strings.TrimSpace(cfg.Ollama.Host) != "" {
+		chat := MissingModel{Role: "chat/classification", Name: modelValue(cfg.Ollama.Model, defaultOllamaModel)}
+		targets = append(targets, ollamaTarget{host: strings.TrimRight(ollamaHost(cfg), "/"), models: []MissingModel{chat}})
 	}
 	if cfg.EffectiveEmbeddingProvider() == config.EmbeddingProviderOllama {
-		required = append(required, MissingModel{Role: "embedding", Name: effectiveEmbeddingModel(cfg)})
-	}
-	if len(required) == 2 && required[0].Name == required[1].Name {
-		chat := required[0].Name
-		return []MissingModel{{Role: "chat/classification and embedding", Name: chat}}
-	}
-	return required
-}
-
-func requiredModelNames(cfg *config.Config) []string {
-	required := requiredModels(cfg)
-	names := make([]string, 0, len(required))
-	for _, model := range required {
-		if name := strings.TrimSpace(model.Name); name != "" {
-			names = append(names, name)
+		host := strings.TrimRight(cfg.EmbeddingEndpoint(), "/")
+		embed := MissingModel{Role: "embedding", Name: effectiveEmbeddingModel(cfg)}
+		if len(targets) > 0 && targets[0].host == host {
+			if targets[0].models[0].Name == embed.Name {
+				targets[0].models[0].Role = "chat/classification and embedding"
+			} else {
+				targets[0].models = append(targets[0].models, embed)
+			}
+		} else if host != "" {
+			targets = append(targets, ollamaTarget{host: host, models: []MissingModel{embed}})
 		}
 	}
-	sort.Strings(names)
-	return dedupeStrings(names)
+	return targets
 }
 
 func usesOllamaChat(cfg *config.Config) bool {

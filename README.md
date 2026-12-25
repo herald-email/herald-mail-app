@@ -266,7 +266,9 @@ For a local binary with OAuth defaults built in, copy `.herald-dev.env.example` 
 
 ## Configuration
 
-Config file: `~/.herald/conf.yaml`
+Herald uses `~/.herald/conf.yaml` by default. Press **Shift+S** to open [Settings](docs/src/content/docs/features/settings.md). Use the arrows to preview categories or type `/mcp`, `/cache`, `/rules`, or `/identities` to find a task. Press **Tab** to focus the values, then **↑** or **↓** to select a row. Use **Space** to toggle a switch or **←** and **→** to adjust a value. In **AI**, use **←** and **→** on **Provider** for chat or **Embed provider** for embeddings. On **Chat model** or **Embeddings**, press **Enter** to search, **↑** or **↓** to navigate and **Enter** again to select. In the list, press **Ctrl+T** on each model you want to compare. Response times appear beside the names. Press **Ctrl+B**, then **Enter**, to test all matches and sort them fastest first. **Space** on the model row lets you type a custom ID. Press **t** on either model row to test it and see the response time. Press **End** then **Enter** on **Test connection** to test both with sample text. API charges may apply. Press **Enter** to edit **Endpoint** or a masked **API key** in place. **Ctrl+U** clears the field. Use **↑** or **↓** to keep the edit and move on. **Esc** cancels typing. **Ctrl+S** saves all changes across categories, including the current field.
+
+For an existing config, run `herald settings` to review AI, background processing and MCP permissions, sync, offline cache and the keyboard profile. For each permission, choose **Yes**, **No**, or **Keep**. Review the changes and confirm before saving. Use `herald settings -config PATH` for a different config.
 
 The `ollama:` block is optional. Leave it out when you only want mail sync,
 reading, compose, search, cleanup, Calendar, and settings. Add it later for
@@ -348,6 +350,8 @@ The daemon now uses an authenticated Unix socket. Start every client with the sa
 
 Herald exposes an MCP server over stdio through `herald mcp`, so AI tools can read and manage email without opening the TUI. The legacy `herald-mcp-server` binary remains available as a compatibility wrapper for older MCP configs.
 
+Before connecting a client, run `herald settings mcp -config ~/.herald/conf.yaml` or press **Shift+S → MCP access** in Herald. Review the scope and save your decision. This changes only MCP access, even with AI disabled. Clients can access data across all configured accounts and may forward results to their providers. Only grant access to trusted clients. Use the same config for `herald mcp`, which never prompts for consent.
+
 ![Herald MCP server demo](assets/demo/mcp-demo.gif)
 
 ```bash
@@ -428,7 +432,7 @@ herald status
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Recent/unread/search/sender stats/classification reads and cleanup dry-run previews | Open the TUI or run the daemon so the SQLite cache has synced mail.              |
 | Email body, summaries, action items, and draft replies                              | Open the email in the TUI first so its body text is cached.                      |
-| Semantic search, summaries, classification, and action-item extraction              | Configure an AI provider, such as Ollama, Claude, or OpenAI-compatible settings. |
+| Semantic search, summaries, classification, and action-item extraction              | Configure an AI provider and grant AI sharing separately in Settings → AI.       |
 | Sync, drafts, attachments, send/reply/forward, folder changes, and mail mutations   | Start `herald serve` with the same `-config` used by the MCP server.             |
 
 If `herald serve` exits with `wildcard not at end`, upgrade Herald; older binaries had an invalid daemon route pattern for folder rename.

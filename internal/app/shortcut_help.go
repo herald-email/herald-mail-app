@@ -299,8 +299,12 @@ func (m *Model) invalidateSettingsBackdrop() {
 }
 
 func (m *Model) settingsBackdropKey() string {
+	var hints string
+	if m.settingsPanel != nil {
+		hints = m.settingsPanel.keyHints()
+	}
 	return fmt.Sprintf(
-		"%dx%d|tab:%d|logs:%t|full:%t|loading:%t|events:%d|filters:%d",
+		"%dx%d|tab:%d|logs:%t|full:%t|loading:%t|events:%d|filters:%d|hints:%s",
 		m.windowWidth,
 		m.windowHeight,
 		m.activeTab,
@@ -309,6 +313,7 @@ func (m *Model) settingsBackdropKey() string {
 		m.loading && !m.hasVisibleStartupData(),
 		m.calendarEventsVersion,
 		m.calendarFiltersVersion,
+		hints,
 	)
 }
 

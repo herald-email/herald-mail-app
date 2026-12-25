@@ -2,13 +2,107 @@ package app
 
 import (
 	"github.com/fugue-labs/gollem/core"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
 	"github.com/herald-email/herald-mail-app/internal/ai"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/config"
-	"path/filepath"
-	"strings"
-	"testing"
 )
+
+func TestMCPAccessSettingsRoundTrip(t *testing.T) {
+	for _, provider := range []string{"disabled", "openai"} {
+		t.Run(provider, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			cfg := ollamaAppConfig("http://localhost:11434", "chat", "embed")
+			cfg.AI.Provider = provider
+			cfg.GrantSharing(provider == "openai", provider == "openai", false)
+			if err := cfg.Save(path); err != nil {
+				t.Fatal(err)
+			}
+			for _, allow := range []bool{true, false} {
+				before, err := config.Load(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := NewSettingsWithPath(SettingsModePanel, before, path)
+				s.setSize(80, 24)
+				s = openSettingsPanelCategoryForTest(t, s, "MCP access")
+				view := renderSettingsViewForTest(t, s, 80, 24)
+				prompt := "Allow attached MCP clients access?"
+				if !allow {
+					prompt = "Turn off MCP access?"
+				}
+				for _, want := range []string{prompt, "all accounts", "Save", "Cancel"} {
+					if !strings.Contains(view, want) {
+						t.Fatalf("missing %q on the MCP page:\n%s", want, view)
+					}
+				}
+				if s.allowMCPSharing {
+					t.Fatal("MCP permission was preselected")
+				}
+				if !allow && s.buildConfig().CheckSharing("mcp") != nil {
+					t.Fatal("existing grant should be preserved by default")
+				}
+				s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyLeft})
+				s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+				_, messages := updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+				var saved SettingsSavedMsg
+				for _, msg := range messages {
+					if m, ok := msg.(SettingsSavedMsg); ok {
+						saved = m
+					}
+				}
+				if saved.Config == nil || !saved.ReturnToMenu || saved.ValidateAccount || saved.ValidateCalendar || saved.ValidateOllamaModels {
+					t.Fatal("expected a direct save without provider validation")
+				}
+				want := *before
+				want.Sharing.Revision = saved.Config.Sharing.Revision
+				want.Sharing.MCP = ""
+				if allow {
+					want.Sharing.MCP = before.SharingFingerprint("mcp")
+				}
+				if !reflect.DeepEqual(saved.Config, &want) {
+					t.Fatal("expected only the MCP grant to change")
+				}
+				if err := saved.Config.Save(path); err != nil {
+					t.Fatal(err)
+				}
+				loaded, err := config.Load(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := loaded.CheckSharing("mcp"); (err == nil) != allow {
+					t.Fatalf("MCP allowed=%t after reload, got %v", allow, err)
+				}
+				if !allow && before.CheckSharing("mcp") == nil {
+					t.Fatal("running MCP client missed revocation")
+				}
+			}
+		})
+	}
+}
+
+func TestMCPAccessAfterLeavingAISetup(t *testing.T) {
+	s := NewSettings(SettingsModePanel, nil)
+	s = openSettingsPanelCategoryForTest(t, s, "AI")
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEscape})
+	// Left cycles the selected provider. Tab returns to categories.
+	s = updateSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyTab})
+	s = updateSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyDown})
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s.form == nil || !strings.Contains(s.form.View(), "Allow attached MCP clients access?") {
+		t.Fatalf("could not open MCP access after Esc from AI Setup:\n%s", stripANSI(s.renderPanel()))
+	}
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyLeft})
+	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if s.panelSection != settingsPanelSectionMenu || s.allowMCPSharing || s.cfg.CheckSharing("mcp") == nil {
+		t.Fatal("Esc did not discard MCP access choice")
+	}
+}
 
 func TestConsentSaveRebuildsAIClient(t *testing.T) {
 	previous := ollamaAppConfig("http://localhost:11434", "chat", "embed")

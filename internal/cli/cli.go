@@ -462,6 +462,7 @@ const (
 	rootCommandStatus
 	rootCommandStop
 	rootCommandSync
+	rootCommandSettings
 	rootCommandMCP
 	rootCommandSSH
 	rootCommandMigrate
@@ -534,6 +535,8 @@ func rootCommandFromArgs(args []string) (rootCommand, []string) {
 		return rootCommandStop, args[2:]
 	case "sync":
 		return rootCommandSync, args[2:]
+	case "settings":
+		return rootCommandSettings, args[2:]
 	case "mcp":
 		return rootCommandMCP, args[2:]
 	case "ssh":
@@ -684,6 +687,11 @@ func Main() {
 		return
 	case rootCommandSync:
 		runSync(args)
+		return
+	case rootCommandSettings:
+		if err := runSettings(args, os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 		return
 	case rootCommandMCP:
 		if err := mcpserver.Run("herald mcp", args); err != nil {
@@ -857,6 +865,7 @@ func printRootHelp(w io.Writer, executable string, fs *flag.FlagSet) {
 	fmt.Fprintf(w, "  %s <subcommand> [flags]\n", executable)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintf(w, "  %s settings [mcp]  # Review permissions and preferences in an existing config\n", executable)
 	fmt.Fprintf(w, "  %s mcp     # Start the stdio MCP server (legacy wrapper: herald-mcp-server)\n", executable)
 	fmt.Fprintf(w, "  %s ssh     # Serve the Herald TUI over SSH (legacy wrapper: herald-ssh-server)\n", executable)
 	fmt.Fprintf(w, "  %s bridge-trust -cert <file> # Trust a local Proton Mail Bridge public certificate\n", executable)
@@ -884,6 +893,7 @@ func printRootHelp(w io.Writer, executable string, fs *flag.FlagSet) {
 	fmt.Fprintf(w, "  %s --demo -theme jade-signal # Preview a built-in app theme without saving config\n", executable)
 	fmt.Fprintf(w, "  %s --demo --open 'herald://mail/search?folder=INBOX&q=invoice' # Open a Herald deep link in demo mode\n", executable)
 	fmt.Fprintf(w, "  %s mcp --demo              # Run the MCP server with deterministic demo data\n", executable)
+	fmt.Fprintf(w, "  %s settings mcp -config custom.yaml  # Review MCP access only\n", executable)
 	fmt.Fprintf(w, "  %s ssh -addr :2222         # Serve the TUI over SSH\n", executable)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Log files are created as herald_YYYYMMDD_HHMMSS.log in the user log directory")

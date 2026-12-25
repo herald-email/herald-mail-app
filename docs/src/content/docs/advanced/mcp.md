@@ -21,10 +21,11 @@ Herald passes a JSON object with `accounts`, `tool` and `arguments` on standard 
 
 ## Install or Build
 
-Use the same profile as the TUI and daemon.
+After installing Herald and completing account setup, review access in an interactive terminal. You can run `herald settings mcp` or press **Shift+S → MCP access** in Herald. Only allow clients you trust with data from all configured accounts, then confirm the change.
 
 ```sh
 go install github.com/herald-email/herald-mail-app/cmd/herald@v0.14.0-beta.1
+herald settings mcp -config ~/.herald/conf.yaml
 herald mcp -config ~/.herald/conf.yaml
 ```
 
@@ -33,10 +34,11 @@ for `herald` in the examples:
 
 ```sh
 go build -o bin/herald ./cmd/herald
+./bin/herald settings mcp -config ~/.herald/conf.yaml
 ./bin/herald mcp -config ~/.herald/conf.yaml
 ```
 
-Smoke-test the server:
+The server reads JSON-RPC from standard input and never prompts for consent. To check access and list tools in a single command, run the following smoke test.
 
 ```sh
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | herald mcp -config ~/.herald/conf.yaml
@@ -56,7 +58,7 @@ MCP has a few capability levels because some tools read the SQLite cache while o
 | --- | --- |
 | Cache-only read tools such as recent mail, unread mail, keyword search, sender stats, contacts, rules, dry-run cleanup previews, and stored classifications | Run the TUI or daemon long enough to sync the SQLite cache. |
 | Body lookup, email summaries, action-item extraction, and draft-reply generation | Cache the message body first, usually by opening the email in the TUI. MCP listing outputs include `message_id=...` for these follow-up tools. |
-| Semantic search, summarization, classification, action items, and AI draft replies | Configure an AI provider in settings or YAML. Ollama can also provide embeddings for semantic search. |
+| Semantic search, summarization, classification, action items, and AI draft replies | Configure an AI provider and grant AI sharing separately in [Settings](/features/settings/). Ollama can also provide embeddings for semantic search. |
 | Sync, drafts, attachments, send/reply/forward, folder mutation, cleanup execution, unsubscribe, and mail mutation tools | Start `herald serve -config ~/.herald/conf.yaml` before or during the MCP client session. The MCP server re-checks the daemon when a daemon-backed tool runs. |
 
 Recommended live setup:
@@ -127,7 +129,9 @@ The MCP server exposes cached email data to the MCP client you configure. The cl
 
 ## Troubleshooting
 
-If `tools/list` fails, confirm the binary path and `-config` path. If read tools return no rows, run the TUI and sync a folder. If write tools fail, start `herald serve` and check `herald status`.
+If Herald requests consent, run `herald settings mcp -config PATH` with the exact file your client uses, review the scope and save your decision. Changing accounts can invalidate a previous grant. Use the same command and choose **No** to revoke future access. AI and background permissions are independent of this command.
+
+If `tools/list` still fails, confirm the binary path and `-config` path. If read tools return no rows, run the TUI and sync a folder. If write tools fail, start `herald serve` and check `herald status`.
 
 If `herald serve` prints `panic: parsing "POST /v1/folders/{name...}/rename": ... wildcard not at end`, upgrade Herald. That older binary cannot start the daemon, so daemon-backed MCP tools such as sync, drafts, attachments, sending, and folder/mail mutation will remain unavailable.
 

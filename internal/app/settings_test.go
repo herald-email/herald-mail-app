@@ -613,7 +613,7 @@ func TestSettingsSignatureFieldShowsMultilineSaveHelp(t *testing.T) {
 	rendered := renderSettingsViewForTest(t, s, 120, 44)
 	normalized := strings.Join(strings.Fields(rendered), " ")
 
-	for _, want := range []string{"Enter=newline", "Tab=Save", "Empty disables", "Bare -- gets space", "enter new line", "tab next"} {
+	for _, want := range []string{"Enter=newline", "Tab moves to Save", "Empty disables", "Bare -- gets space", "enter new line", "tab next"} {
 		if !strings.Contains(normalized, want) {
 			t.Fatalf("expected signature settings help to include %q, got:\n%s", want, rendered)
 		}
@@ -2645,6 +2645,9 @@ type settingsFilteringFieldForTest interface {
 
 func settingsFocusedFieldIsFilteringForTest(t *testing.T, s *Settings) bool {
 	t.Helper()
+	if s.panelSection == settingsPanelSectionMenu {
+		return s.menu.filter.Focused()
+	}
 	field, ok := s.form.GetFocusedField().(settingsFilteringFieldForTest)
 	if !ok {
 		t.Fatalf("focused field %T does not expose filtering state", s.form.GetFocusedField())
@@ -2716,25 +2719,23 @@ func settingsMessagesContainCancel(messages []tea.Msg) bool {
 
 func openSettingsPanelCategoryForTest(t *testing.T, s *Settings, label string) *Settings {
 	t.Helper()
-	steps := map[string]int{
-		"Accounts":        0,
-		"AI":              1,
-		"Sync & Cleanup":  2,
-		"Memories":        3,
-		"Calendar":        4,
-		"Keyboard":        5,
-		"Theme Selection": 6,
-		"Theme Editor":    7,
-		"Signature":       8,
+	downCount := -1
+	for i, item := range settingsCategories {
+		if item.label == label {
+			downCount = i
+			break
+		}
 	}
-	downCount, ok := steps[label]
-	if !ok {
+	if downCount < 0 {
 		t.Fatalf("unknown settings panel category %q", label)
 	}
 	for i := 0; i < downCount; i++ {
 		s = updateSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s.menu.details && s.form == nil {
+		s, _ = updateAndPumpSettingsForTest(t, s, tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
 	rendered := stripANSI(s.form.View())
 	if !strings.Contains(rendered, label) {
 		t.Fatalf("expected to open settings category %q, got:\n%s", label, rendered)

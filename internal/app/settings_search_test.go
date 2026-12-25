@@ -53,7 +53,7 @@ func TestSettingsSearchOpensMatchingLayoutField(t *testing.T) {
 				requireHintSegments(t, stripANSI(s.renderPanel()), "/"+tc.query, tc.field)
 				requireHintSegments(t, s.keyHints(), "esc: clear filter")
 				s, _ = updateAndPumpSettingsForTest(t, s, keyCode(tea.KeyEsc))
-				if s.done || s.panelMenuChoice != string(settingsPanelSectionLayout) {
+				if s.done || string(s.menu.matches()[s.menu.cursor].section) != string(settingsPanelSectionLayout) {
 					t.Fatal("clearing filter lost category")
 				}
 				requireHintSegments(t, stripANSI(s.renderPanel()), "Layout", "Signature")
@@ -115,6 +115,9 @@ func TestSettingsSearchPasteAndFieldLabels(t *testing.T) {
 			s = updateSettingsForTest(t, s, tea.PasteMsg{Content: q})
 			requireHintSegments(t, stripANSI(s.renderPanel()), "/"+q, "1 match")
 			s, _ = updateAndPumpSettingsForTest(t, s, keyCode(tea.KeyEnter))
+			if section == settingsPanelSectionSync && s.menu.details && s.menu.matches()[s.menu.cursor].section == section && s.savedValues(section)[s.menu.row].inline == "cache" {
+				return
+			}
 			if s.panelSection != section {
 				t.Fatalf("got %q, want %q", s.panelSection, section)
 			}

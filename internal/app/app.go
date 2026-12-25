@@ -619,6 +619,7 @@ type accountValidationState struct {
 }
 
 type aiModelValidationState struct {
+	InlinePanel                *Settings
 	Config                     *config.Config
 	ReturnToMenu               bool
 	ReclaimOfflineCacheStorage bool
@@ -1443,6 +1444,7 @@ func aiRuntimeConfigChanged(previous, next *config.Config) bool {
 		previous.Claude.APIKey != next.Claude.APIKey ||
 		previous.Claude.Model != next.Claude.Model ||
 		previous.OpenAI.APIKey != next.OpenAI.APIKey ||
+		previous.EmbeddingAPIKey() != next.EmbeddingAPIKey() ||
 		previous.OpenAI.BaseURL != next.OpenAI.BaseURL ||
 		previous.OpenAI.Model != next.OpenAI.Model ||
 		previous.OpenAI.EmbeddingModel != next.OpenAI.EmbeddingModel ||
@@ -1530,11 +1532,17 @@ func (m *Model) beginCalendarValidation(msg SettingsSavedMsg) tea.Cmd {
 	return validateCalendarSettingsCmd(msg)
 }
 
-func (m *Model) beginOllamaModelValidation(cfg *config.Config, returnToMenu, reclaimOfflineCache bool) tea.Cmd {
+func (m *Model) beginOllamaModelValidation(msg SettingsSavedMsg) tea.Cmd {
+	cfg, returnToMenu, reclaimOfflineCache := msg.Config, msg.ReturnToMenu, msg.ReclaimOfflineCacheStorage
+	var inlinePanel *Settings
+	if msg.Inline {
+		inlinePanel = m.settingsPanel
+	}
 	m.showSettings = false
 	m.settingsPanel = nil
 	m.oauthWait = nil
 	m.aiModelValidation = &aiModelValidationState{
+		InlinePanel:                inlinePanel,
 		Config:                     cfg,
 		ReturnToMenu:               returnToMenu,
 		ReclaimOfflineCacheStorage: reclaimOfflineCache,
@@ -1670,6 +1678,13 @@ func (m *Model) finishOllamaModelValidation(msg OllamaModelValidationMsg) tea.Cm
 	if m.aiModelValidation == nil {
 		m.aiModelValidation = &aiModelValidationState{}
 	}
+	inlinePanel := m.aiModelValidation.InlinePanel
+	if inlinePanel != nil {
+		// Keep the draft available for validation errors and disk write failures.
+		m.settingsPanel = inlinePanel
+		m.showSettings = true
+		inlinePanel.setSize(m.windowWidth, m.windowHeight)
+	}
 	m.aiModelValidation.Checking = false
 	m.aiModelValidation.Config = msg.Config
 	m.aiModelValidation.ReturnToMenu = msg.ReturnToMenu
@@ -1682,13 +1697,21 @@ func (m *Model) finishOllamaModelValidation(msg OllamaModelValidationMsg) tea.Cm
 		m.statusMessage = "AI settings were not saved."
 		logger.Error("Ollama model validation failed: %v", err)
 		m.showSettings = true
-		m.settingsPanel = m.newSettingsPanel(settingsPanelSectionAI, msg.Result.CompactMessage())
+		if inlinePanel != nil {
+			inlinePanel.done = false
+			inlinePanel.menu.pending.reviewing = false
+			inlinePanel.menu.pending.scroll = 0
+			inlinePanel.panelStatus = msg.Result.CompactMessage()
+		} else {
+			m.settingsPanel = m.newSettingsPanel(settingsPanelSectionAI, msg.Result.CompactMessage())
+		}
 		m.aiModelValidation = nil
 		return m.settingsPanel.Init()
 	}
 	m.aiModelWarning = nil
 	m.aiModelValidation = nil
 	return m.applySettingsSaved(SettingsSavedMsg{
+		Inline:                     inlinePanel != nil,
 		Config:                     msg.Config,
 		ReturnToMenu:               msg.ReturnToMenu,
 		ReclaimOfflineCacheStorage: msg.ReclaimOfflineCacheStorage,
@@ -1823,15 +1846,15 @@ func (m *Model) newSettingsPanel(section settingsPanelSection, status string) *S
 	theme := m.theme
 	panel.panelTheme = &theme
 	panel.setLayoutPreferences(m.layoutPrefs)
-	if section == "" && m.settingsPanel != nil {
-		panel.panelMenuChoice = m.settingsPanel.panelMenuChoice
-	}
 	panel.aiModelWarning = m.aiModelWarning
 	if section != "" {
 		panel.panelSection = section
 	}
 	panel.panelStatus = status
 	panel.buildForm()
+	if section == "" && m.settingsPanel != nil {
+		panel.menu.restoreFocus(m.settingsPanel.panelSection, m.settingsPanel.menu)
+	}
 	panel.setSize(m.windowWidth, m.windowHeight)
 	return panel
 }
@@ -2074,6 +2097,18 @@ func (m *Model) applySettingsSaved(msg SettingsSavedMsg) tea.Cmd {
 	if m.configPath != "" {
 		if err := msg.Config.Save(m.configPath); err != nil {
 			m.statusMessage = fmt.Sprintf("Settings not saved: %v", err)
+			if msg.Inline && m.settingsPanel != nil {
+				m.statusMessage = fmt.Sprintf("Could not save settings: %v", err)
+				if p := m.settingsPanel; p != nil {
+					p.done = false
+					p.panelStatus = m.statusMessage
+					if p.menu.pending != nil {
+						p.menu.pending.reviewing = false
+						p.menu.pending.scroll = 0
+					}
+				}
+				return nil
+			}
 			if msg.ReturnToMenu {
 				m.showSettings = true
 				m.settingsPanel = m.newSettingsPanel("", m.statusMessage)
@@ -2353,7 +2388,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.beginCalendarValidation(msg)
 		}
 		if msg.ValidateOllamaModels {
-			return m, m.beginOllamaModelValidation(msg.Config, msg.ReturnToMenu, msg.ReclaimOfflineCacheStorage)
+			return m, m.beginOllamaModelValidation(msg)
 		}
 		return m, m.applySettingsSaved(msg)
 
@@ -3546,6 +3581,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if event.Message != "" {
+			m.progressInfo.Phase = event.Phase
 			m.progressInfo.Message = event.Message
 			m.progressInfo.Current = event.Current
 			m.progressInfo.Total = event.Total
@@ -4401,7 +4437,7 @@ func (m *Model) renderLoadingView() string {
 
 	// Loading banner (manually pad to center with emoji compensation)
 	icon := getPhaseIcon(m.progressInfo.Phase)
-	message := m.progressInfo.Message
+	message, _ := m.syncProgressText()
 	if message == "" {
 		message = "Starting up..."
 	}

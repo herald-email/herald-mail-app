@@ -68,10 +68,31 @@ func (m *Model) recordAccountSyncStatus(event models.FolderSyncEvent) {
 func (m *Model) accountSignInWarning() string {
 	for _, account := range m.accounts {
 		if accountNeedsSignIn(m.accountStatuses[account.SourceID]) {
-			return "🚨 " + truncateVisual(accountRecoveryLabel(account), 18) + ": sign in · " + m.commandHelpKey(keyboardScopeGlobal, CommandAccountSwitcher) + " Accounts"
+			return "🚨 " + truncateVisual(accountRecoveryLabel(account), 18) + " · " + m.accountSignInHint()
 		}
 	}
 	return ""
+}
+
+func (m *Model) accountSignInHint() string {
+	open := m.commandHelpKey(keyboardScopeGlobal, CommandAccountSwitcher)
+	if m.commandKey(keyboardScopeGlobal, CommandAccountSwitcher) == "alt+A" {
+		open = "Alt+Shift+A"
+	}
+	return open + " Accounts → " + m.commandHelpKey("accounts", CommandAccountSignIn) + " sign in"
+}
+
+// Progress and sync events arrive independently. Keep provider payloads out
+// of every startup view, even before the account status has been recorded.
+func (m *Model) syncProgressText() (string, bool) {
+	message := strings.TrimSpace(m.progressInfo.Message)
+	if m.progressInfo.Phase != "error" && m.progressInfo.Phase != models.SyncPhaseError && !strings.HasPrefix(message, "Connection failed:") {
+		return message, false
+	}
+	if accountNeedsSignIn(backend.AccountStatus{Error: message}) {
+		return m.accountSignInHint(), true
+	}
+	return strings.Join(strings.Fields(message), " "), true
 }
 
 func (m *Model) recoverAccount(account backend.AccountInfo) tea.Cmd {

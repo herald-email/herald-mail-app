@@ -72,6 +72,18 @@ func TestSecureStoreFailurePreservesLegacyConfig(t *testing.T) {
 	}
 }
 
+func TestMCPConsentGuidance(t *testing.T) {
+	cfg := &Config{}
+	err := cfg.CheckSharing("mcp")
+	if err == nil || !strings.Contains(err.Error(), "Settings > MCP access") ||
+		!strings.Contains(err.Error(), "Allow") || !strings.Contains(err.Error(), "Save") {
+		t.Fatalf("missing direct MCP consent instructions: %v", err)
+	}
+	if err := cfg.CheckSharing("ai"); err == nil || !strings.Contains(err.Error(), "Settings > AI") {
+		t.Fatalf("AI consent instructions changed: %v", err)
+	}
+}
+
 func TestSharingInvalidationAndRevocation(t *testing.T) {
 	cfg := &Config{}
 	cfg.Credentials.Username = "a@example.com"

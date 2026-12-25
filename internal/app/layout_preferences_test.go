@@ -117,9 +117,9 @@ func TestLayoutSettingsResetAndFailure(t *testing.T) {
 	if m.settingsPanel.layoutPrefs.Mode != "compact" {
 		t.Fatal("Settings failed to load current density")
 	}
-	m.settingsPanel.panelMenuChoice = string(settingsPanelSectionLayout)
+	m.settingsPanel.menu.selectCategory(settingsPanelSectionLayout)
 	m.Update(LayoutSavedMsg{Preferences: config.LayoutPreferences{Mode: "auto", Attachments: "auto"}})
-	if !m.showSettings || m.settingsPanel.panelMenuChoice != string(settingsPanelSectionLayout) || m.compactLayout(25) || !m.compactLayout(24) {
+	if !m.showSettings || string(m.settingsPanel.menu.matches()[m.settingsPanel.menu.cursor].section) != string(settingsPanelSectionLayout) || m.compactLayout(25) || !m.compactLayout(24) {
 		t.Fatal("Auto reset must restore the Layout category and follow height")
 	}
 	next := makeSizedModel(t, 220, 50)

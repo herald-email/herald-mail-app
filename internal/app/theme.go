@@ -51,6 +51,31 @@ func (s ThemeStyle) Style() lipgloss.Style {
 	return s.Apply(lipgloss.NewStyle())
 }
 
+func settingsValueStyle(value string) lipgloss.Style {
+	style := defaultTheme.Severity.Info
+	switch value {
+	case "On":
+		style = defaultTheme.Severity.Success
+	case "Off":
+		style = defaultTheme.Severity.Error
+	case "Unsaved":
+		style = defaultTheme.Severity.Warning
+	}
+	// Contrast on terminals with dark normal ANSI colors, while honoring
+	// custom themes and palette overrides.
+	switch style.Foreground {
+	case lipgloss.Color("2"):
+		style.Foreground = lipgloss.Color("10")
+	case lipgloss.Color("1"):
+		style.Foreground = lipgloss.Color("9")
+	case lipgloss.Color("6"):
+		style.Foreground = lipgloss.Color("14")
+	case lipgloss.Color("3"):
+		style.Foreground = lipgloss.Color("11")
+	}
+	return style.Style().Bold(value == "On" || value == "Off" || value == "Unsaved")
+}
+
 func dynamicForegroundStyle(value string) lipgloss.Style {
 	value = strings.TrimSpace(value)
 	if value == "" {

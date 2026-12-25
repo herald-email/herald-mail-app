@@ -35,6 +35,7 @@ func (c *Config) serviceSlots() []serviceSlot {
 	}
 	add("mail", &c.Credentials.Password, c.Credentials.PasswordCommand != nil, c.Credentials.Username, effective.Server, effective.SMTP)
 	add("openai", &c.OpenAI.APIKey, false, url)
+	add("embedding", &c.Semantic.OpenAIAPIKey, false, c.EmbeddingEndpoint())
 	add("claude", &c.Claude.APIKey, false, "anthropic")
 	provider, endpoint := c.AgentDestination()
 	add("agent", &c.AI.Agent.APIKey, false, provider, endpoint)

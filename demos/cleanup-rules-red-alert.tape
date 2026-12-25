@@ -8,17 +8,31 @@ Set Padding 14
 Set Framerate 18
 Set TypingSpeed 35ms
 
+Hide
 Type "./bin/herald --demo --demo-keys"
 Enter
 Sleep 3s
+Escape
+Sleep 0.4s
+Show
+Sleep 0.8s
 
 # Settings Sync & Cleanup and cleanup manager
 Type "S"
 Sleep 1s
-Down
-Sleep 0.2s
-Down
-Sleep 0.2s
+Type "/cleanup"
+Sleep 1s
+Enter
+Sleep 0.7s
+# Adjust IMAP IDLE and polling together in the demo.
+Up
+Up
+Sleep 0.3s
+Space
+Sleep 0.5s
+Up
+Right
+Sleep 1.4s
 Enter
 Sleep 0.8s
 Type "C"
@@ -35,11 +49,9 @@ Escape
 Sleep 0.5s
 Type "S"
 Sleep 0.8s
-Down
-Sleep 0.2s
-Down
-Sleep 0.2s
-Enter
+Type "/cleanup"
 Sleep 0.8s
+Enter
+Sleep 1.5s
 Type "W"
 Sleep 1.2s

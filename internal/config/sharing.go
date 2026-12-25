@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -47,10 +48,7 @@ func (c *Config) aiRecipients() (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported AI provider")
 	}
-	embed := valueOr(c.Ollama.Host, aipolicy.Ollama)
-	if c.EffectiveEmbeddingProvider() == EmbeddingProviderOpenAI {
-		embed = valueOr(c.OpenAI.BaseURL, aipolicy.OpenAI)
-	}
+	embed := valueOr(c.EmbeddingEndpoint(), aipolicy.Ollama)
 	agentProvider, agentURL := c.AgentDestination()
 	switch agentProvider {
 	case "openai", "claude", "anthropic", "kimi", "fireworks", "ollama", "disabled":
@@ -108,6 +106,22 @@ func (c *Config) sharingSources() []SourceConfig {
 	return normalizeExplicitSources(identities, "")
 }
 
+// SharingRecipientOrigins displays destinations without embedded credentials. User info, paths and query strings may contain secrets.
+func (cfg Config) SharingRecipientOrigins() string {
+	for _, field := range []*string{&cfg.OpenAI.BaseURL, &cfg.Ollama.Host, &cfg.AI.Agent.BaseURL, &cfg.Semantic.OpenAIBaseURL, &cfg.Semantic.OllamaHost} {
+		if strings.TrimSpace(*field) == "" {
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(*field))
+		if err != nil || u.Hostname() == "" {
+			*field = "(invalid endpoint)"
+		} else {
+			*field = u.Scheme + "://" + u.Host
+		}
+	}
+	return cfg.SharingRecipients()
+}
+
 func (c *Config) SharingFingerprint(kind string) string {
 	accounts := []string{}
 	for _, s := range c.sharingSources() {
@@ -146,6 +160,15 @@ func (c *Config) GrantSharingPermissions(ai, background, mcp, write bool) {
 		if write {
 			c.Sharing.MCPWrite = c.SharingFingerprint("mcp_write")
 		}
+	}
+}
+
+// SetMCPSharing changes only the grant for attached clients.
+func (c *Config) SetMCPSharing(allow bool) {
+	c.Sharing.Revision = rand.Text()
+	c.Sharing.MCP, c.Sharing.MCPWrite = "", ""
+	if allow {
+		c.Sharing.MCP = c.SharingFingerprint("mcp")
 	}
 }
 
@@ -224,6 +247,9 @@ func (c *Config) sharingForSave(path string) (SharingConfig, error) {
 // client must still match the newly saved recipients before using private data.
 func (c *Config) CheckSharing(kind string) error {
 	denied := func() error {
+		if kind == "mcp" {
+			return fmt.Errorf("MCP access needs consent. Run 'herald settings mcp' with the same config, or press Shift+S in Herald and open Settings > MCP access. Review access before choosing Allow and Save")
+		}
 		return fmt.Errorf("%s data sharing needs consent: open Settings > AI, review recipients, and explicitly allow sharing", kind)
 	}
 	if !c.sharingAllowed(kind) {

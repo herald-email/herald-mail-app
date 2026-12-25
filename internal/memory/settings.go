@@ -161,8 +161,7 @@ func (s *Settings) UnmarshalYAML(value *yaml.Node) error {
 		return err
 	}
 	if decoded.Enabled != nil {
-		s.Enabled = *decoded.Enabled
-		s.enabledSet = true
+		s.SetEnabled(*decoded.Enabled)
 	}
 	if decoded.Immutable != nil {
 		s.Immutable = *decoded.Immutable
@@ -349,6 +348,11 @@ func NewTaskSettings(memoryExtraction, trackStatusUpdate, composeRadarNudges, do
 		obsidianSectionFormatSet: true,
 		researchNoteSummarySet:   true,
 	}
+}
+
+// SetEnabled records an explicit choice even when the config omitted enabled.
+func (s *Settings) SetEnabled(enabled bool) {
+	s.Enabled, s.enabledSet = enabled, true
 }
 
 func (s *Settings) ApplyDefaults() {

@@ -214,3 +214,67 @@ func TestNewFromConfigReturnsNilInterface(t *testing.T) {
 		t.Error("expected nil interface, got non-nil")
 	}
 }
+
+func TestSeparateEmbeddingConnection(t *testing.T) {
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer chat-only" {
+			t.Error("wrong chat request or credential")
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer chat.Close()
+	vectors := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/embeddings" || r.Header.Get("Authorization") != "Bearer vectors-only" {
+			t.Error("wrong embedding request or credential")
+		}
+		_ = json.NewEncoder(w).Encode(openAIEmbedOKResponse([]float32{1, 2}))
+	}))
+	defer vectors.Close()
+	c := &config.Config{}
+	c.AI.Provider = "openai"
+	c.OpenAI.BaseURL = chat.URL
+	c.OpenAI.APIKey = "chat-only"
+	c.OpenAI.Model = "chat"
+	c.Semantic.OpenAIBaseURL = vectors.URL
+	c.GrantSharing(true, true, false)
+	if client, err := NewFromConfig(c); err == nil || client != nil {
+		t.Fatal("accepted new URL without dedicated key")
+	}
+	c.Semantic.OpenAIAPIKey = "vectors-only"
+	client, err := NewFromConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := client.Embed("text"); err != nil || len(v) != 2 {
+		t.Fatalf("embedding failed: %v", err)
+	}
+	if v, err := client.Chat([]ChatMessage{{Role: "user", Content: "hi"}}); err != nil || v != "ok" {
+		t.Fatalf("chat failed: %v", err)
+	}
+	c.Semantic.OpenAIBaseURL = chat.URL
+	if _, err := client.Embed("text"); err == nil {
+		t.Fatal("grant followed changed destination")
+	}
+}
+
+func TestSeparateOllamaEmbeddingConnection(t *testing.T) {
+	vectors := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/embeddings" || r.Header.Get("Authorization") != "" {
+			t.Error("wrong local embedding request")
+		}
+		_, _ = w.Write([]byte(`{"embedding":[1,2]}`))
+	}))
+	defer vectors.Close()
+	c := &config.Config{}
+	c.AI.Provider = "ollama"
+	c.Ollama.Host = "http://127.0.0.1:1"
+	c.Semantic.OllamaHost = vectors.URL
+	c.GrantSharing(true, true, false)
+	client, err := NewFromConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := client.Embed("text"); err != nil || len(v) != 2 {
+		t.Fatalf("misrouted Ollama embedding: %v", err)
+	}
+}

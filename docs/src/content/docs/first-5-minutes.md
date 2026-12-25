@@ -80,13 +80,13 @@ What to notice:
 
 ### 6. Open Settings
 
-Press `S` from the main interface. Settings opens as a centered overlay over the current screen. Choose a category with `enter`, move through fields with `tab`, and press `esc` to back out without saving unsaved changes.
+Press **Shift+S** from the main interface. Use **↑** and **↓** to preview categories, or type `/cache` to find offline storage. Press **Tab** to focus the values, then **↑** or **↓** to select a row. Use **Space** to toggle a switch or **←** and **→** to adjust a value. In **AI**, use **←** and **→** on **Provider** for chat or **Embed provider** for embeddings. Press **Enter** on **Chat model** or **Embeddings** and type to filter the list. Use **↑** and **↓** to highlight a model. Press **Ctrl+T** to test it with sample text. You can compare several response times before pressing **Enter** to select. API charges may apply. Press **Space** on a model row to type a name manually. Press **Enter** to edit **Endpoint** or a masked **API key** in place. **Ctrl+U** clears the field. Use **↑** or **↓** to keep the edit and move on. **Esc** cancels typing. **Ctrl+S** saves all changes across categories, including the current field.
 
 ![Settings overlay open](/screenshots/settings-main-panel.png)
 
 What to notice:
 
-- Settings is grouped by task: accounts, AI, sync and cleanup, keyboard, theme, and signature.
+- Type `/mcp` to find **MCP access** independently of AI setup.
 - The overlay preserves the screen behind it, so you can return to the same place.
 - `esc` backs out one layer at a time before leaving Settings.
 

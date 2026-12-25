@@ -6,7 +6,30 @@ func (m *Model) configuredSignature() string {
 	if m == nil {
 		return ""
 	}
-	if account := m.composeSelectedAccount(); strings.TrimSpace(account.Signature) != "" {
+	account := m.composeSelectedAccount()
+	// The backend account snapshot can predate a Settings save.
+	if m.cfg != nil && len(m.cfg.Sources) > 0 {
+		id := account.SourceID
+		if id == "" {
+			id = m.activeSourceID
+		}
+		var single string
+		count := 0
+		for _, source := range m.cfg.NormalizedSources() {
+			if source.Kind != "mail" {
+				continue
+			}
+			if source.ID == string(id) {
+				return normalizeSignatureText(source.Compose.Signature.Text)
+			}
+			single = source.Compose.Signature.Text
+			count++
+		}
+		if id == "" && count == 1 {
+			return normalizeSignatureText(single)
+		}
+	}
+	if strings.TrimSpace(account.Signature) != "" {
 		return normalizeSignatureText(account.Signature)
 	}
 	if m.cfg == nil {

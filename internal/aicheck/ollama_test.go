@@ -150,3 +150,22 @@ func TestReadinessRejectsRedirectsAndSensitiveBodies(t *testing.T) {
 		t.Error("readiness leaked content or lost status")
 	}
 }
+
+func TestSeparateOllamaEmbeddingValidation(t *testing.T) {
+	chat := ollamaTagsServer(t, http.StatusOK, `{"models":[{"name":"chat"}]}`)
+	vectors := ollamaTagsServer(t, http.StatusOK, `{"models":[{"name":"vectors"}]}`)
+	c := ollamaConfig(chat.URL, "chat", "vectors")
+	split := *c
+	split.Semantic.OllamaHost = vectors.URL
+	if !RequiresOllamaModelValidation(c, &split) {
+		t.Fatal("missed changed embedding endpoint")
+	}
+	if err := ValidateOllamaModels(context.Background(), &split).Err(); err != nil {
+		t.Fatal(err)
+	}
+	split.Semantic.Model = "missing"
+	result := ValidateOllamaModels(context.Background(), &split)
+	if result.Host != vectors.URL || len(result.Missing) != 1 || result.Missing[0].Role != "embedding" {
+		t.Fatal("missing model reported against wrong host")
+	}
+}
