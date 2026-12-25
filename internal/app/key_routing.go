@@ -17,6 +17,7 @@ const (
 	dialogAccounts    dialogKind = "Accounts"
 	dialogProblem     dialogKind = "Report Problem"
 	dialogPrint       dialogKind = "Print Preview"
+	dialogRadar       dialogKind = "Radar preview"
 	dialogCitation    dialogKind = "Source Mail"
 	dialogChatReview  dialogKind = "Chat question"
 	dialogUnsubscribe dialogKind = "Unsubscribe Confirmation"
@@ -35,6 +36,8 @@ func (m *Model) dialogBelowHelp() dialogKind {
 		return dialogChatReview
 	case m.pendingUnsubscribe:
 		return dialogUnsubscribe
+	case m.composeMemoryReview != nil:
+		return dialogRadar
 	case m.citation != nil:
 		return dialogCitation
 	case m.showAccountSwitcher:
@@ -65,6 +68,8 @@ func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool)
 			m.closeUnsubscribeReview()
 		}
 		return m, nil, true
+	case dialogRadar:
+		return m, m.handleComposeMemoryReviewKey(msg), true
 	case dialogCitation:
 		m.handleCitationKey(msg)
 		return m, nil, true

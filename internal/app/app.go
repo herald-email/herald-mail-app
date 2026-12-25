@@ -858,6 +858,8 @@ type Model struct {
 	composeMemoryToken            int
 	composeMemoryLoading          bool
 	composeMemoryPrep             memory.ReplyPrep
+	composeMemoryIndex            int
+	composeMemoryReview           *composeMemoryReview
 	composeMemoryError            string
 	composeMemoryDebounceToken    int
 	composeReturnSet              bool
@@ -3232,6 +3234,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.composeMemoryLoading = false
 		m.composeMemoryPrep = msg.Prep
+		m.composeMemoryIndex = 0
 		m.composeMemoryError = ""
 		if msg.Err != nil {
 			m.composeMemoryError = msg.Err.Error()
@@ -4057,6 +4060,8 @@ func (m *Model) View() tea.View {
 		return m.buildView(m.renderProblemReportOverlayView())
 	case dialogCitation:
 		return m.buildView(m.renderCitation())
+	case dialogRadar:
+		return m.buildView(m.renderComposeMemoryReview())
 	case dialogChatReview:
 		return m.buildView(m.renderChatQuestionReview())
 	case dialogUnsubscribe:

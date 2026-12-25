@@ -117,7 +117,7 @@ func (m *Model) activeModifierActions(chrome ChromeState, defaultHints string) [
 		}
 		parts = append(parts, "shift+tab: previous field")
 		if len(m.composeMemoryPrep.Nudges) > 0 {
-			parts = append(parts, "alt+o: memory source", "alt+i: insert memory", "alt+d: dismiss memory", "alt+r: resolve memory", "alt+s: save memory", "alt+p: research person", "alt+c: research company")
+			parts = append(parts, "alt+j: next reminder", "alt+k: previous reminder", "alt+o: source and preview", "alt+i: preview or insert", "alt+d: dismiss memory", "alt+r: resolve memory", "alt+s: save memory", "alt+p: research person", "alt+c: research company")
 		}
 		return expandLiteralHintActions(parts)
 	}

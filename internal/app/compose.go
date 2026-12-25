@@ -190,7 +190,7 @@ func (m *Model) composeRowsWithSuggestions(tableHeight int) (int, composeSuggest
 	if m.composeAISubjectHint != "" {
 		rows++
 	}
-	rows += m.composeMemoryRadarRows(tableHeight)
+	rows += m.composeMemoryRadarRows()
 	if m.attachmentInputActive {
 		rows++
 	}
@@ -499,6 +499,19 @@ func (m *Model) handleComposeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.composeAILoading = true
 		m.refreshComposeLayout()
 		return m, m.aiSubjectCmd()
+	case "alt+j", "alt+k":
+		if count := len(m.composeMemoryPrep.Nudges); count > 0 {
+			step := 1
+			if key == "alt+k" {
+				step = -1
+			}
+			m.composeMemoryIndex = (m.composeMemoryIndex + step + count) % count
+			if strings.HasPrefix(m.composeStatus, "Radar ") {
+				m.composeStatus = ""
+				m.refreshComposeLayout()
+			}
+			return m, nil
+		}
 	case "alt+o":
 		return m, m.performComposeMemoryRadarAction(composeMemoryActionSource)
 	case "alt+i":

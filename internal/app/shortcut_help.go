@@ -862,6 +862,12 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 		}}}
 	case dialogUnsubscribe:
 		return m.unsubscribeHelp()
+	case dialogRadar:
+		return []shortcutHelpSection{{string(dialogRadar), []shortcutHelpEntry{
+			{"Alt+I", "insert the displayed text into the draft"},
+			{"Esc", "return without inserting"},
+			{"↑/↓ · PgUp/PgDn", "scroll the preview · Home/End jump"},
+		}}}
 	case dialogCitation:
 		return m.sourceShortcutHelp(true)
 	case dialogPrint:
@@ -1084,6 +1090,13 @@ func (m *Model) composeShortcutHelpSection() shortcutHelpSection {
 		{"Ctrl+J", "suggest a subject from the draft"},
 		{"Esc", "dismiss Compose status, subject suggestion, or AI bar"},
 	}...)
+	if len(m.composeMemoryPrep.Nudges) > 0 {
+		entries = append(entries,
+			shortcutHelpEntry{"Alt+J/K", "choose the next or previous Radar reminder"},
+			shortcutHelpEntry{"Alt+O", "review the source, reason and outgoing text"},
+			shortcutHelpEntry{"Alt+I", "insert the selected phrase, previewing first if clipped"},
+		)
+	}
 	if m.composeIdentitySearchEnabled() {
 		entries = append(entries, shortcutHelpEntry{"From: type / ↑↓", "filter and choose a sending identity; Enter or Esc clears filter"})
 	}

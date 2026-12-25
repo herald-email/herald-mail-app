@@ -299,6 +299,7 @@ func TestComposeMemoryRadarActionsAreExplicitAndLocal(t *testing.T) {
 
 func TestComposeRadarAltShortcutsDoNotStealPlainText(t *testing.T) {
 	m := New(&memoryStubBackend{}, nil, "", nil, false)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.loading = false
 	m.activeTab = tabCompose
 	m.composeField = composeFieldBody
@@ -381,5 +382,113 @@ func TestEditedAIChangesShowLatestText(t *testing.T) {
 	m.Update(keyCtrl('z'))
 	if got := m.composeBody.Value(); got != "Please confirm Friday." {
 		t.Fatalf("undo restored %q", got)
+	}
+}
+
+func TestRadarSelectionRoutesActionsAndDismissal(t *testing.T) {
+	m := makeSizedModel(t, 220, 50)
+	m.activeTab = tabCompose
+	m.focusComposeField(composeFieldBody)
+	m.composeTo.SetValue("alex@example.com")
+	second := memory.Nudge{
+		ID: "second", Message: "Tuesday works.", Why: "Confirm the date",
+		Evidence: []memory.Evidence{{SourceType: memory.SourceEmail, MessageID: "date@calendar.test"}},
+	}
+	m.composeMemoryPrep.Nudges = []memory.Nudge{composeMemoryTestNudge(), second}
+	m.Update(keyAltRunes("j"))
+	view := stripANSI(m.View().Content)
+	for _, want := range []string{"2/2", "date@calendar.test", second.Why, second.Message} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q after selecting next reminder:\n%s", want, view)
+		}
+	}
+	m.Update(keyAltRunes("o"))
+	if view := stripANSI(m.View().Content); !strings.Contains(view, "date@calendar.test") || !strings.Contains(view, "alex@example.com") {
+		t.Fatalf("wrong Radar details:\n%s", view)
+	}
+	m.Update(keyCode(tea.KeyEscape))
+	m.Update(keyAltRunes("c"))
+	if !strings.Contains(m.composeStatus, "calendar.test") || !strings.Contains(m.composeStatus, "opt-in") {
+		t.Fatalf("research intent = %q", m.composeStatus)
+	}
+	for _, action := range []struct{ key, state string }{{"r", memory.NudgeActionResolved}, {"s", memory.NudgeActionSaved}} {
+		m.Update(keyAltRunes(action.key))
+		if m.composeMemoryPrep.Nudges[1].ActionState != action.state || m.composeMemoryPrep.Nudges[0].ActionState != memory.NudgeActionNew {
+			t.Fatalf("wrong target for %s: %+v", action.key, m.composeMemoryPrep.Nudges)
+		}
+	}
+	m.Update(keyAltRunes("i"))
+	if got := m.composeBody.Value(); got != second.Message {
+		t.Fatalf("inserted %q", got)
+	}
+	m.Update(keyCtrl('z'))
+	m.Update(keyAltRunes("d"))
+	if got := m.composeMemoryPrep.Nudges; len(got) != 1 || got[0].ID != "nudge-sergey" || m.composeBody.Value() != "" {
+		t.Fatalf("after undo and dismissal: %+v, body %q", got, m.composeBody.Value())
+	}
+	m.Update(keyAltRunes("i"))
+	if m.composeBody.Value() != composeMemoryTestNudge().Message {
+		t.Fatal("selection did not move to the remaining reminder")
+	}
+}
+
+func TestRadarClippedPhraseRequiresFullPreview(t *testing.T) {
+	m := makeSizedModel(t, 80, 24)
+	m.activeTab = tabCompose
+	m.focusComposeField(composeFieldBody)
+	m.composeBody.SetValue("Draft")
+	phrase := "Beginning " + strings.Repeat("確認 Friday ", 180) + "END-OF-PHRASE"
+	m.composeMemoryPrep.Nudges = []memory.Nudge{composeMemoryTestNudge(), {Message: phrase}}
+	m.Update(keyAltRunes("k"))
+	m.Update(keyAltRunes("i"))
+	if m.composeBody.Value() != "Draft" || m.composeAIUndoAvailable {
+		t.Fatal("Alt+I inserted unseen text before preview")
+	}
+	if view := stripANSI(m.View().Content); !strings.Contains(view, "Beginning") {
+		t.Fatalf("missing start of preview:\n%s", view)
+	}
+	m.Update(tea.PasteMsg{Content: "ignored"})
+	m.Update(keyCode(tea.KeyEnd))
+	view := stripANSI(m.View().Content)
+	assertFitsWidth(t, 80, view)
+	assertFitsHeight(t, 24, view)
+	if !strings.Contains(view, "END-OF-PHRASE") {
+		t.Fatalf("missing end of preview:\n%s", view)
+	}
+	m.Update(keyCode(tea.KeyEscape))
+	if m.composeBody.Value() != "Draft" || m.composeAIUndoAvailable {
+		t.Fatal("cancel changed draft or history")
+	}
+	m.Update(keyAltRunes("i"))
+	m.Update(keyAltRunes("i"))
+	if got := m.composeBody.Value(); got != "Draft\n\n"+phrase {
+		t.Fatalf("confirmed text differs from preview: %q", got)
+	}
+	m.Update(keyCtrl('z'))
+	if got := m.composeBody.Value(); got != "Draft" {
+		t.Fatalf("undo restored %q", got)
+	}
+}
+
+func TestRadarRefreshCannotConfirmDifferentReminder(t *testing.T) {
+	m := makeSizedModel(t, 120, 40)
+	m.activeTab = tabCompose
+	m.focusComposeField(composeFieldBody)
+	m.composeMemoryPrep.Nudges = []memory.Nudge{composeMemoryTestNudge(), {Message: strings.Repeat("long ", 30)}}
+	m.Update(keyAltRunes("j"))
+	m.Update(keyAltRunes("i"))
+	if !strings.Contains(stripANSI(m.View().Content), "Radar preview") || m.composeBody.Value() != "" {
+		t.Fatal("clipped inline phrase was not held for review")
+	}
+	m.Update(ComposeMemoryRadarMsg{Token: m.composeMemoryToken, Prep: memory.ReplyPrep{
+		Nudges: []memory.Nudge{{Message: "Replacement"}},
+	}})
+	m.Update(keyAltRunes("i"))
+	if m.composeBody.Value() != "" || m.composeAIUndoAvailable || !strings.Contains(m.composeStatus, "Radar changed") {
+		t.Fatal("a new reminder inherited confirmation")
+	}
+	m.Update(keyAltRunes("i"))
+	if m.composeBody.Value() != "Replacement" {
+		t.Fatal("current selection was not reset on refresh")
 	}
 }
