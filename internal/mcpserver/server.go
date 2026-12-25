@@ -1,4 +1,4 @@
-// Package mcpserver exposes Herald email operations as MCP tools over stdio.
+// Package mcpserver exposes Herald email operations as MCP tools over stdio or authenticated HTTP.
 // It is used by `herald mcp` and the legacy herald-mcp-server wrapper.
 package mcpserver
 
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -217,6 +218,9 @@ func Run(commandName string, args []string) error {
 	fs := flag.NewFlagSet(commandName, flag.ExitOnError)
 	configPath := fs.String("config", "~/.herald/conf.yaml", "Path to configuration file")
 	demoMode := fs.Bool("demo", false, "Serve deterministic synthetic demo data without loading config or cache")
+	transport := fs.String("transport", "stdio", "MCP transport: stdio or http")
+	listen := fs.String("listen", "127.0.0.1:8080", "Remote HTTP loopback address")
+	remotePath := fs.String("remote-config", "", "Private OAuth remote configuration JSON")
 	showVersion := fs.Bool("version", false, "Show version information")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -227,7 +231,36 @@ func Run(commandName string, args []string) error {
 		return nil
 	}
 
+	var remote remoteConfig
+	var options []server.ServerOption
+	switch *transport {
+	case "stdio":
+		if *remotePath != "" {
+			return fmt.Errorf("--remote-config requires --transport http")
+		}
+	case "http":
+		if err := validateRemoteListen(*listen); err != nil {
+			return err
+		}
+		if *remotePath == "" {
+			return fmt.Errorf("--transport http requires --remote-config")
+		}
+		path, err := config.ExpandPath(*remotePath)
+		if err != nil {
+			return err
+		}
+		remote, err = loadRemoteConfig(path)
+		if err != nil {
+			return err
+		}
+		options = remoteServerOptions()
+	default:
+		return fmt.Errorf("unknown MCP transport %q", *transport)
+	}
 	if *demoMode {
+		if *transport == "http" {
+			return serveRemote(*listen, remote, newDemoMCPServer(options...), nil)
+		}
 		if err := server.ServeStdio(newDemoMCPServer()); err != nil {
 			return fmt.Errorf("MCP demo server error: %w", err)
 		}
@@ -248,6 +281,9 @@ func Run(commandName string, args []string) error {
 
 	if err := cfg.CheckSharing("mcp"); err != nil {
 		return err
+	}
+	if *transport == "http" && cfg.Daemon.TCP && !net.ParseIP(cfg.Daemon.BindAddr).IsLoopback() {
+		return fmt.Errorf("remote MCP requires the Herald daemon bind address to be loopback")
 	}
 	cachePath, err := config.EnsureCacheDatabasePath(expanded, cfg)
 	if err != nil {
@@ -275,7 +311,10 @@ func Run(commandName string, args []string) error {
 	defer daemon.client.CloseIdleConnections()
 	daemon.probe()
 
-	s := newMCPServerWithProfile(c, classifier, cfg, daemon, reviewLocalAction, expanded)
+	s := newMCPServerWithProfile(c, classifier, cfg, daemon, reviewLocalAction, expanded, options...)
+	if *transport == "http" {
+		return serveRemote(*listen, remote, s, func() error { return cfg.CheckSharing("mcp") })
+	}
 	if err := server.ServeStdio(s); err != nil {
 		return fmt.Errorf("MCP server error: %w", err)
 	}
@@ -290,7 +329,7 @@ func readOnlyMCPRequest(req mcp.CallToolRequest) bool {
 		_, saving := req.GetArguments()["dest_path"]
 		return !saving
 	case "get_server_info", "get_sync_status", "get_calendar_event", "get_contact",
-		"get_custom_category", "get_email_body", "get_email_classifications", "get_sender_stats", "get_thread",
+		"get_custom_category", "get_draft", "get_email_body", "get_email_classifications", "get_sender_stats", "get_thread",
 		"list_attachments", "list_calendar_events", "list_classification_prompts", "list_cleanup_rules", "list_contacts",
 		"list_drafts", "list_folders", "list_recent_emails", "list_rules", "list_unread_emails", "search_by_date",
 		"search_by_sender", "search_calendar_events", "search_contacts", "search_emails", "dry_run_cleanup_rules":
@@ -315,20 +354,24 @@ func newMCPServerWithReview(c *cache.Cache, classifier ai.AIClient, cfg *config.
 	return newMCPServerWithProfile(c, classifier, cfg, daemon, review, "")
 }
 
-func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config.Config, daemon *daemonConnection, review func(context.Context, *config.Config, mcp.CallToolRequest) bool, configPath string) *server.MCPServer {
+func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config.Config, daemon *daemonConnection, review func(context.Context, *config.Config, mcp.CallToolRequest) bool, configPath string, options ...server.ServerOption) *server.MCPServer {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	s := server.NewMCPServer(
-		"herald",
-		buildversion.Version,
+	options = append(options,
 		server.WithToolCapabilities(false),
 		server.WithToolHandlerMiddleware(func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 			return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				if err := cfg.CheckSharing("mcp"); err != nil {
 					return mcp.NewToolResultError(err.Error()), nil
 				}
-				if !readOnlyMCPRequest(req) {
+				remoteApproved := remoteApprovedRequest(ctx, req)
+				if remoteApproved && (req.Params.Name == "save_draft" || req.Params.Name == "update_draft") {
+					if err := cfg.CheckGoogleDataReview("mcp_write"); err != nil {
+						return mcp.NewToolResultError(err.Error()), nil
+					}
+				}
+				if !readOnlyMCPRequest(req) && !remoteApproved {
 					if err := cfg.CheckSharing("mcp_write"); err != nil {
 						return mcp.NewToolResultError("MCP write access needs separate consent in Settings > AI"), nil
 					}
@@ -346,6 +389,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			}
 		}),
 	)
+	s := server.NewMCPServer("herald", buildversion.Version, options...)
 	addCalendarTools(s, c, daemon)
 	registerScopedMailTools(s, c, cfg, configPath, daemon)
 
@@ -1701,92 +1745,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 		},
 	)
 
-	// Tool: save_draft
-	s.AddTool(
-		mcp.NewTool("save_draft",
-			mcp.WithDescription("Save an email draft to the IMAP Drafts folder. Requires the herald daemon."),
-			mcp.WithReadOnlyHintAnnotation(false),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("to",
-				mcp.Required(),
-				mcp.Description("Recipient email address"),
-			),
-			mcp.WithString("subject",
-				mcp.Required(),
-				mcp.Description("Email subject"),
-			),
-			mcp.WithString("body",
-				mcp.Required(),
-				mcp.Description("Email body (Markdown supported)"),
-			),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			to, err := req.RequireString("to")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			subject, err := req.RequireString("subject")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			body, err := req.RequireString("body")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			respBody, status, err := daemon.post("/v1/drafts", map[string]string{
-				"to": to, "subject": subject, "body": body,
-			})
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			if status != http.StatusOK {
-				return mcp.NewToolResultError(fmt.Sprintf("daemon returned %d: %s", status, string(respBody))), nil
-			}
-			var result map[string]any
-			if err := json.Unmarshal(respBody, &result); err != nil {
-				return mcp.NewToolResultText(string(respBody)), nil
-			}
-			uid := result["uid"]
-			return mcp.NewToolResultText(fmt.Sprintf("Draft saved (UID: %v)", uid)), nil
-		},
-	)
-
-	// Tool: list_drafts
-	s.AddTool(
-		mcp.NewTool("list_drafts",
-			mcp.WithDescription("List all draft emails from the IMAP Drafts folder. Requires the herald daemon."),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-		),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			respBody, status, err := daemon.get("/v1/drafts")
-			if err != nil {
-				return mcp.NewToolResultError(err.Error()), nil
-			}
-			if status != http.StatusOK {
-				return mcp.NewToolResultError(fmt.Sprintf("daemon returned %d: %s", status, string(respBody))), nil
-			}
-			var drafts []struct {
-				UID     uint32 `json:"UID"`
-				Folder  string `json:"Folder"`
-				To      string `json:"To"`
-				Subject string `json:"Subject"`
-				Date    string `json:"Date"`
-			}
-			if err := json.Unmarshal(respBody, &drafts); err != nil {
-				return mcp.NewToolResultText(string(respBody)), nil
-			}
-			if len(drafts) == 0 {
-				return mcp.NewToolResultText("No drafts found"), nil
-			}
-			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("%d drafts:\n", len(drafts)))
-			for i, d := range drafts {
-				sb.WriteString(fmt.Sprintf("%d. [%s] → %s (%s)\n", i+1, d.Subject, d.To, d.Date))
-			}
-			return mcp.NewToolResultText(sb.String()), nil
-		},
-	)
+	registerDraftTools(s, daemonDraftService{daemon: daemon})
 
 	// Tool: send_draft
 	s.AddTool(

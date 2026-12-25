@@ -108,5 +108,7 @@ func (s *Server) registerRoutes(root *http.ServeMux) {
 	mux.HandleFunc("POST /v1/drafts/update", s.handleUpdateRawDraft)
 	mux.HandleFunc("GET /v1/drafts", s.handleListDrafts)
 	mux.HandleFunc("POST /v1/drafts", s.handleSaveDraft)
+	mux.HandleFunc("GET /v1/drafts/{uid}", s.handleReadDraft)
+	mux.HandleFunc("PATCH /v1/drafts/{uid}", s.handleUpdateDraft)
 	mux.HandleFunc("DELETE /v1/drafts/{uid}", s.handleDeleteDraft)
 }

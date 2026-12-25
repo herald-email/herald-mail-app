@@ -618,3 +618,22 @@ Only open a bug or UX item when something is clearly wrong or clearly improvable
 ## SEC-05 and SEC-07 regressions
 
 Use a synthetic cache and fake model. Confirm a Google or mixed profile without a current review decision cannot list or read mail even with MCP consent. Confirm a non-Google fixture continues to work, action approval remains independent, flagged cached plain text or HTML is withheld before return or inference, and legitimate cached text remains readable. A missing scoped body must never fall back to an identical Message-ID in a different account.
+## Remote OAuth Streamable HTTP
+
+Exercise both the actual SDK client against synthetic loopback TLS and the resource-server boundaries using an independent introspection endpoint.
+
+- Start demo mode with a private remote configuration; verify stdio remains the default.
+- Verify public resource metadata and unauthenticated 401 OAuth discovery.
+- Reject expired, inactive, wrong audience/issuer and unapproved client/subject tokens, invalid Origin/Host, malformed or oversized introspection responses, and unavailable introspection.
+- Verify each allowed scope filters discovery and blocks direct calls outside its grant (including attachment downloads to disk).
+- Verify the real MCP SDK initializes, lists scoped tools, edits a draft, and rejects a revoked access token over loopback TLS. Verify demo mode and loopback binding; test the Cloudflare route externally before enabling private data.
+
+## Draft editing and expanded remote reads
+
+Use a single-account virtual mail profile to test exact draft identity, replacement verification and independent permissions.
+
+- Confirm `mail:draft` can create and edit a standalone plain-text draft; verify the replacement UID and that the old draft is removed only after its replacement is saved.
+- Confirm `mail:read` can list and retrieve drafts, search, inspect attachment metadata and retrieve attachment data; remote filesystem destinations are rejected.
+- Confirm rich, multipart, attached and threaded drafts return an edit conflict and remain untouched. Missing, ambiguous or mismatched draft UIDs/folders cannot target ordinary mail. Verify malformed patches and failed appends retain the original, and an unrelated pending IMAP deletion is never expunged by a draft edit.
+- Confirm a read/draft-only token cannot send, delete, move or execute cleanup operations.
+- Confirm the explicit remote draft grant satisfies approval for draft-only calls, while stdio retains its existing action consent and independent approval; Google profile review holds remain enforced.

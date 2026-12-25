@@ -609,14 +609,17 @@ func (s *GmailAPIMailSource) ListDrafts(ctx context.Context) ([]*models.Draft, e
 				}
 			}
 			drafts = append(drafts, &models.Draft{
-				UID:     uid,
-				Folder:  "DRAFT",
-				To:      body.To,
-				CC:      body.CC,
-				BCC:     body.BCC,
-				Subject: body.Subject,
-				Body:    firstNonEmpty(body.TextPlain, body.TextHTML),
-				Date:    date,
+				UID:               uid,
+				Folder:            "DRAFT",
+				From:              body.From,
+				BodyLoaded:        true,
+				HasComplexContent: DraftHasComplexContent(body),
+				To:                body.To,
+				CC:                body.CC,
+				BCC:               body.BCC,
+				Subject:           body.Subject,
+				Body:              firstNonEmpty(body.TextPlain, body.TextHTML),
+				Date:              date,
 			})
 		}
 		if strings.TrimSpace(list.NextPageToken) == "" {

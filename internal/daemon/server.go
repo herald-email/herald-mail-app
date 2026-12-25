@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/herald-email/herald-mail-app/internal/ai"
@@ -44,6 +45,7 @@ type Server struct {
 	cancelStreams context.CancelFunc
 	startTime     time.Time
 	log           *logger.Logger
+	draftMu       sync.Mutex
 }
 
 func decodeDryRunRequest(r *http.Request) (models.RuleDryRunRequest, error) {
@@ -1338,6 +1340,8 @@ type saveDraftRequest struct {
 
 // handleSaveDraft saves a draft email to the IMAP Drafts folder.
 func (s *Server) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	var req saveDraftRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -1352,6 +1356,8 @@ func (s *Server) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSaveRawDraft(w http.ResponseWriter, r *http.Request) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	var req struct {
 		Raw string `json:"raw"`
 	}
@@ -1374,6 +1380,8 @@ func (s *Server) handleSaveRawDraft(w http.ResponseWriter, r *http.Request) {
 
 // handleListDrafts returns all draft emails from the IMAP Drafts folder.
 func (s *Server) handleListDrafts(w http.ResponseWriter, _ *http.Request) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	drafts, err := s.backend.ListDrafts()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1387,6 +1395,8 @@ func (s *Server) handleListDrafts(w http.ResponseWriter, _ *http.Request) {
 
 // handleDeleteDraft removes a draft by UID from the given folder.
 func (s *Server) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	uidStr := r.PathValue("uid")
 	uid64, err := strconv.ParseUint(uidStr, 10, 32)
 	if err != nil {
@@ -1416,6 +1426,8 @@ func (s *Server) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
 
 // handleSendDraft fetches a draft, sends it via SMTP, then deletes it.
 func (s *Server) handleSendDraft(w http.ResponseWriter, r *http.Request) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	uidStr := r.PathValue("uid")
 	uid64, err := strconv.ParseUint(uidStr, 10, 32)
 	if err != nil {
@@ -1965,6 +1977,8 @@ func (s *Server) handleRunCleanupRules(w http.ResponseWriter, r *http.Request) {
 // handleUpdateRawDraft exposes the optional provider update capability without
 // turning provider errors into append requests.
 func (s *Server) handleUpdateRawDraft(w http.ResponseWriter, r *http.Request) {
+	s.draftMu.Lock()
+	defer s.draftMu.Unlock()
 	var req struct {
 		SourceID  models.SourceID  `json:"source_id"`
 		AccountID models.AccountID `json:"account_id"`

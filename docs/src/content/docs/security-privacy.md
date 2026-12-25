@@ -16,7 +16,7 @@ Press `S`, open **Settings → AI** and check the accounts and destinations show
 | Allow AI data sharing? | AI features can send private context to the listed chat, embedding and agent services. Review each destination, including local servers that may forward requests to cloud models. |
 | Allow background AI processing? | With AI sharing enabled, Herald can index, classify and enrich mail or contacts automatically. |
 | Allow MCP clients to read all accounts? | Every attached MCP client can read data through the enabled tools and may send results to its own providers. |
-| Also allow MCP actions? | With MCP reads enabled, clients can request actions such as sending mail or saving files. Each action also requires [local approval](/advanced/mcp/#authorize-a-client). |
+| Also allow MCP actions? | With MCP reads enabled, clients can request actions such as sending mail or saving files. Stdio actions and remote mailbox mutations other than scoped draft edits require [local approval](/advanced/mcp/#authorize-a-client). |
 
 To stop future requests, choose **No** for the permissions you want to revoke, check the four choices on the save screen and select **Save**. Review them again after changing accounts or destinations. Requests already sent cannot be recalled. Manage existing copies with each recipient.
 
@@ -88,7 +88,7 @@ Herald Memories source expansion is opt-in. Calendar memories use cached events,
 
 ## MCP behavior
 
-Stdio does not identify individual MCP clients. A trusted `mcp_approval_command` reviews the tool, accounts and arguments for each action. Those arguments can contain private data. See [MCP permissions](/advanced/mcp/).
+Stdio does not identify individual MCP clients. A trusted `mcp_approval_command` reviews the tool, accounts and arguments for each stdio action, including drafts. Those arguments can contain private data. The optional [remote HTTPS transport](/advanced/mcp/#remote-access-over-https-and-oauth-21) additionally identifies approved client and subject pairs using OAuth token introspection and a private local scope policy. An explicit `mail:draft` grant authorizes creating and editing unsent drafts without a separate per-action prompt. Sending and other allowed mailbox mutations still require the independent action grant and local approval. Remote AI helpers require AI sharing; Google review requirements apply to remote access as well. Revoking the profile's MCP read grant blocks all subsequent private-data calls. See [MCP permissions](/advanced/mcp/).
 
 The daemon uses an authenticated private Unix socket by default. Keep its bearer file private. SSH serves sessions under the server user's account. Authorize only users who should have that access.
 

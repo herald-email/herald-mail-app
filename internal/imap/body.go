@@ -273,9 +273,23 @@ func ParseMIMEBody(raw []byte) (*models.EmailBody, error) {
 	mailMsg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
 		// Fallback: treat the whole thing as plain text
-		return &models.EmailBody{TextPlain: string(raw)}, nil
+		return &models.EmailBody{TextPlain: string(raw), HasComplexMIME: true}, nil
 	}
 	result := &models.EmailBody{}
+	contentType := mailMsg.Header.Get("Content-Type")
+	if contentType != "" {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		result.HasComplexMIME = err != nil || !strings.EqualFold(mediaType, "text/plain")
+	}
+	if extractAttachmentFilename(textproto.MIMEHeader(mailMsg.Header)) != "" ||
+		mailMsg.Header.Get("Reply-To") != "" || mailMsg.Header.Get("Sender") != "" {
+		result.HasComplexMIME = true
+	}
+	switch strings.ToLower(strings.TrimSpace(mailMsg.Header.Get("Content-Transfer-Encoding"))) {
+	case "", "7bit", "8bit", "binary", "base64", "quoted-printable":
+	default:
+		result.HasComplexMIME = true
+	}
 	applyMessageHeaders(mailMsg.Header, result)
 	parseMIMEPart(textproto.MIMEHeader(mailMsg.Header), mailMsg.Body, result, "")
 	// If there is no plain-text part, convert HTML to markdown
@@ -508,6 +522,7 @@ func parseMIMEPart(header textproto.MIMEHeader, body io.Reader, result *models.E
 	data, err := decodeMIMEContent(header.Get("Content-Transfer-Encoding"), body)
 	if err != nil {
 		logger.Warn("Failed to decode MIME part %s: %v", mediaType, err)
+		result.HasComplexMIME = true
 		return
 	}
 

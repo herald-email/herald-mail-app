@@ -1583,7 +1583,7 @@ func (d *DemoBackend) ListDrafts() ([]*models.Draft, error) {
 		out = append(out, &models.Draft{
 			UID: email.UID, Folder: email.Folder, Date: email.Date,
 			To: body.To, CC: body.CC, BCC: body.BCC,
-			Subject: body.Subject, Body: body.TextPlain,
+			Subject: body.Subject, Body: firstNonEmpty(body.TextPlain, body.TextHTML), From: body.From, BodyLoaded: true, HasComplexContent: DraftHasComplexContent(body),
 		})
 	}
 	return out, nil

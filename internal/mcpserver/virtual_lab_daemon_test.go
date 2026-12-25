@@ -668,3 +668,30 @@ func assertMCPSoftUnsubscribeRule(t *testing.T, c *cache.Cache, sender, folder s
 	}
 	t.Fatalf("missing soft-unsubscribe rule sender=%q folder=%q in %#v", sender, folder, rules)
 }
+
+func TestVirtualLabDaemonBackedMCPDraftEditing(t *testing.T) {
+	h := startMCPVirtualLabDaemon(t)
+	created := callVirtualLabTool(t, h.mcp, 1, "save_draft", map[string]any{
+		"to": h.bob.Address, "subject": "Draft before editing", "body": "Initial body",
+	})
+	uid := extractDraftUID(t, created)
+	h.lab.WaitForSubject(h.alice.Address, "Drafts", "Draft before editing")
+	read := callVirtualLabTool(t, h.mcp, 2, "get_draft", map[string]any{"uid": uid, "folder": "Drafts"})
+	if !strings.Contains(read, "Initial body") {
+		t.Fatalf("draft body unavailable: %s", read)
+	}
+	edited := callVirtualLabTool(t, h.mcp, 3, "update_draft", map[string]any{
+		"uid": uid, "folder": "Drafts", "subject": "Draft after editing", "body": "Updated body",
+	})
+	if !strings.Contains(edited, "Draft updated") {
+		t.Fatalf("draft edit failed: %s", edited)
+	}
+	h.lab.WaitForSubject(h.alice.Address, "Drafts", "Draft after editing")
+	listed := callVirtualLabTool(t, h.mcp, 4, "list_drafts", nil)
+	if strings.Contains(listed, "Draft before editing") || !strings.Contains(listed, "Draft after editing") {
+		t.Fatalf("draft replacement state: %s", listed)
+	}
+	if len(h.lab.CapturedSMTP()) != 0 {
+		t.Fatal("draft editing unexpectedly sent email")
+	}
+}

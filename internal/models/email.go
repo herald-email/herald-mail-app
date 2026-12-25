@@ -128,6 +128,7 @@ type EmailBody struct {
 	Attachments         []Attachment
 	CalendarInvitations []CalendarInvitationPart
 	IsFromHTML          bool   // TextPlain was converted from HTML; render via markdown
+	HasComplexMIME      bool   `json:",omitempty"` // MIME cannot be safely reconstructed as one plain-text part
 	ListID              string // raw List-ID header value, empty when unknown
 	ListUnsubscribe     string // raw List-Unsubscribe header value
 	ListUnsubscribePost string // raw List-Unsubscribe-Post header value (RFC 8058)
@@ -334,14 +335,17 @@ type SemanticSearchResult struct {
 
 // Draft represents a saved compose draft.
 type Draft struct {
-	UID     uint32
-	Folder  string
-	To      string
-	CC      string
-	BCC     string
-	Subject string
-	Body    string // Markdown body as stored
-	Date    time.Time
+	UID               uint32
+	Folder            string
+	From              string
+	To                string
+	CC                string
+	BCC               string
+	Subject           string
+	Body              string // Markdown body as stored
+	Date              time.Time
+	BodyLoaded        bool
+	HasComplexContent bool
 }
 
 // UnsubscribedSender records a sender the user has unsubscribed from.

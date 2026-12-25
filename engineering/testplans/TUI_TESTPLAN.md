@@ -3291,3 +3291,21 @@ Use synthetic mail and a controlled Chat runner. Pause a local attachment write 
 - [x] From Timeline and Contacts, submit a valid file destination, open Help with F12 and make the parent directory unavailable. Leave Help focused until it closes. Restore the failure, editable path and caret for the original file, then correct the destination and retry. Ignore a stale result after a change of target.
 - [x] Open Chat from a selected Timeline search result. Follow a different keyword query with `/matches`, then back out through the search field and Chat. Restore the previous query, results and selected message. Reject late match results. Leave the original search and return to the inbox.
 - [x] Open Chat matches at 120×40, shrink to 80×24 and press Esc. Explain how to reveal Chat. Resize through 50×15 and widen again. Restore the conversation and input focus unless the user navigated in the exposed workspace, in which case show the active profile’s Resume Chat shortcut.
+
+### TC-MCP-159 — Scoped cache discovery and search
+
+Use a synthetic two-mail-source profile with an INBOX in each, a known empty folder, and distinct senders/subjects. Verify the real stdio MCP entrypoint with only the five read tools enabled.
+
+- [x] Discovery names both source/account IDs and known empty folders; selecting a source or account narrows results.
+- [x] Unqualified folder searches cover all configured sources explicitly; an unknown selector errors.
+- [x] Positive and zero-match keyword/sender results identify cache scope, last successful sync and unknown/stale/partial/offline coverage.
+- [x] Discovery and search do not connect to mail providers, trigger sync, or bypass profile consent/revocation.
+
+## Remote MCP transport regression
+
+- Verify Settings > MCP access and the CLI manage the account-bound read grant for local and remote MCP. Verify Settings > AI independently manages the action grant, and that Remote HTTP requires its own policy file and OAuth authorization.
+- Revoking MCP access prevents subsequent remote private-data calls.
+
+## Remote draft workflow regression
+
+- Open an existing draft in Compose and preserve the existing edit/save behavior. Verify remote editing only accepts a matched standalone plain-text draft and preserves the original on a failed replacement.

@@ -866,7 +866,7 @@ func printRootHelp(w io.Writer, executable string, fs *flag.FlagSet) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintf(w, "  %s settings [mcp]  # Review permissions and preferences in an existing config\n", executable)
-	fmt.Fprintf(w, "  %s mcp     # Start the stdio MCP server (legacy wrapper: herald-mcp-server)\n", executable)
+	fmt.Fprintf(w, "  %s mcp     # Start MCP (stdio default, optional OAuth HTTP; legacy wrapper: herald-mcp-server)\n", executable)
 	fmt.Fprintf(w, "  %s ssh     # Serve the Herald TUI over SSH (legacy wrapper: herald-ssh-server)\n", executable)
 	fmt.Fprintf(w, "  %s bridge-trust -cert <file> # Trust a local Proton Mail Bridge public certificate\n", executable)
 	fmt.Fprintf(w, "  %s storage-check # Verify profile storage volumes without writing files\n", executable)
