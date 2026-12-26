@@ -61,3 +61,19 @@ func TestReplaceTextDraftRejectsMultiplePlainMIMEParts(t *testing.T) {
 		t.Fatal("original multipart draft disappeared")
 	}
 }
+
+func TestDraftSelfReferenceIsNotAReplyThread(t *testing.T) {
+	body := &models.EmailBody{MessageID: "<draft@proton.example.test>", TextPlain: "Plain draft", References: "<draft@proton.example.test>"}
+	if DraftHasComplexContent(body) {
+		t.Fatal("provider-added self-reference must not prevent editing a standalone draft")
+	}
+	body.References = "<other@example.test> <draft@proton.example.test>"
+	if !DraftHasComplexContent(body) {
+		t.Fatal("actual thread references must remain protected")
+	}
+	body.References = "<draft@proton.example.test>"
+	body.InReplyTo = "<other@example.test>"
+	if !DraftHasComplexContent(body) {
+		t.Fatal("reply drafts must remain protected")
+	}
+}

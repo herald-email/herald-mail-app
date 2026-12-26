@@ -62,6 +62,7 @@ func (s *Settings) savedValues(section settingsPanelSection) []settingsValue {
 		s.addProviderRows(add)
 	case settingsPanelSectionMCP:
 		add("Client access", settingSwitch(s.menu.mcp), "herald settings mcp", "", 0, "mcp")
+		add("Enroll passkey", "Open", "Register 1Password or a FIDO2 security key for remote MCP in the browser.", passkeyEnrollmentAction, 0, "")
 	case settingsPanelSectionSync:
 		seconds := cfg.Sync.Interval
 		if seconds <= 0 {
@@ -254,8 +255,8 @@ func (s *Settings) renderValues(cat settingsCategory, width, height int) []strin
 			help = "Account rows override the default. Tab selects a row.\n\n" + help
 		}
 	}
-	if cat.section == settingsPanelSectionMCP {
-		help = "Clients can access data across all accounts.\nherald settings mcp"
+	if cat.section == settingsPanelSectionMCP && !active {
+		help = "Clients can access data across all accounts.\nherald settings mcp\nRight arrow opens permissions and passkey enrollment."
 	}
 	if cat.section == settingsPanelSectionAI && !active {
 		help = "Choose a row to edit. MCP access has its own settings."

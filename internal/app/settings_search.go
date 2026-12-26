@@ -22,7 +22,7 @@ var settingsFields = []struct {
 		"OpenAI Embedding Model", "Ollama Embedding Model", "Custom Ollama Embedding Model",
 		"Allow AI data sharing", "Allow background AI processing",
 	}},
-	{settingsPanelSectionMCP, "MCP access", []string{"Allow MCP clients to read all accounts", "Also allow MCP actions"}},
+	{settingsPanelSectionMCP, "MCP access", []string{"Allow MCP clients to read all accounts", "Also allow MCP actions", "Enroll passkey"}},
 	{settingsPanelSectionSync, "Sync & Cleanup", []string{
 		"Poll Interval (minutes)", "Enable IMAP IDLE", "Cleanup Tools", "Offline Cache",
 		"Reclaim offline cache storage", "Auto-Cleanup Schedule (hours)",

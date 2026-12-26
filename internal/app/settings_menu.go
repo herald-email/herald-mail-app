@@ -23,7 +23,7 @@ type settingsCategory struct {
 var settingsCategories = []settingsCategory{
 	{settingsPanelSectionAccounts, "Accounts", "Connect mail and calendar accounts. Edit sign-in details and sending identities.", "imap smtp gmail oauth password aliases caldav"},
 	{settingsPanelSectionAI, "AI", "Choose chat and embedding models, then review AI and background permissions.", "test connection test models ollama openai claude embeddings embed provider embed endpoint embed api key provider endpoint api key sharing consent"},
-	{settingsPanelSectionMCP, "MCP access", "Manage permissions for attached MCP clients across all accounts. AI setup is optional.", "consent sharing tools integrations"},
+	{settingsPanelSectionMCP, "MCP access", "Manage permissions for attached MCP clients across all accounts. AI setup is optional.", "consent sharing tools integrations passkey enrollment yubikey security key"},
 	{settingsPanelSectionSync, "Sync & Cleanup", "Set the poll interval and offline cache policy. Manage automation rules, custom prompts and cleanup.", "idle storage reclaim schedule"},
 	{settingsPanelSectionMemories, "Memories", "Manage memory storage, extraction tasks, retention and Obsidian export.", "vault radar"},
 	{settingsPanelSectionCalendar, "Calendar", "Choose the first day of the week. To connect a calendar, open Accounts.", "monday sunday"},
@@ -44,6 +44,7 @@ type settingsMenu struct {
 	details             bool
 	edit                settingsValue
 	input               *textinput.Model
+	passkey             *passkeySettingsFlow
 	change              bool
 	pending             *inlineDraft
 	lookup              *modelLookup
@@ -104,6 +105,12 @@ func (s *Settings) updateMenu(msg tea.Msg) tea.Cmd {
 			n.pending.scroll = 0
 		}
 		s.setSize(size.Width, size.Height)
+		return nil
+	}
+	if s.menu.passkey != nil {
+		return s.updatePasskeyEnrollment(msg)
+	}
+	if _, ok := msg.(passkeyEnrollmentFinishedMsg); ok {
 		return nil
 	}
 	if result, ok := msg.(connectionCheckedMsg); ok {
@@ -340,6 +347,9 @@ func (s *Settings) updateValues(k tea.KeyPressMsg, cat settingsCategory) tea.Cmd
 
 func (s *Settings) openValue(cat settingsCategory, row settingsValue) tea.Cmd {
 	n := &s.menu
+	if row.action == passkeyEnrollmentAction {
+		return s.openPasskeyEnrollment()
+	}
 	n.edit = row
 	n.change = false
 	if cat.section == settingsPanelSectionAI {
@@ -452,7 +462,9 @@ func (s *Settings) renderMenu() string {
 	width, height := layout.formWidth-settingsRailSpace, layout.formHeight
 	items := s.menu.matches()
 	lines := []string{defaultTheme.Setup.Title.Style().Render("No matching settings"), ""}
-	if d := s.menu.pending; d != nil && d.discarding {
+	if s.menu.passkey != nil {
+		lines = s.renderPasskeyEnrollment(width)
+	} else if d := s.menu.pending; d != nil && d.discarding {
 		lines = []string{defaultTheme.Setup.Title.Style().Render("Discard changes?"), "", fmt.Sprintf("%d unsaved changes", len(d.edits)), "", "Y  Discard all", "N  Keep editing"}
 	} else if d != nil && d.reviewing {
 		lines = []string{defaultTheme.Setup.Title.Style().Render("Review changes"), ""}
@@ -470,6 +482,11 @@ func (s *Settings) renderMenu() string {
 		help = "↑↓ move • → values • / filter • enter open • esc exit"
 	}
 	switch {
+	case s.menu.passkey != nil:
+		help = "enter enroll • esc cancel"
+		if s.menu.passkey.running {
+			help = "esc cancel enrollment"
+		}
 	case s.menu.picker != nil:
 		help = s.menu.picker.help()
 	case s.menu.lookup != nil:

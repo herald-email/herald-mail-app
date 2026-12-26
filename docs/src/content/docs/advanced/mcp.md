@@ -175,9 +175,50 @@ For example, with a separately secured [Keycloak installation](https://www.keycl
 5. Add audience protocol mappers to the assistant clients' dedicated scopes. Include the custom audience `https://mcp.example.com/mcp` and, for Keycloak versions enforcing introspection audience validation, the `herald-introspection` client audience. Keep Keycloak's introspection audience checks enabled.
 6. Verify the issuer metadata at `https://auth.example.com/realms/herald/.well-known/openid-configuration`. The introspection endpoint is `https://auth.example.com/realms/herald/protocol/openid-connect/token/introspect`. Verify a test access token's introspection response matches the requirements above before connecting Herald to private data.
 
-For a passwordless-only realm, enable WebAuthn passwordless registration and require a discoverable credential and user verification. Set the relying-party ID to the exact HTTPS OAuth hostname. Provision the approved user with a one-time credential solely to enroll a passkey. After confirming a WebAuthn passwordless credential exists, create a browser authentication flow containing only the **WebAuthn Passwordless Authenticator** execution with requirement **Required**, bind it to the dedicated Herald realm, remove the user's temporary password credential and revoke the enrollment session. Keep the issuer administration realm accessible only through the local administrative interface. Reauthenticate through the public endpoint to verify the passwordless flow before permitting private mail.
+For a passwordless-only realm, enable WebAuthn passwordless registration and require a discoverable credential and user verification. Set the relying-party ID to the exact HTTPS OAuth hostname. Leave authenticator attachment unspecified if the owner needs both platform passkeys and external FIDO2 security keys such as a YubiKey. Enroll additional keys through the authenticated identity-provider credential-management flow. Provision the approved user with a one-time credential solely to enroll a passkey. After confirming a WebAuthn passwordless credential exists, create a browser authentication flow containing only the **WebAuthn Passwordless Authenticator** execution with requirement **Required**, bind it to the dedicated Herald realm, remove the user's temporary password credential and revoke the enrollment session. Keep the issuer administration realm accessible only through the local administrative interface. Reauthenticate through the public endpoint to verify the passwordless flow before permitting private mail.
+
+#### Enroll and verify an additional passkey from Herald
+
+Create a separate **public** OpenID Connect client named `herald-enrollment` in the same realm. Enable Standard Flow and require S256 PKCE. Register the exact redirect URI `http://127.0.0.1:18766/callback`. Disable Direct Access Grants, Implicit Flow, service accounts, device authorization, and CIBA. Give this client no Herald mail scopes and no `offline_access` grant. Do not add its client ID to the remote MCP policy. A short access-token lifespan, such as 60 seconds, is sufficient.
+
+Ensure the Keycloak `WebAuthn Register Passwordless` required action is enabled. Set the modern passwordless policy to require discoverable credentials and user verification, with authenticator attachment unspecified. Keep the existing passkey and remove passwords only after confirming that passwordless sign-in works.
+
+Run the command on the laptop:
+
+```sh
+herald settings mcp enroll-passkey \
+  --issuer https://auth.example.com/realms/herald
+```
+
+The command opens the browser at the issuer and binds its callback to localhost. First sign in using an existing passkey. Then choose where to store the new passkey:
+
+- **1Password:** choose the 1Password browser extension and save the discoverable credential.
+- **YubiKey or another FIDO2 security key:** choose the browser's external security-key option, insert or tap the key, enter its FIDO2 PIN, and touch the key when prompted. The PIN is verified by the authenticator.
+
+On macOS add `--browser Safari` to choose Safari when the default browser has a conflicting passkey extension. If your deployment uses a different enrollment client or callback port, set `--client-id` and `--port` and ensure the issuer has the exact same redirect registered.
+
+To confirm either enrolled authenticator can sign in independently, run the same command with `--verify` and choose the desired credential. The CLI never prints or persists access or refresh tokens. In the TUI, open **Settings → MCP access**, press the right arrow to open the value list, select **Enroll passkey**, enter the HTTPS issuer, and press Enter. This uses the default enrollment client and port above and does not change Herald's local sharing permissions. Press Esc to cancel the local wait.
+
+Keep at least two working passkeys in separate places and review their labels in the issuer's administrative interface. A lost key can be removed individually without switching to password login. See [Keycloak application-initiated actions](https://www.keycloak.org/docs/latest/server_admin/#con-aia_server_administration_guide) and [Yubico's FIDO2 passkey guide](https://docs.yubico.com/software/yubikey/tools/authenticator/auth-guide/fido2.html).
 
 See [Keycloak's OIDC endpoint documentation](https://www.keycloak.org/securing-apps/oidc-layers) and the [MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). Provider versions and assistant registration mechanisms differ; use a provider whose discovery, registration and resource-indicator support matches your assistant.
+
+#### Self-host Keycloak on the laptop
+
+A tested topology uses Keycloak and PostgreSQL in Docker Compose, with a persistent database volume and a private container network. Follow Keycloak's [container guide](https://www.keycloak.org/server/containers) and [reverse proxy guide](https://www.keycloak.org/server/reverseproxy). Use supported, pinned image versions or digests. Set the database to PostgreSQL, persist its data outside the container, and keep the database password and initial administrator credentials in private environment files.
+
+Publish only Keycloak's HTTP listener to `127.0.0.1:18080:8080`; do not publish PostgreSQL or the management listener. The authorization server uses these settings:
+
+```ini
+KC_DB=postgres
+KC_HOSTNAME=https://auth.example.com
+KC_HOSTNAME_STRICT=true
+KC_HTTP_ENABLED=true
+KC_PROXY_HEADERS=xforwarded
+KC_HOSTNAME_ADMIN=http://127.0.0.1:18080
+```
+
+Configure trusted proxy addresses for the actual connector and container topology. Use production start mode, not development mode. Configure the dedicated realm and clients above through the local administrative interface. Keep the database and its backups private, encrypted at rest, and regularly updated. Keep the public HTTPS issuer stable because the relying-party hostname and OAuth token issuer bind to it.
 
 ### 2. Create a private remote policy
 
@@ -209,6 +250,8 @@ Edit it with a local text editor. Replace the example hostnames, client IDs, sub
 }
 ```
 
+For a co-located identity provider, optionally set `introspection_loopback_url` to its literal HTTP loopback address and the exact same introspection path. This keeps local verification traffic off the public tunnel; Herald still verifies the public HTTPS issuer and resource audience and disallows redirects. The endpoint must belong to the same trusted identity provider.
+
 Every request must present an access token issued by the configured issuer, for the exact MCP resource, with both an approved client ID and subject. A tool is available only when its scope appears in both the token and the local grant. The policy is loaded at startup; restart the remote process to apply policy changes. Wildcards and anonymous access are unsupported.
 
 | Scope | Remote tools |
@@ -216,7 +259,7 @@ Every request must present an access token issued by the configured issuer, for 
 | `mail:read` | Mail listing and searching, body/thread lookup, classifications, sender statistics, draft listing/body lookup, attachment metadata and attachment data, automation and cleanup rule inspection/dry-run, and source/folder/sync-status discovery. AI-assisted summaries, semantic search and reply suggestions also require Herald’s AI sharing consent. |
 | `contacts:read` | Listing and searching contacts; contact detail requires `mail:read` as well because it includes recent email subjects |
 | `calendar:read` | Cached calendar listing, searching and event detail |
-| `mail:draft` | Save new unsent drafts and edit standalone plain-text drafts (requires local daemon). Rich or threaded drafts are rejected before replacement. |
+| `mail:draft` | Save new unsent drafts and edit standalone plain-text drafts (requires local daemon). Rich or threaded drafts are rejected before replacement. A provider-added reference to the draft’s own Message-ID does not count as threading. |
 | `mail:write` | Mark read/unread, archive and move individual messages; legacy grants continue to allow draft creation (requires local daemon) |
 | `mail:send` | Send a new email (requires local daemon) |
 
@@ -251,6 +294,16 @@ herald mcp --transport http --listen 127.0.0.1:8080 \
 
 If using draft, write or send scopes, run `herald serve -config ~/.herald/conf.yaml` separately using its default authenticated Unix socket or a loopback-only TCP daemon. Do not publish the daemon port or its API. Ordinary local stdio access continues to use `herald mcp -config ~/.herald/conf.yaml`.
 
+For daily use, start one daemon per profile and open the TUI with the **same** profile:
+
+```sh
+herald serve -config ~/.herald/conf.yaml
+# In another terminal:
+herald -config ~/.herald/conf.yaml
+```
+
+The TUI automatically accesses that daemon through the authenticated local socket. The remote MCP process reads the same SQLite cache and sends live operations through the daemon, so the TUI and assistants can coexist. For a restricted personal MCP, create a new profile with only the intended accounts and its own cache, PID and socket paths. Do not reuse a mixed profile cache when isolating an account; the Google data review applies to any Google or retained mixed-profile data. The daemon remains private.
+
 ### 4. Set up a named Cloudflare Tunnel
 
 Install [cloudflared](https://developers.cloudflare.com/tunnel/get-started/) on the laptop and use a domain managed in your Cloudflare account. On macOS, Homebrew users can run `brew install cloudflared`.
@@ -267,6 +320,33 @@ ingress:
     service: http://127.0.0.1:8080
   - service: http_status:404
 ```
+
+If the same tunnel fronts the OAuth issuer, add a second DNS route for `auth.example.com` and restrict it to the dedicated realm's required discovery, authorization, token, login-action and static asset paths. An example ingress structure for a co-located Keycloak realm is:
+
+```yaml
+ingress:
+  - hostname: mcp.example.com
+    path: '^/(mcp|\.well-known/oauth-protected-resource(/mcp)?)$'
+    service: http://127.0.0.1:8080
+  - hostname: auth.example.com
+    path: '^/realms/herald/\.well-known/(openid-configuration|oauth-authorization-server)$'
+    service: http://127.0.0.1:18080
+  - hostname: auth.example.com
+    path: '^/\.well-known/oauth-authorization-server/realms/herald$'
+    service: http://127.0.0.1:18080
+  - hostname: auth.example.com
+    path: '^/realms/herald/protocol/openid-connect/(auth|token|certs|userinfo|logout|revoke)$'
+    service: http://127.0.0.1:18080
+  - hostname: auth.example.com
+    path: '^/realms/herald/login-actions/[^/]+$'
+    service: http://127.0.0.1:18080
+  - hostname: auth.example.com
+    path: '^/resources/.*$'
+    service: http://127.0.0.1:18080
+  - service: http_status:404
+```
+
+This example uses private loopback introspection from step 2, so the token-introspection route does not need to be public. If the resource server runs on a different trusted host, allow its required introspection path using HTTPS and authenticated access. Keep public administration, master realm, account console and dynamic client registration excluded. Validate and test the path rules against your provider version before exposing private data. See [Cloudflare Tunnel configuration](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/).
 
 Run with `cloudflared tunnel --config ~/.cloudflared/herald-mcp.yml run herald-mcp`. Keep tunnel credentials private and enable automatic updates according to your installation method.
 
@@ -307,7 +387,15 @@ curl -fsS https://mcp.example.com/.well-known/oauth-protected-resource/mcp
 
 Expect 401 and discovery metadata respectively. Then sign in from the intended assistant and attempt a demo mail list. Verify an unapproved client and a different user are rejected, and a read-only client cannot send or mutate mail. Only then switch to the real profile. Confirm the router's WAN port forwards do not include Herald.
 
+#### ChatGPT custom MCP plugin
+
+In ChatGPT's Plugins or app settings, add a custom MCP server using the public resource URL and OAuth authentication. Open Advanced OAuth settings, choose the user-defined OAuth client, and enter the registered client ID. Copy the exact callback URL displayed by ChatGPT into the issuer's registered redirects. For a public client, select token endpoint authentication method `none` and leave client secret empty. Use S256 PKCE and the requested read/draft scopes only. Add `offline_access` only if you have intentionally configured bounded refresh sessions. Complete sign-in and consent in the same browser, refresh tools after connecting, and start a fresh chat using the plugin.
+
+See [OpenAI's MCP OAuth guidance](https://developers.openai.com/plugins/build/auth) for redirect identification and resource targeting.
+
 ### 6. Revoke or suspend access
+
+Choose short access-token lifetimes (five minutes is a reasonable starting point), enable refresh-token rotation, and bound offline sessions with both idle and absolute expiration. A passkey protects authentication at the issuer. An assistant's bearer token can still be replayed if stolen while valid, and the assistant and Cloudflare process the mail data you authorize. Maintain the laptop, issuer and tunnel connector, and review grants and enrolled credentials periodically.
 
 - Immediately stop the remote MCP process or disable the named tunnel route to suspend all internet access.
 - Revoke the assistant's grant or session at the identity provider. Herald introspects tokens for every request without a token cache and rejects requests when introspection is unavailable. Revocation effectiveness depends on the issuer's own introspection semantics.

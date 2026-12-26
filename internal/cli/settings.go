@@ -14,17 +14,21 @@ import (
 
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/migration"
+	"github.com/herald-email/herald-mail-app/internal/passkey"
 	"github.com/herald-email/herald-mail-app/internal/storageguard"
 )
 
 func runSettings(args []string, in io.Reader, out io.Writer) error {
+	if len(args) >= 2 && args[0] == "mcp" && args[1] == "enroll-passkey" {
+		return passkey.Run(args[2:], out)
+	}
 	fs := flag.NewFlagSet("herald settings", flag.ContinueOnError)
 	fs.SetOutput(out)
 	path := fs.String("config", "~/.herald/conf.yaml", "Path to an existing Herald config")
 	fs.Usage = func() {
 		fmt.Fprintln(out, "Usage: herald settings [mcp] [-config PATH]")
 		fmt.Fprintln(out, "Review sharing permissions, sync, offline cache and keyboard preferences.")
-		fmt.Fprintln(out, "Use herald settings mcp to review only MCP access. Enter keeps a setting. Type cancel to exit without saving.")
+		fmt.Fprintln(out, "Use herald settings mcp to review only MCP access. Enter keeps a setting. Type cancel to exit without saving.\nUse herald settings mcp enroll-passkey --issuer URL to add a 1Password or FIDO2 passkey.")
 		fs.PrintDefaults()
 	}
 	mcpOnly := len(args) > 0 && args[0] == "mcp"
@@ -64,6 +68,9 @@ func runSettings(args []string, in io.Reader, out io.Writer) error {
 	before := cfg.Sharing
 	if cfg.RequiresGoogleDataReview() {
 		fmt.Fprintln(out, "Google data also requires a current recipient review. See herald google-data-review.")
+	}
+	if mcpOnly {
+		fmt.Fprintln(out, "For remote MCP keys: herald settings mcp enroll-passkey --issuer URL")
 	}
 	p.permissions(cfg, mcpOnly)
 	if !mcpOnly && !p.cancelled {

@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	"github.com/herald-email/herald-mail-app/internal/migration"
 	"github.com/herald-email/herald-mail-app/internal/models"
+	"github.com/herald-email/herald-mail-app/internal/passkey"
 	rulesengine "github.com/herald-email/herald-mail-app/internal/rules"
 	buildversion "github.com/herald-email/herald-mail-app/internal/version"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -215,6 +217,9 @@ func formatAttachmentDownloadError(status int, respBody []byte) string {
 }
 
 func Run(commandName string, args []string) error {
+	if len(args) > 0 && args[0] == "enroll-passkey" {
+		return passkey.Run(args[1:], os.Stdout)
+	}
 	fs := flag.NewFlagSet(commandName, flag.ExitOnError)
 	configPath := fs.String("config", "~/.herald/conf.yaml", "Path to configuration file")
 	demoMode := fs.Bool("demo", false, "Serve deterministic synthetic demo data without loading config or cache")

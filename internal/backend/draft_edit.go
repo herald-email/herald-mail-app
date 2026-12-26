@@ -34,7 +34,18 @@ func DraftHasComplexContent(body *models.EmailBody) bool {
 	return body == nil || body.HasComplexMIME || body.TextHTML != "" || body.IsFromHTML ||
 		len(body.Attachments) > 0 || len(body.InlineImages) > 0 ||
 		len(body.CalendarInvitations) > 0 || body.InReplyTo != "" ||
-		body.References != "" || body.BCC != ""
+		hasExternalDraftReferences(body) || body.BCC != ""
+}
+
+// Proton Bridge adds the draft's own Message-ID to References. That
+// single self-reference carries no reply relationship.
+func hasExternalDraftReferences(body *models.EmailBody) bool {
+	references := strings.Fields(body.References)
+	if len(references) == 0 {
+		return false
+	}
+	id := strings.Trim(strings.TrimSpace(body.MessageID), "<>")
+	return len(references) != 1 || id == "" || strings.Trim(references[0], "<>") != id
 }
 
 // ReadDraft verifies the provider's canonical draft listing before fetching a body.

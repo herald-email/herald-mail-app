@@ -53,6 +53,7 @@ cmd/herald-mcp-server  → compatibility wrapper for `herald mcp`
 | `internal/render` | Email body rendering: shared HTML-to-Markdown conversion, ANSI-aware text wrapping, URL linkification, and preview URL target sanitization for visible labels plus OSC 8 hyperlink targets. No TUI dependency — usable from MCP, daemon, SSH |
 | `internal/printing` | Preview print document generation plus platform printing boundary: builds privacy-preserving printable HTML for Original Visual and themed Rendered Markdown modes, opens the macOS standard print dialog on local Darwin/cgo builds, and returns unsupported results for remote/unsupported platforms |
 | `internal/mcpserver` | Shared MCP stdio and optional OAuth-protected Streamable HTTP server used by `herald mcp` and the legacy `herald-mcp-server` wrapper |
+| `internal/passkey` | Browser-assisted passwordless credential enrollment and verification with PKCE and a temporary loopback callback, shared by the CLI and TUI settings |
 | `internal/sshserver` | Shared SSH server implementation used by `herald ssh` and the legacy `herald-ssh-server` wrapper |
 | `internal/logger` | File-based logger with TUI callback; writes `herald_*.log` under the platform user log/state directory and masks private mailbox/config data unless `-unsafe-logs` is explicitly enabled |
 | `internal/deeplink` | Parses and builds `herald://mail/...` links for folder, message, sender, search, and compose contexts |

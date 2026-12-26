@@ -624,16 +624,23 @@ Exercise both the actual SDK client against synthetic loopback TLS and the resou
 
 - Start demo mode with a private remote configuration; verify stdio remains the default.
 - Verify public resource metadata and unauthenticated 401 OAuth discovery.
+- Verify optional co-located introspection accepts only an exact same-path literal loopback HTTP endpoint and continues validating the public issuer and audience.
 - Reject expired, inactive, wrong audience/issuer and unapproved client/subject tokens, invalid Origin/Host, malformed or oversized introspection responses, and unavailable introspection.
 - Verify each allowed scope filters discovery and blocks direct calls outside its grant (including attachment downloads to disk).
-- Verify the real MCP SDK initializes, lists scoped tools, edits a draft, and rejects a revoked access token over loopback TLS. Verify demo mode and loopback binding; test the Cloudflare route externally before enabling private data.
+- Verify the real MCP SDK initializes, lists scoped tools, edits a draft, and rejects a revoked access token over loopback TLS. Verify the configured public Host is accepted when the tunnel connects from a loopback local address. Verify demo mode and loopback binding; test the Cloudflare route externally before enabling private data.
+
+## Passwordless authenticator enrollment
+
+- Start enrollment from `herald mcp enroll-passkey` or `herald settings mcp enroll-passkey`. Authenticate with an existing passkey and enroll a second discoverable credential.
+- Verify the enrollment-only OAuth client uses S256 PKCE, a fixed loopback callback, no mail scopes and no refresh grant. Reject wrong callback state, issuer, host, path, duplicates and failed or cancelled enrollment. Never display or persist tokens.
+- Verify the owner can separately authenticate with the existing passkey and FIDO2-compatible hardware key.
 
 ## Draft editing and expanded remote reads
 
 Use a single-account virtual mail profile to test exact draft identity, replacement verification and independent permissions.
 
 - Confirm `mail:draft` can create and edit a standalone plain-text draft; verify the replacement UID and that the old draft is removed only after its replacement is saved.
-- Confirm `mail:read` can list and retrieve drafts, search, inspect attachment metadata and retrieve attachment data; remote filesystem destinations are rejected.
-- Confirm rich, multipart, attached and threaded drafts return an edit conflict and remain untouched. Missing, ambiguous or mismatched draft UIDs/folders cannot target ordinary mail. Verify malformed patches and failed appends retain the original, and an unrelated pending IMAP deletion is never expunged by a draft edit.
+- Confirm `mail:read` can list and retrieve drafts, search, inspect attachment metadata and retrieve attachment data; remote filesystem destinations are rejected. Verify an uncached message body is fetched using its exact scoped identity and original HTML is screened.
+- Confirm rich, multipart, attached and threaded drafts return an edit conflict and remain untouched. A Proton Bridge draft whose sole References entry is its own Message-ID remains editable. Missing, ambiguous or mismatched draft UIDs/folders cannot target ordinary mail. Verify malformed patches and failed appends retain the original, and an unrelated pending IMAP deletion is never expunged by a draft edit.
 - Confirm a read/draft-only token cannot send, delete, move or execute cleanup operations.
 - Confirm the explicit remote draft grant satisfies approval for draft-only calls, while stdio retains its existing action consent and independent approval; Google profile review holds remain enforced.

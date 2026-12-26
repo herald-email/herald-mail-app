@@ -3305,6 +3305,7 @@ Use a synthetic two-mail-source profile with an INBOX in each, a known empty fol
 
 - Verify Settings > MCP access and the CLI manage the account-bound read grant for local and remote MCP. Verify Settings > AI independently manages the action grant, and that Remote HTTP requires its own policy file and OAuth authorization.
 - Revoking MCP access prevents subsequent remote private-data calls.
+- From Settings > MCP access, open the value list and select Enroll passkey. Verify the issuer entry, browser handoff, cancellation and result status at 220×50, 80×24 and minimum supported size. Enrollment must leave the existing account and sharing grants untouched.
 
 ## Remote draft workflow regression
 

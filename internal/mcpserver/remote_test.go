@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,6 +68,9 @@ func TestRemoteOAuthAuthorization(t *testing.T) {
 	request := func(method, path, auth, origin, host, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "https://mcp.example.test"+path, strings.NewReader(body))
 		r.Host = host
+		// The named tunnel connects from loopback with the public Host header.
+		r.RemoteAddr = "127.0.0.1:43210"
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 18081}))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		if auth != "" {
@@ -417,5 +421,36 @@ func TestRemoteRealMCPClientDraftWorkflow(t *testing.T) {
 	active.Store(false)
 	if _, err := client.ListTools(ctx, mcp.ListToolsRequest{}); err == nil {
 		t.Fatal("revoked token was accepted by real client")
+	}
+}
+
+func TestRemoteLoopbackIntrospectionRequiresExactEndpoint(t *testing.T) {
+	cfg := testRemoteConfig()
+	cfg.IntrospectionLoopbackURL = "http://127.0.0.1:18080/realm/introspect"
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		"http://192.168.1.5:18080/realm/introspect",
+		"http://localhost:18080/realm/introspect",
+		"http://127.0.0.1:18080/realm/token",
+		"http://127.0.0.1:18080/realm/introspect?extra=1",
+		"http://user@127.0.0.1:18080/realm/introspect",
+	} {
+		cfg.IntrospectionLoopbackURL = bad
+		if cfg.validate() == nil {
+			t.Fatalf("accepted unsafe loopback endpoint %q", bad)
+		}
+	}
+	cfg.IntrospectionLoopbackURL = "http://127.0.0.1:18080/realm/introspect"
+	client := &http.Client{Transport: introspectionTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != cfg.IntrospectionLoopbackURL {
+			t.Fatal("did not use private loopback endpoint")
+		}
+		data, _ := json.Marshal(map[string]any{"active": true, "iss": cfg.Issuer, "aud": cfg.Resource, "client_id": "assistant", "sub": "owner", "scope": "mail:read", "token_type": "Bearer", "exp": time.Now().Add(time.Minute).Unix()})
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})}
+	if _, ok := cfg.introspect(context.Background(), client, "test-token"); !ok {
+		t.Fatal("valid issuer token rejected")
 	}
 }

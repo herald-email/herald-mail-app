@@ -30,12 +30,13 @@ type remoteGrant struct {
 }
 
 type remoteConfig struct {
-	Resource            string        `json:"resource"`
-	Issuer              string        `json:"issuer"`
-	IntrospectionURL    string        `json:"introspection_url"`
-	IntrospectionID     string        `json:"introspection_client_id"`
-	IntrospectionSecret string        `json:"introspection_client_secret"`
-	Grants              []remoteGrant `json:"grants"`
+	Resource                 string        `json:"resource"`
+	Issuer                   string        `json:"issuer"`
+	IntrospectionURL         string        `json:"introspection_url"`
+	IntrospectionLoopbackURL string        `json:"introspection_loopback_url,omitempty"`
+	IntrospectionID          string        `json:"introspection_client_id"`
+	IntrospectionSecret      string        `json:"introspection_client_secret"`
+	Grants                   []remoteGrant `json:"grants"`
 }
 
 // Only reviewed tools are eligible for remote access. Read annotations alone
@@ -88,6 +89,14 @@ func (c remoteConfig) validate() error {
 	introspection, err := httpsURL(c.IntrospectionURL)
 	if err != nil || introspection.Host != issuer.Host {
 		return fmt.Errorf("introspection URL must use the configured issuer's HTTPS host")
+	}
+	if c.IntrospectionLoopbackURL != "" {
+		local, err := url.Parse(c.IntrospectionLoopbackURL)
+		if err != nil || local.Scheme != "http" || local.User != nil || local.RawQuery != "" ||
+			local.ForceQuery || local.Fragment != "" || local.RawPath != "" || local.Path != introspection.Path ||
+			validateRemoteListen(local.Host) != nil {
+			return fmt.Errorf("loopback introspection must use HTTP, a literal loopback address and the configured introspection path")
+		}
 	}
 	if c.IntrospectionID == "" || c.IntrospectionSecret == "" || len(c.Grants) == 0 {
 		return fmt.Errorf("introspection credentials and at least one remote grant are required")
@@ -249,7 +258,11 @@ func (r introspectionResult) hasAudience(resource string) bool {
 
 func (c remoteConfig) introspect(ctx context.Context, client *http.Client, token string) (remoteIdentity, bool) {
 	form := url.Values{"token": {token}, "token_type_hint": {"access_token"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.IntrospectionURL, strings.NewReader(form.Encode()))
+	endpoint := c.IntrospectionURL
+	if c.IntrospectionLoopbackURL != "" {
+		endpoint = c.IntrospectionLoopbackURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return remoteIdentity{}, false
 	}
@@ -304,7 +317,11 @@ func remoteHandler(cfg remoteConfig, s *server.MCPServer, consent func() error, 
 	resource, _ := url.Parse(cfg.Resource)
 	origin := "https://" + resource.Host
 	metadata := origin + "/.well-known/oauth-protected-resource/mcp"
-	transport := server.NewStreamableHTTPServer(s, server.WithStateLess(true), server.WithDisableStreaming(true))
+	transport := server.NewStreamableHTTPServer(s,
+		server.WithStateLess(true),
+		server.WithDisableStreaming(true),
+		server.WithAllowedHosts(resource.Host),
+	)
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -406,6 +423,11 @@ func serveRemote(address string, cfg remoteConfig, s *server.MCPServer, consent 
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}
+	if cfg.IntrospectionLoopbackURL != "" {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		client.Transport = transport
 	}
 	httpServer := &http.Server{
 		Addr: address, Handler: remoteHandler(cfg, s, consent, client),

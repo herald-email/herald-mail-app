@@ -624,6 +624,7 @@ These commands make the MCP surface discoverable from the main `herald --help` p
 - [x] `herald mcp` starts the stdio MCP server.
 - [x] `herald mcp --transport http --remote-config PATH` serves OAuth-protected Streamable HTTP on loopback with per-client scopes and Cloudflare Tunnel deployment.
 - [x] `herald mcp --demo` serves deterministic demo mailbox tools without loading private config.
+- [x] Terminal passkey enrollment from MCP settings starts a dedicated OAuth enrollment flow with PKCE and no mailbox grants.
 - [x] `herald-mcp-server` delegates to the same implementation for at least one compatibility release.
 
 ### Implemented tools
