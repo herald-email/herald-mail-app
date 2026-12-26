@@ -7,7 +7,7 @@ Herald exposes its MCP server through the primary `herald mcp` subcommand. It sp
 
 ## Authorize a client
 
-[Herald v0.15.0-beta.1](/whats-new-in-v0-15/) separates read access from actions. The v0.10 and v0.13 betas have one combined MCP permission. Leave it disabled if a client needs read-only access and upgrade before granting that access.
+[Herald v0.15.1-beta.1](/whats-new-in-v0-15/) separates read access from actions. The v0.10 and v0.13 betas have one combined MCP permission. Leave it disabled if a client needs read-only access and upgrade before granting that access.
 
 Choose **Settings → MCP access** (or run `herald settings mcp`) and review the complete set of accounts. Read permission lets attached clients see cached data and history. Stdio does not identify individual client applications. Run separate profiles with separate caches when only one account should be visible.
 
@@ -24,7 +24,7 @@ Herald passes a JSON object with `accounts`, `tool` and `arguments` on standard 
 After installing Herald and completing account setup, review access in an interactive terminal. You can run `herald settings mcp` or press **Shift+S → MCP access** in Herald. Only allow clients you trust with data from all configured accounts, then confirm the change.
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.1-beta.1
 herald settings mcp -config ~/.herald/conf.yaml
 herald mcp -config ~/.herald/conf.yaml
 ```

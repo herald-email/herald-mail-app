@@ -7,7 +7,7 @@
 </p>
 
 > [!NOTE]
-> [Herald v0.15.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.0-beta.1) is the current beta. Edit Settings in place, preview Compose Radar reminders and review permissions from the CLI. Read [What's New in v0.15](https://docs.herald-mail.app/whats-new-in-v0-15/) for the full list and [upgrade instructions](https://docs.herald-mail.app/whats-new-in-v0-15/#before-you-upgrade) before opening an existing profile.
+> [Herald v0.15.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.1-beta.1) is the current beta. Sync recovers missing IMAP messages and keeps separate copies visible across folders. Read [What's New in v0.15](https://docs.herald-mail.app/whats-new-in-v0-15/) for the full list and [upgrade instructions](https://docs.herald-mail.app/whats-new-in-v0-15/#before-you-upgrade) before opening an existing profile.
 
 **Email and calendar in your terminal, without turning setup into a project.** Herald gives you a GUI-like, terminal-native workspace with mouse-friendly controls, full keyboard flow, and context help when you press `?`. Try demo mode before connecting an inbox; keep AI optional and local-first when you want classification, semantic search, quick replies, or chat; and use MCP or SSH when your terminal workflow wants to reach further.
 
@@ -212,7 +212,7 @@ Nightly artifacts expire after 14 days. Use Homebrew or beta releases for normal
 
 ```bash
 # Install the primary CLI from source (Go 1.26+ required)
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.1-beta.1
 herald --demo
 
 # Or build from a checkout
@@ -231,8 +231,8 @@ MCP and SSH surfaces. The legacy wrapper packages remain installable only for
 existing configs and scripts that still call the old binary names:
 
 ```bash
-go install github.com/herald-email/herald-mail-app/cmd/herald-mcp-server@v0.15.0-beta.1
-go install github.com/herald-email/herald-mail-app/cmd/herald-ssh-server@v0.15.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald-mcp-server@v0.15.1-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald-ssh-server@v0.15.1-beta.1
 ```
 
 ---
@@ -355,7 +355,7 @@ Before connecting a client, run `herald settings mcp -config ~/.herald/conf.yaml
 ![Herald MCP server demo](assets/demo/mcp-demo.gif)
 
 ```bash
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.1-beta.1
 
 # Or build from a checkout:
 go build -o bin/herald ./cmd/herald

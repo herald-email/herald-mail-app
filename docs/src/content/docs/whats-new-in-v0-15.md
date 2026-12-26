@@ -1,9 +1,9 @@
 ---
 title: What's New in v0.15
-description: Edit Settings in place, preview Compose Radar suggestions and check how Google account reviews affect AI and MCP access.
+description: Recover missing IMAP messages, keep separate mailbox copies and retrieve the exact message from MCP search results in v0.15.1-beta.1.
 ---
 
-[Download Herald v0.15.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.0-beta.1) for macOS or Linux. If you use Gmail OAuth or Google Calendar, check the [processing changes](#beta-notes) before upgrading. They can affect every account in the same profile.
+[Download Herald v0.15.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.1-beta.1) for macOS or Linux. This patch keeps separate copies of the same message visible across folders and repairs gaps in the IMAP cache during sync. If you use Gmail OAuth or Google Calendar, check the [processing changes](#beta-notes) before upgrading. They can affect every account in the same profile.
 
 ## Release Delta
 
@@ -30,6 +30,12 @@ herald migrate --dry-run
 - [x] On macOS, set `HERALD_DISABLE_APPLE_CONTACTS=1` before each launch if you want to prevent future address book imports. A separate profile still has access to the same address book. Previously cached entries remain.
 
 ## Beta Notes
+
+`v0.15.1-beta.1` updates the local cache automatically. Back up your profile and cache as described above, then let each affected folder sync. A search of cached mail alone cannot fill gaps.
+
+- [x] Messages with the same Message-ID can appear in different folders or as distinct copies in one folder. Each copy keeps its own cached body and classification.
+- [x] IMAP sync checks message identifiers and recovers missing entries even when the local and server message counts match.
+- [x] For [MCP body lookup](/advanced/mcp/), pass both `message_id` and `local_id` from a search result. The running private daemon can fetch uncached text and Herald screens it before returning it.
 
 In `v0.15.0-beta.1`, granting permission alone no longer enables optional processing for profiles with Gmail OAuth or Google Calendar. Ordinary mail and calendar access continues.
 

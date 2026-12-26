@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 
@@ -77,5 +78,48 @@ func TestContactOrderUsesKnownChoicesOnly(t *testing.T) {
 		if order == "name" && rows[0].Email != "alpha@example.test" || order == "email_count" && rows[0].Email != "beta@example.test" {
 			t.Fatalf("incorrect order for %q", order)
 		}
+	}
+}
+
+func TestMailboxQueriesRequireMatchingIdentifiers(t *testing.T) {
+	c := newTestCache(t)
+	const folder = "Today's mail"
+	const id = "shared's@example.test"
+	for _, owner := range []models.AccountID{"personal", "work"} {
+		e := &models.EmailData{SourceID: "mail", AccountID: owner, Folder: folder, UID: 12, UIDValidity: 7, MessageID: id, Date: time.Now()}
+		if err := c.CacheEmail(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := models.MessageRef{SourceID: "mail", AccountID: "work", Folder: folder, UID: 12, UIDValidity: 7}
+	got, err := c.GetEmailByRef(ref)
+	if err != nil || got.AccountID != "work" {
+		t.Fatalf("lookup by UID: %+v, %v", got, err)
+	}
+	ref.LocalID = got.LocalID
+	ref.MessageID = id
+	for _, change := range []func(*models.MessageRef){
+		func(r *models.MessageRef) { r.MessageID = "other" },
+		func(r *models.MessageRef) { r.AccountID = "personal" },
+		func(r *models.MessageRef) { r.SourceID = "other" },
+		func(r *models.MessageRef) { r.Folder = "other" },
+		func(r *models.MessageRef) { r.UID++ },
+		func(r *models.MessageRef) { r.UIDValidity++ },
+	} {
+		wrong := ref
+		change(&wrong)
+		if _, err := c.GetEmailByRef(wrong); err != sql.ErrNoRows {
+			t.Fatalf("mismatched ref %+v: %v", wrong, err)
+		}
+	}
+	work := c.ForMailSync("mail", "work")
+	if err := work.DeleteEmailsByMessageIDs(folder, []string{id, "missing"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := work.CountEmailsInFolder(folder); err != nil || n != 0 {
+		t.Fatalf("work rows: %d, %v", n, err)
+	}
+	if n, err := c.CountEmailsInFolder(folder); err != nil || n != 1 {
+		t.Fatalf("remaining rows: %d, %v", n, err)
 	}
 }

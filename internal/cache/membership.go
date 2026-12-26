@@ -190,11 +190,15 @@ func (c *Cache) ForMailSync(source models.SourceID, account models.AccountID) *C
 	return &Cache{db: c.db, source: source, account: account}
 }
 
-func (c *Cache) mailbox(folder string) (string, []any) {
+const accountFilter = " AND source_id = ? AND account_id = ?"
+
+// Select a fixed statement so SQLite can use the source/account indexes
+// for sync while legacy callers can still read a folder across accounts.
+func (c *Cache) mailbox(folder, all, scoped string) (string, []any) {
 	if c.source == "" {
-		return "folder = ?", []any{folder}
+		return all, []any{folder}
 	}
-	return "folder = ? AND source_id = ? AND account_id = ?", []any{folder, c.source, c.account}
+	return scoped, []any{folder, c.source, c.account}
 }
 
 func (c *Cache) UpdateReadByLocalID(id string, read bool) error {

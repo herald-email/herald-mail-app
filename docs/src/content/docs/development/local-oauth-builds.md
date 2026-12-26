@@ -42,7 +42,7 @@ export HERALD_GOOGLE_CLIENT_SECRET="your-client-secret"
 ./bin/herald -config ~/.herald/conf.yaml
 ```
 
-`go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.0-beta.1` does not read `.herald-dev.env` because it bypasses the repository Makefile. Use runtime credentials with that install path, or build from a checkout with `make build`.
+`go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.1-beta.1` does not read `.herald-dev.env` because it bypasses the repository Makefile. Use runtime credentials with that install path, or build from a checkout with `make build`.
 
 ## Release-Style Local Builds
 

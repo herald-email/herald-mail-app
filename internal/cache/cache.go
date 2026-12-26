@@ -723,10 +723,9 @@ func (c *Cache) EnsureEmbeddingModel(model string) (bool, error) {
 // GetFolderSyncState returns the stored UIDVALIDITY and UIDNEXT for a folder.
 // Returns 0, 0, nil when no record exists yet.
 func (c *Cache) GetFolderSyncState(folder string) (uidValidity, uidNext uint32, err error) {
-	where, args := c.mailbox(folder)
-	err = c.db.QueryRow(
-		`SELECT uidvalidity, uidnext FROM folder_sync_state WHERE `+where, args...,
-	).Scan(&uidValidity, &uidNext)
+	const base = `SELECT uidvalidity, uidnext FROM folder_sync_state WHERE folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
+	err = c.db.QueryRow(query, args...).Scan(&uidValidity, &uidNext)
 	if err == sql.ErrNoRows {
 		return 0, 0, nil
 	}
@@ -747,9 +746,10 @@ func (c *Cache) SetFolderSyncState(folder string, uidValidity, uidNext uint32) e
 
 // CountEmailsInFolder returns the number of cached email rows for a folder.
 func (c *Cache) CountEmailsInFolder(folder string) (int, error) {
-	where, args := c.mailbox(folder)
+	const base = `SELECT COUNT(*) FROM emails WHERE folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
 	var count int
-	err := c.db.QueryRow(`SELECT COUNT(*) FROM emails WHERE `+where, args...).Scan(&count)
+	err := c.db.QueryRow(query, args...).Scan(&count)
 	return count, err
 }
 
@@ -759,10 +759,9 @@ func (c *Cache) GetCachedUIDsAndMessageIDs(folder string) ([]struct {
 	MessageID string
 	UID       uint32
 }, error) {
-	where, args := c.mailbox(folder)
-	rows, err := c.db.Query(
-		`SELECT message_id, COALESCE(uid, 0) FROM emails WHERE `+where, args...,
-	)
+	const base = `SELECT message_id, COALESCE(uid, 0) FROM emails WHERE folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
+	rows, err := c.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -789,45 +788,41 @@ func (c *Cache) GetCachedUIDsAndMessageIDs(folder string) ([]struct {
 // ClearFolder removes all cached emails for a folder.
 // Called when UIDVALIDITY changes and the cache must be rebuilt from scratch.
 func (c *Cache) ClearFolder(folder string) error {
-	where, args := c.mailbox(folder)
-	_, err := c.db.Exec(`DELETE FROM emails WHERE `+where, args...)
+	const base = `DELETE FROM emails WHERE folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
+	_, err := c.db.Exec(query, args...)
 	return err
 }
 
 // DeleteEmailsByUIDs removes cache rows whose UID is in the given slice for a folder.
 // No-op if uids is empty.
 func (c *Cache) DeleteEmailsByUIDs(folder string, uids []uint32) error {
-	where, args := c.mailbox(folder)
 	if len(uids) == 0 {
 		return nil
 	}
-	// Build placeholder list: ?,?,?...
-	placeholders := make([]string, len(uids))
-
-	for i, uid := range uids {
-		placeholders[i] = "?"
-		args = append(args, uid)
+	encoded, err := json.Marshal(uids)
+	if err != nil {
+		return err
 	}
-	query := `DELETE FROM emails WHERE ` + where + ` AND uid IN (` + strings.Join(placeholders, ",") + `)`
-	_, err := c.db.Exec(query, args...)
+	const base = `DELETE FROM emails WHERE uid IN (SELECT value FROM json_each(?)) AND folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
+	_, err = c.db.Exec(query, append([]any{string(encoded)}, args...)...)
 	return err
 }
 
 // DeleteEmailsByMessageIDs removes cache rows whose message IDs are in the given slice for a folder.
 // No-op if messageIDs is empty.
 func (c *Cache) DeleteEmailsByMessageIDs(folder string, messageIDs []string) error {
-	where, args := c.mailbox(folder)
 	if len(messageIDs) == 0 {
 		return nil
 	}
-	placeholders := make([]string, len(messageIDs))
-
-	for i, messageID := range messageIDs {
-		placeholders[i] = "?"
-		args = append(args, messageID)
+	encoded, err := json.Marshal(messageIDs)
+	if err != nil {
+		return err
 	}
-	query := `DELETE FROM emails WHERE ` + where + ` AND message_id IN (` + strings.Join(placeholders, ",") + `)`
-	_, err := c.db.Exec(query, args...)
+	const base = `DELETE FROM emails WHERE message_id IN (SELECT value FROM json_each(?)) AND folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
+	_, err = c.db.Exec(query, append([]any{string(encoded)}, args...)...)
 	return err
 }
 
@@ -917,8 +912,8 @@ func (c *Cache) GetUnclassifiedIDs(folder string) ([]string, error) {
 
 // GetCachedIDs returns all cached message IDs for a folder
 func (c *Cache) GetCachedIDs(folder string) (map[string]bool, error) {
-	where, args := c.mailbox(folder)
-	query := "SELECT message_id FROM emails WHERE " + where
+	const base = `SELECT message_id FROM emails WHERE folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
 	rows, err := c.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -1048,7 +1043,8 @@ type EmailFlagState struct {
 // BatchUpdateEmailFlagsByUID refreshes cached message flags from IMAP during
 // reconcile without refetching envelopes.
 func (c *Cache) BatchUpdateEmailFlagsByUID(folder string, states []EmailFlagState) error {
-	where, args := c.mailbox(folder)
+	const base = `UPDATE emails SET is_read=?, is_starred=?, is_draft=? WHERE uid=? AND (is_read<>?1 OR is_starred<>?2 OR is_draft<>?3) AND folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
 	if len(states) == 0 {
 		return nil
 	}
@@ -1056,7 +1052,7 @@ func (c *Cache) BatchUpdateEmailFlagsByUID(folder string, states []EmailFlagStat
 	if err != nil {
 		return fmt.Errorf("BatchUpdateEmailFlagsByUID: begin tx: %w", err)
 	}
-	stmt, err := tx.Prepare(`UPDATE emails SET is_read=?, is_starred=?, is_draft=? WHERE uid=? AND (is_read<>?1 OR is_starred<>?2 OR is_draft<>?3) AND ` + where)
+	stmt, err := tx.Prepare(query)
 	if err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("BatchUpdateEmailFlagsByUID: prepare: %w", err)
@@ -1770,8 +1766,8 @@ func (c *Cache) GetAllEmails(folder string, groupByDomain bool) (map[string][]*m
 
 // DeleteSenderEmails removes all emails from a specific sender
 func (c *Cache) DeleteSenderEmails(sender, folder string) error {
-	where, args := c.mailbox(folder)
-	query := "DELETE FROM emails WHERE sender = ? AND " + where
+	const base = `DELETE FROM emails WHERE sender = ? AND folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
 	_, err := c.db.Exec(query, append([]any{sender}, args...)...)
 	return err
 }
@@ -1786,8 +1782,8 @@ func (c *Cache) DeleteEmail(messageID string) error {
 // DeleteDomainEmails removes all emails from a specific domain (including subdomains).
 // e.g. domain "example.com" deletes sender "user@example.com" and "user@mail.example.com".
 func (c *Cache) DeleteDomainEmails(domain, folder string) error {
-	where, args := c.mailbox(folder)
-	query := "DELETE FROM emails WHERE (sender LIKE ? OR sender LIKE ?) AND " + where
+	const base = `DELETE FROM emails WHERE (sender LIKE ? OR sender LIKE ?) AND folder = ?`
+	query, args := c.mailbox(folder, base, base+accountFilter)
 	exact := "%@" + domain
 	subdomain := "%@%." + domain
 	_, err := c.db.Exec(query, append([]any{exact, subdomain}, args...)...)
@@ -1960,32 +1956,25 @@ func (c *Cache) GetEmailByRef(ref models.MessageRef) (*models.EmailData, error) 
 	if ref.MessageID == "" && ref.LocalID == "" && (ref.Folder == "" || ref.UID == 0) {
 		return nil, sql.ErrNoRows
 	}
-	var where []string
-	var args []any
-	add := func(col string, v any) { where = append(where, col+"=?"); args = append(args, v) }
+	// Keep the lookup indexed and require every supplied identifier to match.
+	const lookup = `SELECT COALESCE(source_id, 'default-mail'), COALESCE(account_id, 'default'), COALESCE(local_id, ''), COALESCE(uid_validity, 0), message_id, COALESCE(uid, 0), sender, subject, COALESCE(in_reply_to, ''), COALESCE(references_header, ''), COALESCE(provider_thread_id, ''), date, size, has_attachments, folder, COALESCE(is_read, 0), COALESCE(is_starred, 0), COALESCE(is_draft, 0)
+	                       FROM emails WHERE `
+	const constraints = `
+        AND (?1 = '' OR local_id = ?1)
+        AND (?2 = '' OR message_id = ?2)
+        AND (?3 = '' OR folder = ?3)
+        AND (?4 = '' OR source_id = ?4)
+        AND (?5 = '' OR account_id = ?5)
+        AND (?6 = 0 OR uid = ?6)
+        AND (?7 = 0 OR uid_validity = ?7)
+        ORDER BY folder='INBOX' DESC, local_id LIMIT 1`
+	query := lookup + "folder = ?3 AND uid = ?6" + constraints
 	if ref.LocalID != "" {
-		add("local_id", ref.LocalID)
+		query = lookup + "local_id = ?1" + constraints
+	} else if ref.MessageID != "" {
+		query = lookup + "message_id = ?2" + constraints
 	}
-	if ref.MessageID != "" {
-		add("message_id", ref.MessageID)
-	}
-	if ref.Folder != "" {
-		add("folder", ref.Folder)
-	}
-	if ref.SourceID != "" {
-		add("source_id", ref.SourceID)
-	}
-	if ref.AccountID != "" {
-		add("account_id", ref.AccountID)
-	}
-	if ref.UID != 0 {
-		add("uid", ref.UID)
-	}
-	if ref.UIDValidity != 0 {
-		add("uid_validity", ref.UIDValidity)
-	}
-	row := c.db.QueryRow(`SELECT COALESCE(source_id, 'default-mail'), COALESCE(account_id, 'default'), COALESCE(local_id, ''), COALESCE(uid_validity, 0), message_id, COALESCE(uid, 0), sender, subject, COALESCE(in_reply_to, ''), COALESCE(references_header, ''), COALESCE(provider_thread_id, ''), date, size, has_attachments, folder, COALESCE(is_read, 0), COALESCE(is_starred, 0), COALESCE(is_draft, 0)
-	                       FROM emails WHERE `+strings.Join(where, " AND ")+` ORDER BY folder='INBOX' DESC,local_id LIMIT 1`, args...)
+	row := c.db.QueryRow(query, ref.LocalID, ref.MessageID, ref.Folder, ref.SourceID, ref.AccountID, ref.UID, ref.UIDValidity)
 	var msgID, sender, subject, inReplyTo, references, providerThreadID, folder string
 	var sourceID, accountID, localID string
 	var uid uint32
@@ -2023,10 +2012,10 @@ func (c *Cache) GetEmailByFolderUID(folder string, uid uint32) (*models.EmailDat
 
 // GetEmailsSortedByDate returns all emails for a folder sorted by date descending
 func (c *Cache) GetEmailsSortedByDate(folder string) ([]*models.EmailData, error) {
-	where, args := c.mailbox(folder)
-	query := `SELECT COALESCE(source_id, 'default-mail'), COALESCE(account_id, 'default'), COALESCE(local_id, ''), COALESCE(uid_validity, 0),
+	const base = `SELECT COALESCE(source_id, 'default-mail'), COALESCE(account_id, 'default'), COALESCE(local_id, ''), COALESCE(uid_validity, 0),
 	                 message_id, COALESCE(uid, 0), sender, subject, COALESCE(in_reply_to, ''), COALESCE(references_header, ''), COALESCE(provider_thread_id, ''), date, size, has_attachments, COALESCE(is_read, 0), COALESCE(is_starred, 0), COALESCE(is_draft, 0)
-	          FROM emails WHERE ` + where + ` ORDER BY date DESC`
+	          FROM emails WHERE folder = ?`
+	query, args := c.mailbox(folder, base+` ORDER BY date DESC`, base+accountFilter+` ORDER BY date DESC`)
 	rows, err := c.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -2214,8 +2203,8 @@ func emailThreadDedupeKey(email *models.EmailData) string {
 
 // GetCachedUIDs returns all cached UIDs for a folder
 func (c *Cache) GetCachedUIDs(folder string) (map[uint32]bool, error) {
-	where, args := c.mailbox(folder)
-	query := `SELECT uid FROM emails WHERE ` + where + ` AND uid IS NOT NULL`
+	const base = `SELECT uid FROM emails WHERE folder = ?`
+	query, args := c.mailbox(folder, base+` AND uid IS NOT NULL`, base+accountFilter+` AND uid IS NOT NULL`)
 
 	rows, err := c.db.Query(query, args...)
 	if err != nil {

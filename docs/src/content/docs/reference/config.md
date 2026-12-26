@@ -7,7 +7,7 @@ Herald reads YAML config from `~/.herald/conf.yaml` by default or from the path 
 
 ## Upgrade and recover a profile
 
-The commands in this section are available in [v0.15.0-beta.1](/whats-new-in-v0-15/). Check the installed version with `herald --version` before you begin.
+The commands in this section are available in [v0.15.1-beta.1](/whats-new-in-v0-15/). Check the installed version with `herald --version` before you begin.
 
 Stop older Herald clients, including the daemon, and keep a separate encrypted backup before upgrading. The first TUI, daemon, SSH or MCP launch migrates the selected profile automatically before connecting to mail. Demo, help, version and daemon management commands do not trigger migration.
 
