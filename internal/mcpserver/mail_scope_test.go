@@ -382,6 +382,29 @@ func TestScopedMailVirtualLab(t *testing.T) {
 	if result.ResultCount != 3 || len(result.Sources) != 3 {
 		t.Fatalf("daemon and multi-account cache scope: %+v", result)
 	}
+	// Sync an overlapping copy through the same daemon. INBOX must remain searchable.
+	alice.AppendEML("All Mail", rawVirtualLabTextMessage("alpha@sender.test", alice.Address, "Virtual fixture daemon-only", "<daemon-only@scope.test>", "Synthetic body"))
+	if _, status, err := daemonClient.post("/v1/sync", map[string]string{"folder": "All Mail"}); err != nil || status != http.StatusAccepted {
+		t.Fatalf("All Mail sync: %d %v", status, err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		obs, err := primary.MailSyncObservation("alpha-mail", "alpha", "All Mail")
+		if err == nil && obs.State == "synced" && obs.ServerCount != nil && *obs.ServerCount == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("All Mail observation %+v %v", obs, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	response, err = c.CallTool(ctx, req)
+	if err != nil || response.IsError {
+		t.Fatalf("MCP after overlapping sync: %v", err)
+	}
+	if err := json.Unmarshal([]byte(response.Content[0].(mcp.TextContent).Text), &result); err != nil || result.ResultCount != 3 {
+		t.Fatalf("lost INBOX result after All Mail sync: %+v %v", result, err)
+	}
 	// Shut down providers. Ordinary read-only MCP calls still work from cache;
 	// no provider connection is attempted by the tools.
 	lab.Close()

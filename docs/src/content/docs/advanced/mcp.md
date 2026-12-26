@@ -57,7 +57,7 @@ MCP has a few capability levels because some tools read the SQLite cache while o
 | Capability | Requirement |
 | --- | --- |
 | Cache-only read tools such as recent mail, unread mail, keyword search, sender stats, contacts, rules, dry-run cleanup previews, and stored classifications | Run the TUI or daemon long enough to sync the SQLite cache. |
-| Body lookup, email summaries, action-item extraction, and draft-reply generation | Cache the message body first, usually by opening the email in the TUI. MCP listing outputs include `message_id=...` for these follow-up tools. |
+| Body lookup, email summaries, action-item extraction, and draft-reply generation | For `get_email_body`, pass the `message_id` and `local_id` from the search result to select the exact mailbox copy. The private daemon can retrieve uncached text. AI summaries and draft generation still require a cached body. |
 | Semantic search, summarization, classification, action items, and AI draft replies | Configure an AI provider and grant AI sharing separately in [Settings](/features/settings/). Ollama can also provide embeddings for semantic search. |
 | Sync, drafts, attachments, send/reply/forward, folder mutation, cleanup execution, unsubscribe, and mail mutation tools | Start `herald serve -config ~/.herald/conf.yaml` before or during the MCP client session. The MCP server re-checks the daemon when a daemon-backed tool runs. |
 

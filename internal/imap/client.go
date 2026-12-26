@@ -186,7 +186,7 @@ func New(cfg *config.Config, configPath string, cache *cache.Cache, progressCh c
 	return &Client{
 		cfg:        cfg,
 		configPath: configPath,
-		cache:      cache,
+		cache:      cache.ForMailSync(models.DefaultMailSourceID, models.DefaultAccountID),
 		progressCh: progressCh,
 	}
 }
@@ -197,6 +197,7 @@ func New(cfg *config.Config, configPath string, cache *cache.Cache, progressCh c
 func (c *Client) SetSourceScope(sourceID models.SourceID, accountID models.AccountID) {
 	c.sourceID = models.NormalizeSourceID(sourceID, models.DefaultMailSourceID)
 	c.accountID = models.NormalizeAccountID(accountID)
+	c.cache = c.cache.ForMailSync(c.sourceID, c.accountID)
 }
 
 func (c *Client) sourceScope() (models.SourceID, models.AccountID) {
@@ -550,7 +551,7 @@ func decideSyncStrategy(storedValidity, storedNext, serverValidity, serverNext u
 }
 
 func adjustSyncStrategyForCacheRecovery(strategy syncStrategy, storedValidity, serverValidity uint32, cachedCount, serverMessages int) syncStrategy {
-	if strategy != syncStrategyNone {
+	if strategy != syncStrategyNone && !(strategy == syncStrategyIncremental && cachedCount == 0) {
 		return strategy
 	}
 	if storedValidity == 0 || storedValidity != serverValidity {
@@ -601,7 +602,15 @@ func buildValidIDSet(cached []uidMsgPair, serverUIDs map[uint32]bool) (validIDs 
 
 // ProcessEmailsIncremental performs a UIDVALIDITY-aware incremental sync for folder.
 // It replaces the ProcessEmails + CleanupCache combination in the Load() path.
-func (c *Client) ProcessEmailsIncremental(folder string) error {
+func (c *Client) ProcessEmailsIncremental(folder string) (syncErr error) {
+	sourceID, accountID := c.sourceScope()
+	defer func() {
+		if syncErr != nil {
+			if err := c.cache.RecordMailSync(string(sourceID), string(accountID), folder, "error", nil); err != nil {
+				logger.Warn("record failed sync: %v", err)
+			}
+		}
+	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	logger.Info("ProcessEmailsIncremental: starting for folder %s", folder)
@@ -696,7 +705,7 @@ func (c *Client) ProcessEmailsIncremental(folder string) error {
 			Message: fmt.Sprintf("Refreshing %s from the server...", folder),
 		})
 		cacheCleared := false
-		if storedValidity != 0 {
+		if storedValidity != 0 && storedValidity != mbox.UidValidity {
 			if err := c.cache.ClearFolder(folder); err != nil {
 				return fmt.Errorf("clear folder on uidvalidity change: %w", err)
 			}
@@ -727,7 +736,8 @@ func (c *Client) ProcessEmailsIncremental(folder string) error {
 		}
 	}
 
-	if err := c.refreshCachedFlags(folder, totalMessages); err != nil {
+	matched, err := c.refreshCachedFlags(folder, totalMessages, mbox.UidValidity)
+	if err != nil {
 		return err
 	}
 
@@ -736,26 +746,65 @@ func (c *Client) ProcessEmailsIncremental(folder string) error {
 	} else {
 		logger.Debug("ProcessEmailsIncremental: persisted sync state folder=%s uidvalidity=%d uidnext=%d", folder, mbox.UidValidity, mbox.UidNext)
 	}
-	sourceID, accountID := c.sourceScope()
-	if err := c.cache.RecordMailSync(string(sourceID), string(accountID), folder, "synced", &totalMessages); err != nil {
+	persisted, err := c.cache.CountEmailsInFolder(folder)
+	if err != nil {
+		return fmt.Errorf("count persisted memberships: %w", err)
+	}
+	state := "synced"
+	if persisted != totalMessages || matched != totalMessages {
+		state = "partial"
+	}
+	logger.Info("IMAP sync folder=%s before=%d persisted=%d uid_matches=%d server=%d state=%s", folder, cachedCount, persisted, matched, totalMessages, state)
+	if err := c.cache.RecordMailSync(string(sourceID), string(accountID), folder, state, &totalMessages); err != nil {
 		logger.Warn("Failed to record mail sync observation: %v", err)
 	}
 	return nil
 }
 
-func (c *Client) refreshCachedFlags(folder string, totalMessages int) error {
+func (c *Client) refreshCachedFlags(folder string, totalMessages int, uidValidity uint32) (int, error) {
 	if totalMessages == 0 {
-		return nil
+		return 0, nil
 	}
-	_, flagStates, err := c.fetchAllServerUIDFlagStates(folder)
+	serverUIDs, flagStates, err := c.fetchAllServerUIDFlagStates(folder)
 	if err != nil {
-		return fmt.Errorf("refresh cached flags for %s: %w", folder, err)
+		return 0, fmt.Errorf("refresh cached flags for %s: %w", folder, err)
 	}
 	if err := c.cache.BatchUpdateEmailFlagsByUID(folder, flagStates); err != nil {
-		return fmt.Errorf("refresh cached flags in %s: %w", folder, err)
+		return 0, fmt.Errorf("refresh cached flags in %s: %w", folder, err)
 	}
 	logger.Debug("refreshCachedFlags: folder=%s refreshed=%d", folder, len(flagStates))
-	return nil
+	cached, err := c.cache.GetCachedUIDs(folder)
+	if err != nil {
+		return 0, err
+	}
+	// The flag scan is authoritative even if the cached count and UIDNEXT
+	// look current. Repair only missing UIDs, without clearing valid bodies.
+	missing := make([]uint32, 0)
+	for uid := range serverUIDs {
+		if !cached[uid] {
+			missing = append(missing, uid)
+		}
+	}
+	if len(missing) == 0 {
+		return len(serverUIDs), nil
+	}
+	for _, batch := range chunkUint32s(missing, fetchCacheBatchSize) {
+		if err := c.fetchMissingUIDs(batch, folder, uidValidity); err != nil {
+			return 0, err
+		}
+	}
+	cached, err = c.cache.GetCachedUIDs(folder)
+	if err != nil {
+		return 0, err
+	}
+	matched := 0
+	for uid := range serverUIDs {
+		if cached[uid] {
+			matched++
+		}
+	}
+	logger.Info("IMAP membership repair requested=%d remaining=%d", len(missing), len(serverUIDs)-matched)
+	return matched, nil
 }
 
 func (c *Client) fetchAndCacheRangeNewestFirst(folder string, start, end uint32, total int, uidValidity uint32) error {
@@ -797,11 +846,11 @@ func (c *Client) fetchAndCacheRange(folder string, start, end uint32, total int,
 	seqset.AddRange(start, end)
 	processed := 0
 	var newSeqNums []uint32
-	cachedIDs, err := c.cache.GetCachedIDs(folder)
+	cachedUIDs, err := c.cache.GetCachedUIDs(folder)
 	if err != nil {
-		return fmt.Errorf("fetch envelopes cached IDs: %w", err)
+		return fmt.Errorf("fetch envelopes cached UIDs: %w", err)
 	}
-	logger.Debug("fetchAndCacheRange: folder=%s cachedIDs=%d", folder, len(cachedIDs))
+	logger.Debug("fetchAndCacheRange: folder=%s cachedUIDs=%d", folder, len(cachedUIDs))
 	if err := c.runFetchStreamLocked(imapStreamCommandOptions{
 		Name:          "fetch envelopes",
 		Folder:        folder,
@@ -809,7 +858,7 @@ func (c *Client) fetchAndCacheRange(folder string, start, end uint32, total int,
 		RangeLabel:    fmt.Sprintf("%d:%d", start, end),
 		MessageBuffer: 10,
 	}, func(messages chan *imap.Message) error {
-		return c.client.Fetch(seqset, []imap.FetchItem{imap.FetchEnvelope}, messages)
+		return c.client.Fetch(seqset, []imap.FetchItem{imap.FetchUid}, messages)
 	}, func(msg *imap.Message) error {
 		processed++
 		if processed%100 == 0 {
@@ -820,8 +869,7 @@ func (c *Client) fetchAndCacheRange(folder string, start, end uint32, total int,
 				Message: fmt.Sprintf("Scanning messages... [%d%%] (%d/%d)", processed*100/total, processed, total),
 			})
 		}
-		messageID := extractMessageID(msg)
-		if messageID != "" && !cachedIDs[messageID] {
+		if msg.Uid != 0 && !cachedUIDs[msg.Uid] {
 			newSeqNums = append(newSeqNums, msg.SeqNum)
 		}
 		return nil
@@ -866,11 +914,11 @@ func (c *Client) fetchAndCacheUIDRange(folder string, startUID uint32, total int
 	// AddRange(start, 0) means start:* in go-imap (0 = *)
 	seqset.AddRange(startUID, 0)
 	var newSeqNums []uint32
-	cachedIDs, err := c.cache.GetCachedIDs(folder)
+	cachedUIDs, err := c.cache.GetCachedUIDs(folder)
 	if err != nil {
-		return fmt.Errorf("uid fetch cached IDs: %w", err)
+		return fmt.Errorf("uid fetch cached UIDs: %w", err)
 	}
-	logger.Debug("fetchAndCacheUIDRange: folder=%s cachedIDs=%d", folder, len(cachedIDs))
+	logger.Debug("fetchAndCacheUIDRange: folder=%s cachedUIDs=%d", folder, len(cachedUIDs))
 	if err := c.runFetchStreamLocked(imapStreamCommandOptions{
 		Name:          "uid fetch new range",
 		Folder:        folder,
@@ -878,10 +926,9 @@ func (c *Client) fetchAndCacheUIDRange(folder string, startUID uint32, total int
 		RangeLabel:    fmt.Sprintf("%d:*", startUID),
 		MessageBuffer: 10,
 	}, func(messages chan *imap.Message) error {
-		return c.client.UidFetch(seqset, []imap.FetchItem{imap.FetchEnvelope, imap.FetchUid}, messages)
+		return c.client.UidFetch(seqset, []imap.FetchItem{imap.FetchUid}, messages)
 	}, func(msg *imap.Message) error {
-		messageID := extractMessageID(msg)
-		if messageID != "" && !cachedIDs[messageID] {
+		if msg.Uid != 0 && !cachedUIDs[msg.Uid] {
 			newSeqNums = append(newSeqNums, msg.SeqNum)
 		}
 		return nil
@@ -1177,13 +1224,39 @@ func (c *Client) batchFetchDetails(seqNums []uint32, folder string, uidValidity 
 	for _, s := range seqNums {
 		seqset.AddNum(s)
 	}
-	items := c.fetchItemsWithGmailLabels([]imap.FetchItem{
-		imap.FetchEnvelope,
-		imap.FetchUid,
-		imap.FetchRFC822Size,
-		imap.FetchBodyStructure,
-		imap.FetchFlags,
-	})
+	return c.fetchDetails(seqset, folder, uidValidity, false, true)
+}
+
+// Some Bridge messages are absent from an otherwise successful BODYSTRUCTURE
+// response. Retry just those UIDs with envelope, size and flags.
+func (c *Client) fetchMissingUIDs(uids []uint32, folder string, uidValidity uint32) error {
+	set := new(imap.SeqSet)
+	set.AddNum(uids...)
+	if err := c.fetchDetails(set, folder, uidValidity, true, true); err != nil {
+		return err
+	}
+	cached, err := c.cache.GetCachedUIDs(folder)
+	if err != nil {
+		return err
+	}
+	retry := new(imap.SeqSet)
+	for _, uid := range uids {
+		if !cached[uid] {
+			retry.AddNum(uid)
+		}
+	}
+	if retry.Empty() {
+		return nil
+	}
+	return c.fetchDetails(retry, folder, uidValidity, true, false)
+}
+
+func (c *Client) fetchDetails(seqset *imap.SeqSet, folder string, uidValidity uint32, byUID, structure bool) error {
+	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchUid, imap.FetchRFC822Size, imap.FetchFlags}
+	if structure {
+		items = append(items, imap.FetchBodyStructure)
+	}
+	items = c.fetchItemsWithGmailLabels(items)
 	var emails []*models.EmailData
 	var allFrom []models.ContactAddr
 	var allTo []models.ContactAddr
@@ -1192,9 +1265,12 @@ func (c *Client) batchFetchDetails(seqNums []uint32, folder string, uidValidity 
 		Name:          "fetch message details",
 		Folder:        folder,
 		Phase:         "fetching",
-		RangeLabel:    fmt.Sprintf("%d..%d", seqNums[0], seqNums[len(seqNums)-1]),
-		MessageBuffer: len(seqNums),
+		RangeLabel:    seqset.String(),
+		MessageBuffer: fetchCacheBatchSize,
 	}, func(messages chan *imap.Message) error {
+		if byUID {
+			return c.client.UidFetch(seqset, items, messages)
+		}
 		return c.client.Fetch(seqset, items, messages)
 	}, func(msg *imap.Message) error {
 		if msg == nil {
@@ -1226,7 +1302,7 @@ func (c *Client) batchFetchDetails(seqNums []uint32, folder string, uidValidity 
 	}); err != nil {
 		return fmt.Errorf("batchFetchDetails: fetch: %w", err)
 	}
-	logger.Debug("batchFetchDetails: fetched folder=%s rawMessages=%d cachedEmails=%d", folder, len(seqNums), len(emails))
+	logger.Debug("batchFetchDetails: folder=%s byUID=%t structure=%t fetched=%d", folder, byUID, structure, len(emails))
 
 	if err := c.cache.BatchCacheEmails(emails); err != nil {
 		return fmt.Errorf("batchFetchDetails: cache: %w", err)

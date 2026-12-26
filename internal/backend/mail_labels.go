@@ -59,7 +59,7 @@ func (s *GmailAPIMailSource) labelMessageID(ref models.MessageRef) (string, erro
 	if id := gmailIDFromLocalID(ref.LocalID); id != "" {
 		return id, nil
 	}
-	return s.gmailIDForMessageID(ref.MessageID)
+	return s.gmailIDForMessageID(ref.MessageID, ref.Folder)
 }
 func (s *GmailAPIMailSource) currentUserLabels() (map[string]gmailAPILabel, error) {
 	s.labelsMu.Lock()

@@ -521,58 +521,76 @@ app.listenForValidIDs() receives ValidIDsMsg
 
 ## SQLite Schema
 
-Herald caches mail metadata separately from message bodies. The body cache stores the raw List-ID header for unsubscribe review. An empty value means the list is unknown, including on rows cached before this column was added.
+A local ID identifies a mailbox membership within a source and account. The same RFC Message-ID may appear in several folders or under multiple IMAP UIDs in one folder. Sync checks persisted membership against server UIDs, and cache-only readers report partial coverage without starting a sync.
 
 ```sql
 CREATE TABLE emails (
-    message_id      TEXT PRIMARY KEY,
-    uid             INTEGER,
-    sender          TEXT,
-    subject         TEXT,
-    date            DATETIME,
-    size            INTEGER,
+    message_id TEXT,
+    uid INTEGER,
+    sender TEXT,
+    subject TEXT,
+    date DATETIME,
+    size INTEGER,
     has_attachments INTEGER,
-    folder          TEXT,
-    is_read         INTEGER DEFAULT 0,
-    is_draft        INTEGER DEFAULT 0,
-    list_unsubscribe      TEXT,
-    list_unsubscribe_post TEXT,
-    body_text       TEXT,
-    last_updated    DATETIME
-);
-
-CREATE TABLE email_classifications (
-    message_id    TEXT PRIMARY KEY,
-    category      TEXT NOT NULL DEFAULT '',
-    classified_at DATETIME NOT NULL
+    folder TEXT,
+    last_updated DATETIME,
+    source_id TEXT NOT NULL DEFAULT 'default-mail',
+    account_id TEXT NOT NULL DEFAULT 'default',
+    local_id TEXT PRIMARY KEY,
+    uid_validity INTEGER NOT NULL DEFAULT 0,
+    in_reply_to TEXT NOT NULL DEFAULT '',
+    references_header TEXT NOT NULL DEFAULT '',
+    provider_thread_id TEXT NOT NULL DEFAULT '',
+    body_text TEXT,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    is_starred INTEGER NOT NULL DEFAULT 0,
+    is_draft INTEGER NOT NULL DEFAULT 0,
+    list_unsubscribe TEXT,
+    list_unsubscribe_post TEXT
 );
 
 CREATE TABLE email_preview_bodies (
-    message_id            TEXT PRIMARY KEY,
-    from_addr             TEXT,
-    to_addr               TEXT,
-    cc                    TEXT,
-    bcc                   TEXT,
-    subject               TEXT,
-    text_plain            TEXT,
-    text_html             TEXT,
-    is_from_html          INTEGER NOT NULL DEFAULT 0,
-    list_id               TEXT NOT NULL DEFAULT '',
-    list_unsubscribe      TEXT,
+    message_id TEXT,
+    source_id TEXT NOT NULL DEFAULT 'default-mail',
+    account_id TEXT NOT NULL DEFAULT 'default',
+    local_id TEXT PRIMARY KEY,
+    uid_validity INTEGER NOT NULL DEFAULT 0,
+    from_addr TEXT,
+    to_addr TEXT,
+    cc TEXT,
+    bcc TEXT,
+    subject TEXT,
+    text_plain TEXT,
+    text_html TEXT,
+    is_from_html INTEGER NOT NULL DEFAULT 0,
+    list_id TEXT NOT NULL DEFAULT '',
+    list_unsubscribe TEXT,
     list_unsubscribe_post TEXT,
-    inline_images_json    TEXT NOT NULL DEFAULT '[]',
-    attachments_json      TEXT NOT NULL DEFAULT '[]',
-    cached_at             DATETIME NOT NULL
+    inline_images_json TEXT NOT NULL DEFAULT '[]',
+    attachments_json TEXT NOT NULL DEFAULT '[]',
+    calendar_invitations_json TEXT NOT NULL DEFAULT '[]',
+    cached_at DATETIME NOT NULL,
+    cache_policy TEXT NOT NULL DEFAULT 'no_attachments',
+    invalidated_at DATETIME
+);
+
+CREATE TABLE email_classifications (
+    message_id   TEXT,
+    category     TEXT NOT NULL DEFAULT '',
+    classified_at DATETIME NOT NULL,
+    source_id TEXT NOT NULL DEFAULT 'default-mail',
+    account_id TEXT NOT NULL DEFAULT 'default',
+    local_id TEXT PRIMARY KEY
 );
 
 CREATE TABLE email_embeddings (
-    message_id  TEXT PRIMARY KEY,
+    message_id  TEXT,
     source_id   TEXT NOT NULL DEFAULT 'default-mail',
     account_id  TEXT NOT NULL DEFAULT 'default',
-    local_id    TEXT,
-    embedding   BLOB NOT NULL,   -- float32 array, little-endian
-    body_hash   TEXT NOT NULL,
-    created_at  DATETIME NOT NULL
+    local_id    TEXT PRIMARY KEY,
+    embedding   BLOB NOT NULL,
+    hash        TEXT NOT NULL,
+    embedded_at DATETIME NOT NULL
 );
 
 CREATE TABLE email_embedding_chunks (
@@ -585,7 +603,7 @@ CREATE TABLE email_embedding_chunks (
     embedding    BLOB NOT NULL,
     content_hash TEXT NOT NULL,
     embedded_at  DATETIME NOT NULL,
-    UNIQUE(message_id, chunk_index)
+    UNIQUE(local_id, chunk_index)
 );
 
 CREATE TABLE cache_metadata (
@@ -603,10 +621,13 @@ CREATE TABLE saved_searches (
 );
 
 CREATE TABLE folder_sync_state (
-    folder      TEXT PRIMARY KEY,
+    folder      TEXT,
     uidvalidity INTEGER NOT NULL DEFAULT 0,
     uidnext     INTEGER NOT NULL DEFAULT 0,
-    updated_at  DATETIME NOT NULL
+    updated_at  DATETIME NOT NULL,
+    source_id TEXT NOT NULL DEFAULT 'default-mail',
+    account_id TEXT NOT NULL DEFAULT 'default',
+    PRIMARY KEY(source_id,account_id,folder)
 );
 ```
 

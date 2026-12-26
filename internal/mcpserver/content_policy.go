@@ -2,9 +2,14 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/cache"
+	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -16,6 +21,43 @@ func screenedEmailBody(c *cache.Cache, id string) (string, error) {
 		return "", err
 	}
 	return c.GetAIContextBodyByRef(email.MessageRef())
+}
+
+// readMCPEmailBody falls back to the private daemon for an uncached message.
+// The cache supplies the canonical identity; caller input cannot select a
+// different account or folder. Both original HTML and plain text are screened.
+func readMCPEmailBody(c *cache.Cache, daemon *daemonConnection, requested models.MessageRef) (string, error) {
+	email, err := c.GetEmailByRef(requested)
+	if err != nil {
+		return "", err
+	}
+	ref := email.MessageRef()
+	body, err := c.GetAIContextBodyByRef(ref)
+	if err != nil || strings.TrimSpace(body) != "" || daemon == nil {
+		return body, err
+	}
+	query := url.Values{
+		"source_id": {string(ref.SourceID)}, "account_id": {string(ref.AccountID)},
+		"folder": {ref.Folder}, "local_id": {ref.LocalID},
+	}
+	raw, status, err := daemon.get("/v1/emails/" + url.PathEscape(ref.MessageID) + "/body?" + query.Encode())
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("could not fetch message body (daemon HTTP %d)", status)
+	}
+	var fetched models.EmailBody
+	if err := json.Unmarshal(raw, &fetched); err != nil {
+		return "", fmt.Errorf("invalid daemon body response")
+	}
+	if fetched.MessageID != "" && strings.Trim(fetched.MessageID, "<>") != strings.Trim(ref.MessageID, "<>") {
+		return "", fmt.Errorf("daemon returned a different message")
+	}
+	if err := aipolicy.CheckRetrieved(email.Sender, email.Subject, fetched.TextPlain, fetched.TextHTML); err != nil {
+		return "", err
+	}
+	return fetched.TextPlain, nil
 }
 
 func screenMCPResult(result *mcp.CallToolResult) *mcp.CallToolResult {

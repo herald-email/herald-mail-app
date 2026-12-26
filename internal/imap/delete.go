@@ -259,6 +259,9 @@ func (c *Client) deleteEmailLocked(messageID string, folder string) error {
 
 	logger.Info("Found %d messages with Message-ID %s", len(seqNums), messageID)
 
+	if len(seqNums) > 1 {
+		return fmt.Errorf("multiple messages match this Message-ID, use a mailbox UID")
+	}
 	if len(seqNums) > 0 {
 		seqset := new(imap.SeqSet)
 		seqset.AddNum(seqNums[0])
@@ -296,7 +299,7 @@ func (c *Client) deleteEmailLocked(messageID string, folder string) error {
 		logger.Warn("Message not found in IMAP with ID: %s (likely already deleted)", messageID)
 	}
 
-	if err := c.cache.DeleteEmail(messageID); err != nil {
+	if err := c.cache.DeleteEmailsByMessageIDs(folder, []string{messageID}); err != nil {
 		logger.Warn("Failed to delete from cache: %v", err)
 	} else {
 		logger.Info("Removed message from cache: %s", messageID)
@@ -356,16 +359,14 @@ func (c *Client) deleteEmailsByRefLocked(refs []models.MessageRef) error {
 		if len(fresh) > 0 {
 			seqset := new(imap.SeqSet)
 			uids := make([]uint32, 0, len(fresh))
-			messageIDs := make([]string, 0, len(fresh))
 			for _, ref := range fresh {
 				uids = append(uids, ref.UID)
-				messageIDs = append(messageIDs, ref.MessageID)
 			}
 			seqset.AddNum(uids...)
 			if err := c.uidMoveToTrashLocked(seqset); err != nil {
 				logger.Warn("Batch UID delete failed for %d messages in %s, falling back per message: %v", len(fresh), folder, err)
 				fallback = append(fallback, fresh...)
-			} else if err := c.cache.DeleteEmailsByMessageIDs(folder, messageIDs); err != nil {
+			} else if err := c.cache.DeleteEmailsByUIDs(folder, uids); err != nil {
 				if firstErr == nil {
 					firstErr = fmt.Errorf("failed to delete batch from cache: %w", err)
 				}
@@ -493,6 +494,9 @@ func (c *Client) moveEmailLocked(messageID, fromFolder, toFolder string) error {
 		return fmt.Errorf("failed to search for message: %w", err)
 	}
 
+	if len(seqNums) > 1 {
+		return fmt.Errorf("multiple messages match this Message-ID, use a mailbox UID")
+	}
 	if len(seqNums) > 0 {
 		seqset := new(imap.SeqSet)
 		seqset.AddNum(seqNums[0])
@@ -513,7 +517,7 @@ func (c *Client) moveEmailLocked(messageID, fromFolder, toFolder string) error {
 		logger.Warn("Message not found in IMAP with ID: %s (likely already moved)", messageID)
 	}
 
-	if err := c.cache.DeleteEmail(messageID); err != nil {
+	if err := c.cache.DeleteEmailsByMessageIDs(fromFolder, []string{messageID}); err != nil {
 		logger.Warn("Failed to delete from cache: %v", err)
 	}
 	return nil
@@ -561,6 +565,9 @@ func (c *Client) archiveEmailLocked(messageID string, folder string) error {
 		return fmt.Errorf("failed to search for message: %w", err)
 	}
 
+	if len(seqNums) > 1 {
+		return fmt.Errorf("multiple messages match this Message-ID, use a mailbox UID")
+	}
 	if len(seqNums) > 0 {
 		seqset := new(imap.SeqSet)
 		seqset.AddNum(seqNums[0])
@@ -586,7 +593,7 @@ func (c *Client) archiveEmailLocked(messageID string, folder string) error {
 		}
 	}
 
-	if err := c.cache.DeleteEmail(messageID); err != nil {
+	if err := c.cache.DeleteEmailsByMessageIDs(folder, []string{messageID}); err != nil {
 		logger.Warn("Failed to delete from cache: %v", err)
 	}
 	return nil
@@ -643,16 +650,14 @@ func (c *Client) archiveEmailsByRefLocked(refs []models.MessageRef) error {
 		if len(fresh) > 0 {
 			seqset := new(imap.SeqSet)
 			uids := make([]uint32, 0, len(fresh))
-			messageIDs := make([]string, 0, len(fresh))
 			for _, ref := range fresh {
 				uids = append(uids, ref.UID)
-				messageIDs = append(messageIDs, ref.MessageID)
 			}
 			seqset.AddNum(uids...)
 			if err := c.uidMoveToArchiveLocked(seqset); err != nil {
 				logger.Warn("Batch UID archive failed for %d messages in %s, falling back per message: %v", len(fresh), folder, err)
 				fallback = append(fallback, fresh...)
-			} else if err := c.cache.DeleteEmailsByMessageIDs(folder, messageIDs); err != nil {
+			} else if err := c.cache.DeleteEmailsByUIDs(folder, uids); err != nil {
 				if firstErr == nil {
 					firstErr = fmt.Errorf("failed to delete archived batch from cache: %w", err)
 				}
@@ -857,7 +862,7 @@ func (c *Client) CleanupCache(folder string) error {
 	deletedCount := 0
 	for cachedID := range cachedIDs {
 		if !currentIDs[cachedID] {
-			if err := c.cache.DeleteEmail(cachedID); err != nil {
+			if err := c.cache.DeleteEmailsByMessageIDs(folder, []string{cachedID}); err != nil {
 				logger.Warn("Error deleting cached email %s: %v", cachedID, err)
 				continue
 			}

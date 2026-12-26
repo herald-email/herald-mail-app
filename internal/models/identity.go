@@ -1,6 +1,9 @@
 package models
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 type SourceID string
 type AccountID string
@@ -96,7 +99,27 @@ func (r MessageRef) WithDefaults() MessageRef {
 	return r
 }
 
+// IMAPCopyID distinguishes additional UIDs sharing an RFC Message-ID.
+func (r MessageRef) IMAPCopyID() string {
+	r.LocalID = ""
+	return "imap-copy:" + strconv.FormatUint(uint64(r.UIDValidity), 10) + ":" + strconv.FormatUint(uint64(r.UID), 10) + ":" + r.WithDefaults().LocalID
+}
+
 func MessageRefFromLocalID(localID string) (MessageRef, bool) {
+	if strings.HasPrefix(localID, "imap-copy:") {
+		parts := strings.SplitN(localID, ":", 4)
+		if len(parts) != 4 || !strings.HasPrefix(parts[3], "mail:") {
+			return MessageRef{}, false
+		}
+		validity, err1 := strconv.ParseUint(parts[1], 10, 32)
+		uid, err2 := strconv.ParseUint(parts[2], 10, 32)
+		ref, ok := MessageRefFromLocalID(parts[3])
+		if !ok || err1 != nil || err2 != nil || uid == 0 || validity == 0 {
+			return MessageRef{}, false
+		}
+		ref.UID, ref.UIDValidity, ref.LocalID = uint32(uid), uint32(validity), localID
+		return ref, true
+	}
 	parts := strings.SplitN(strings.TrimSpace(localID), ":", 5)
 	if len(parts) != 5 || parts[0] != string(SourceKindMail) || parts[1] == "" || parts[2] == "" {
 		return MessageRef{}, false

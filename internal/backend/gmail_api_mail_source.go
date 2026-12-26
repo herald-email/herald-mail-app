@@ -384,7 +384,7 @@ func (s *GmailAPIMailSource) DeleteDomainEmails(ctx context.Context, domain, fol
 }
 
 func (s *GmailAPIMailSource) DeleteEmail(ctx context.Context, messageID, folder string) error {
-	gmailID, err := s.gmailIDForMessageID(messageID)
+	gmailID, err := s.gmailIDForMessageID(messageID, folder)
 	if err != nil {
 		return err
 	}
@@ -395,11 +395,11 @@ func (s *GmailAPIMailSource) DeleteEmail(ctx context.Context, messageID, folder 
 	if err := s.doJSON(req, nil); err != nil {
 		return err
 	}
-	return s.cache.DeleteEmail(messageID)
+	return s.cache.DeleteEmailByLocalID(gmailAPILocalID(s.id, s.accountID, folder, gmailID))
 }
 
 func (s *GmailAPIMailSource) ArchiveEmail(ctx context.Context, messageID, folder string) error {
-	gmailID, err := s.gmailIDForMessageID(messageID)
+	gmailID, err := s.gmailIDForMessageID(messageID, folder)
 	if err != nil {
 		return err
 	}
@@ -423,7 +423,7 @@ func (s *GmailAPIMailSource) ArchiveSenderEmails(ctx context.Context, sender, fo
 }
 
 func (s *GmailAPIMailSource) MoveEmail(ctx context.Context, messageID, fromFolder, toFolder string) error {
-	gmailID, err := s.gmailIDForMessageID(messageID)
+	gmailID, err := s.gmailIDForMessageID(messageID, fromFolder)
 	if err != nil {
 		return err
 	}
@@ -445,26 +445,26 @@ func (s *GmailAPIMailSource) SearchIMAP(ctx context.Context, folder, query strin
 func (s *GmailAPIMailSource) SetGroupByDomain(bool) {}
 
 func (s *GmailAPIMailSource) MarkRead(ctx context.Context, uid uint32, folder string) error {
-	return s.modifyByUID(ctx, uid, folder, nil, []string{"UNREAD"}, func(messageID string) error {
-		return s.cache.MarkRead(messageID)
+	return s.modifyByUID(ctx, uid, folder, nil, []string{"UNREAD"}, func(localID string) error {
+		return s.cache.UpdateReadByLocalID(localID, true)
 	})
 }
 
 func (s *GmailAPIMailSource) MarkUnread(ctx context.Context, uid uint32, folder string) error {
-	return s.modifyByUID(ctx, uid, folder, []string{"UNREAD"}, nil, func(messageID string) error {
-		return s.cache.MarkUnread(messageID)
+	return s.modifyByUID(ctx, uid, folder, []string{"UNREAD"}, nil, func(localID string) error {
+		return s.cache.UpdateReadByLocalID(localID, false)
 	})
 }
 
 func (s *GmailAPIMailSource) MarkStarred(ctx context.Context, uid uint32, folder string) error {
-	return s.modifyByUID(ctx, uid, folder, []string{"STARRED"}, nil, func(messageID string) error {
-		return s.cache.UpdateStarred(messageID, true)
+	return s.modifyByUID(ctx, uid, folder, []string{"STARRED"}, nil, func(localID string) error {
+		return s.cache.UpdateStarredByLocalID(localID, true)
 	})
 }
 
 func (s *GmailAPIMailSource) UnmarkStarred(ctx context.Context, uid uint32, folder string) error {
-	return s.modifyByUID(ctx, uid, folder, nil, []string{"STARRED"}, func(messageID string) error {
-		return s.cache.UpdateStarred(messageID, false)
+	return s.modifyByUID(ctx, uid, folder, nil, []string{"STARRED"}, func(localID string) error {
+		return s.cache.UpdateStarredByLocalID(localID, false)
 	})
 }
 
@@ -683,7 +683,7 @@ func (s *GmailAPIMailSource) FetchMessageNoCache(ctx context.Context, ref models
 	gmailID := gmailIDFromLocalID(ref.LocalID)
 	if gmailID == "" && ref.MessageID != "" {
 		var err error
-		gmailID, err = s.gmailIDForMessageID(ref.MessageID)
+		gmailID, err = s.gmailIDForMessageID(ref.MessageID, ref.Folder)
 		if err != nil {
 			return nil, err
 		}
@@ -1097,8 +1097,8 @@ func (s *GmailAPIMailSource) labelIDForFolder(ctx context.Context, folder string
 	return "", fmt.Errorf("Gmail label %q not found", folder)
 }
 
-func (s *GmailAPIMailSource) gmailIDForMessageID(messageID string) (string, error) {
-	email, err := s.cache.GetEmailByID(messageID)
+func (s *GmailAPIMailSource) gmailIDForMessageID(messageID, folder string) (string, error) {
+	email, err := s.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder, SourceID: s.id, AccountID: s.accountID})
 	if err != nil {
 		return "", err
 	}
@@ -1109,7 +1109,7 @@ func (s *GmailAPIMailSource) gmailIDForMessageID(messageID string) (string, erro
 }
 
 func (s *GmailAPIMailSource) modifyByUID(ctx context.Context, uid uint32, folder string, add, remove []string, after func(string) error) error {
-	email, err := s.cache.GetEmailByFolderUID(folder, uid)
+	email, err := s.cache.GetEmailByRef(models.MessageRef{SourceID: s.id, AccountID: s.accountID, Folder: folder, UID: uid})
 	if err != nil {
 		return err
 	}
@@ -1121,7 +1121,7 @@ func (s *GmailAPIMailSource) modifyByUID(ctx context.Context, uid uint32, folder
 		return err
 	}
 	if after != nil {
-		return after(email.MessageID)
+		return after(email.LocalID)
 	}
 	return nil
 }
@@ -1768,7 +1768,7 @@ func (s *GmailAPIMailSource) draftIDForUID(ctx context.Context, uid uint32, fold
 	}
 	messageID := ""
 	if s.cache != nil {
-		if email, err := s.cache.GetEmailByFolderUID(folder, uid); err == nil && email != nil {
+		if email, err := s.cache.GetEmailByRef(models.MessageRef{SourceID: s.id, AccountID: s.accountID, Folder: folder, UID: uid}); err == nil && email != nil {
 			messageID = gmailIDFromLocalID(email.LocalID)
 		}
 	}

@@ -1495,47 +1495,47 @@ func (b *LocalBackend) CacheBodyText(messageID, bodyText string) error {
 }
 
 func (b *LocalBackend) MarkRead(messageID, folder string) error {
-	email, err := b.cache.GetEmailByID(messageID)
+	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 	if err != nil {
 		return err
 	}
 	if err := b.mailSource.MarkRead(context.Background(), email.UID, folder); err != nil {
 		logger.Warn("MarkRead IMAP failed for %s: %v", messageID, err)
 	}
-	return b.cache.MarkRead(messageID)
+	return b.cache.UpdateReadByLocalID(email.LocalID, true)
 }
 
 func (b *LocalBackend) MarkUnread(messageID, folder string) error {
-	email, err := b.cache.GetEmailByID(messageID)
+	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 	if err != nil {
 		return err
 	}
 	if err := b.mailSource.MarkUnread(context.Background(), email.UID, folder); err != nil {
 		logger.Warn("MarkUnread IMAP failed for %s: %v", messageID, err)
 	}
-	return b.cache.MarkUnread(messageID)
+	return b.cache.UpdateReadByLocalID(email.LocalID, false)
 }
 
 func (b *LocalBackend) MarkStarred(messageID, folder string) error {
-	email, err := b.cache.GetEmailByID(messageID)
+	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 	if err != nil {
 		return err
 	}
 	if err := b.mailSource.MarkStarred(context.Background(), email.UID, folder); err != nil {
 		logger.Warn("MarkStarred IMAP failed for %s: %v", messageID, err)
 	}
-	return b.cache.UpdateStarred(messageID, true)
+	return b.cache.UpdateStarredByLocalID(email.LocalID, true)
 }
 
 func (b *LocalBackend) UnmarkStarred(messageID, folder string) error {
-	email, err := b.cache.GetEmailByID(messageID)
+	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 	if err != nil {
 		return err
 	}
 	if err := b.mailSource.UnmarkStarred(context.Background(), email.UID, folder); err != nil {
 		logger.Warn("UnmarkStarred IMAP failed for %s: %v", messageID, err)
 	}
-	return b.cache.UpdateStarred(messageID, false)
+	return b.cache.UpdateStarredByLocalID(email.LocalID, false)
 }
 
 func (b *LocalBackend) GetEmailsByThread(folder, subject string) ([]*models.EmailData, error) {
