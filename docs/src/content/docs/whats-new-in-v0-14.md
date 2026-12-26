@@ -58,3 +58,7 @@ herald --demo
 ## Previous Release
 
 [What's New in v0.13](/whats-new-in-v0-13/) covers Gmail labels, draft editing and Calendar navigation.
+
+## Next Release
+
+[What's New in v0.15](/whats-new-in-v0-15/) explains the new Settings controls and Google profile restrictions.

@@ -5,7 +5,7 @@ description: Understand what Herald stores locally and when data leaves your mac
 
 Herald connects to your mail and calendar providers through the Gmail and Google Calendar APIs, IMAP, SMTP or CalDAV. Mail sync, reading, compose, search, cleanup and Calendar work with AI and MCP sharing off. When you use SSH or a daemon, the host running Herald can hold the profile and cached data.
 
-These instructions apply to [v0.14.0-beta.1](/whats-new-in-v0-14/). Check `herald --version` on each host. The v0.10 and v0.13 betas have combined MCP access and lack both the Contacts switch and the storage and migration commands.
+These instructions apply to [v0.15.0-beta.1](/whats-new-in-v0-15/). Check `herald --version` on each host. The v0.10 and v0.13 betas have combined MCP access and lack both the Contacts switch and the storage and migration commands.
 
 ## Manage sharing
 
@@ -20,11 +20,11 @@ Press `S`, open **Settings → AI** and check the accounts and destinations show
 
 To stop future requests, choose **No** for the permissions you want to revoke, check the four choices on the save screen and select **Save**. Review them again after changing accounts or destinations. Requests already sent cannot be recalled. Manage existing copies with each recipient.
 
-In builds that include `herald google-data-review`, profiles with Gmail OAuth or Google Calendar data also require a current recipient review decision before AI or MCP access can proceed. This hold includes mixed profiles and retained data after account removal. Run `herald google-data-review -config <profile>` to inspect review status. Consent is a separate requirement. Local and hosted model configurations require documented evidence of their actual processing behavior; changing models, recipients or protected credentials requires an updated review.
+Profiles with Gmail OAuth or Google Calendar data also require a current recipient review decision before AI or MCP access can proceed. This hold includes mixed profiles and retained data after account removal. Run `herald google-data-review -config <profile>` to inspect review status. Consent is a separate requirement. Local and hosted model configurations require documented evidence of their actual processing behavior; changing models, recipients or protected credentials requires an updated review.
 
 Herald screens retrieved text for suspicious instruction and credential-request patterns before supported AI and MCP operations. Flagged text may be withheld from the AI/client. The original message remains available in the normal mail reader. Screening has limits and cannot independently approve actions.
 
-Review [automation rules](/features/rules-automation/) separately in **Settings → Sync & Cleanup**. Notifications, webhooks and commands can share message details even when AI and MCP are off.
+Review [automation rules](/features/rules-automation/) separately in **Settings → Sync & Cleanup**. External rule webhooks and shell commands stay paused for profiles subject to Google review. On other profiles, rules can share message details even when AI and MCP are off.
 
 ## Local files
 

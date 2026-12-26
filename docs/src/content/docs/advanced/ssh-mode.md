@@ -8,7 +8,7 @@ SSH mode wraps the full Herald TUI in a Charm Wish SSH server. Each SSH session 
 ## Install or Build
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.14.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.0-beta.1
 herald ssh -config ~/.herald/conf.yaml -addr :2222
 ```
 
