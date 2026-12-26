@@ -38,7 +38,7 @@ herald
 For source installs or development:
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.1-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.2-beta.1
 herald --demo
 
 # Or build from a checkout:
@@ -60,7 +60,7 @@ Nightly builds are available as short-lived GitHub Actions artifacts for testers
 
 ## New in v0.15
 
-[Herald v0.15.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.1-beta.1) repairs gaps in IMAP sync and keeps copies of a message separate across folders. Read [What's New in v0.15](/whats-new-in-v0-15/) before upgrading an existing profile.
+[Herald v0.15.2-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.2-beta.1) lets you enroll an additional YubiKey or passkey for remote MCP from Settings or the CLI. Read [What's New in v0.15](/whats-new-in-v0-15/) before upgrading an existing profile.
 
 ![Chat panel open beside Timeline](/screenshots/chat-panel-open.png)
 

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,37 @@ func TestVerifyPasskeyDoesNotEnroll(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+host+"/callback?state=state&iss="+url.QueryEscape(issuer)+"&code=test", nil))
 	if w.Code != http.StatusOK || (<-results).err != nil {
 		t.Fatal("verification callback was rejected")
+	}
+}
+
+func TestEnrollmentBrowserCommand(t *testing.T) {
+	target := authorizationURL("https://auth.example.test/realms/herald", DefaultClientID,
+		"http://127.0.0.1:18766/callback", "state", "verifier", false)
+	for _, bad := range []string{"--args", "http://auth.example.test", "https://user@auth.example.test", "file:///tmp/example", "https://auth.example.test/other"} {
+		if _, err := browserCommand(t.Context(), "darwin", "", bad); err == nil {
+			t.Errorf("accepted invalid enrollment destination %q", bad)
+		}
+	}
+	for _, bad := range []string{" --args", "Safari\n", "  "} {
+		if _, err := browserCommand(t.Context(), "darwin", bad, target); err == nil {
+			t.Errorf("accepted invalid browser %q", bad)
+		}
+	}
+	for _, tc := range []struct {
+		os, browser string
+		want        []string
+	}{
+		{"darwin", "Google Chrome", []string{"open", "-a", "Google Chrome", target}},
+		{"darwin", "", []string{"open", target}},
+		{"linux", "", []string{"xdg-open", target}},
+		{"windows", "", []string{"rundll32", "url.dll,FileProtocolHandler", target}},
+	} {
+		cmd, err := browserCommand(t.Context(), tc.os, tc.browser, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(cmd.Args, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.os, cmd.Args, tc.want)
+		}
 	}
 }

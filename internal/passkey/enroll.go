@@ -148,19 +148,34 @@ func exchangeCode(ctx context.Context, issuer, clientID, redirect, code, verifie
 	return nil
 }
 
-func openBrowser(ctx context.Context, browser, target string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
+// browserCommand builds an argument vector only. The issuer supplies no
+// executable or flags, and the browser name is one macOS application argument.
+func browserCommand(ctx context.Context, platform, browser, target string) (*exec.Cmd, error) {
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.Fragment != "" || !strings.HasSuffix(u.Path, "/protocol/openid-connect/auth") {
+		return nil, errors.New("expected an HTTPS enrollment authorization URL")
+	}
+	switch platform {
 	case "darwin":
 		if browser != "" {
-			cmd = exec.CommandContext(ctx, "open", "-a", browser, target)
-		} else {
-			cmd = exec.CommandContext(ctx, "open", target)
+			if strings.TrimSpace(browser) == "" || strings.HasPrefix(strings.TrimSpace(browser), "-") || strings.ContainsAny(browser, "\x00\r\n") {
+				return nil, errors.New("expected a browser application name")
+			}
+			return exec.CommandContext(ctx, "open", "-a", browser, target), nil // #nosec G204 -- Fixed launcher, validated app name and HTTPS URL in separate arguments.
 		}
+		return exec.CommandContext(ctx, "open", target), nil // #nosec G204 -- The only argument is a validated HTTPS authorization URL.
 	case "windows":
-		cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", target)
+		return exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", target), nil // #nosec G204 -- Fixed handler with one validated HTTPS URL.
 	default:
-		cmd = exec.CommandContext(ctx, "xdg-open", target)
+		return exec.CommandContext(ctx, "xdg-open", target), nil // #nosec G204 -- The only argument is a validated HTTPS authorization URL.
+	}
+}
+
+func openBrowser(ctx context.Context, browser, target string) error {
+	cmd, err := browserCommand(ctx, runtime.GOOS, browser, target)
+	if err != nil {
+		return err
 	}
 	if err := cmd.Start(); err != nil {
 		return errors.New("could not open the browser for passkey enrollment")

@@ -1,9 +1,9 @@
 ---
 title: What's New in v0.15
-description: Recover missing IMAP messages, keep separate mailbox copies and retrieve the exact message from MCP search results in v0.15.1-beta.1.
+description: Enroll and verify an additional YubiKey or passkey for remote MCP in Herald v0.15.2-beta.1.
 ---
 
-[Download Herald v0.15.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.1-beta.1) for macOS or Linux. This patch keeps separate copies of the same message visible across folders and repairs gaps in the IMAP cache during sync. If you use Gmail OAuth or Google Calendar, check the [processing changes](#beta-notes) before upgrading. They can affect every account in the same profile.
+[Download Herald v0.15.2-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.2-beta.1) for macOS or Linux. You can now add a YubiKey or another passkey to an existing passwordless Keycloak account for remote MCP. Enrollment leaves your mail permissions unchanged. If you use Gmail OAuth or Google Calendar, check the [processing changes](#beta-notes) before upgrading. They can affect every account in the same profile.
 
 ## Release Delta
 
@@ -30,6 +30,13 @@ herald migrate --dry-run
 - [x] On macOS, set `HERALD_DISABLE_APPLE_CONTACTS=1` before each launch if you want to prevent future address book imports. A separate profile still has access to the same address book. Previously cached entries remain.
 
 ## Beta Notes
+
+`v0.15.2-beta.1` adds a browser flow for enrolling an additional passkey. You need an existing working passkey and a [configured Keycloak enrollment client](/advanced/mcp/#enroll-and-verify-an-additional-passkey-from-herald).
+
+- [x] Open **Settings → MCP access → Enroll passkey** and enter the HTTPS issuer. Sign in with your existing passkey, then choose a FIDO2 security key such as a YubiKey or a passkey manager in your browser.
+- [x] From the CLI, run `herald settings mcp enroll-passkey --issuer https://auth.example.com/realms/herald` with your own issuer. Add `--verify` to test sign-in with the new credential without registering another one.
+- [x] Remote MCP can use a local Keycloak endpoint for token checks. See the [remote setup guide](/advanced/mcp/#remote-access-over-https-and-oauth-21) for deployment details.
+- [x] MCP can edit standalone plain-text Proton Bridge drafts that reference only their own Message-ID. Replies and threaded drafts remain protected.
 
 `v0.15.1-beta.1` updates the local cache automatically. Back up your profile and cache as described above, then let each affected folder sync. A search of cached mail alone cannot fill gaps.
 
