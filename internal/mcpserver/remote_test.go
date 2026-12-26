@@ -148,7 +148,12 @@ func TestRemoteConfiguration(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "remote.json")
 	data, _ := json.Marshal(cfg)
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Make the synthetic fixture public explicitly even under the security
+	// regression script’s restrictive umask.
+	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := loadRemoteConfig(path); err == nil {
