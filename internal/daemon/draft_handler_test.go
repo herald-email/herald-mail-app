@@ -196,3 +196,69 @@ func TestHandleUpdateDraftPreservesAccountAndProviderErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateDraftReplacesOnlyMatchedPlainDraft(t *testing.T) {
+	s := newDraftTestServer(t)
+	uid, folder, err := s.backend.SaveDraft("recipient@example.com", "cc@example.com", "", "Original", "Original body")
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func(folder string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, "/v1/drafts/1?folder="+folder, bytes.NewBufferString(`{"body":"Edited body"}`))
+		req.SetPathValue("uid", fmt.Sprint(uid))
+		w := httptest.NewRecorder()
+		s.handleUpdateDraft(w, req)
+		return w
+	}
+	if w := patch("INBOX"); w.Code != http.StatusNotFound {
+		t.Fatalf("wrong collection: %d %s", w.Code, w.Body)
+	}
+	w := patch(folder)
+	if w.Code != http.StatusOK {
+		t.Fatalf("replacement: %d %s", w.Code, w.Body)
+	}
+	var location backend.DraftLocation
+	if err := json.Unmarshal(w.Body.Bytes(), &location); err != nil || location.UID == 0 || location.UID == uid {
+		t.Fatalf("invalid replacement: %+v %v", location, err)
+	}
+	drafts, err := s.backend.ListDrafts()
+	if err != nil || len(drafts) != 1 || drafts[0].UID != location.UID ||
+		drafts[0].Subject != "Original" || drafts[0].CC != "cc@example.com" || drafts[0].Body != "Edited body" {
+		t.Fatalf("replacement lost draft data: %+v %v", drafts, err)
+	}
+
+	richUID, richFolder, err := s.backend.SaveRawDraft([]byte("To: demo@example.test\r\nSubject: Rich draft\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>rich content</p>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPatch, "/v1/drafts/2?folder="+richFolder, bytes.NewBufferString(`{"body":"Do not replace"}`))
+	req.SetPathValue("uid", fmt.Sprint(richUID))
+	w = httptest.NewRecorder()
+	s.handleUpdateDraft(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("rich draft incorrectly accepted: %d %s", w.Code, w.Body)
+	}
+	drafts, err = s.backend.ListDrafts()
+	if err != nil || len(drafts) != 2 {
+		t.Fatalf("rich draft was changed: %+v %v", drafts, err)
+	}
+}
+
+func TestUpdateDraftRejectsTrailingJSON(t *testing.T) {
+	s := newDraftTestServer(t)
+	uid, folder, err := s.backend.SaveDraft("recipient@example.test", "", "", "Original", "Before")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPatch, "/v1/drafts/1?folder="+folder, bytes.NewBufferString(`{"body":"After"} {"body":"Unexpected"}`))
+	req.SetPathValue("uid", fmt.Sprint(uid))
+	w := httptest.NewRecorder()
+	s.handleUpdateDraft(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("trailing JSON accepted: %d", w.Code)
+	}
+	draft, err := backend.ReadDraft(s.backend, uid, folder)
+	if err != nil || draft.Body != "Before" {
+		t.Fatal("invalid patch modified original draft")
+	}
+}

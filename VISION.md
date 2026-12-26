@@ -622,6 +622,7 @@ The MCP server exposes email operations as tools, enabling Claude Code and other
 These commands make the MCP surface discoverable from the main `herald --help` path while avoiding a breaking migration.
 
 - [x] `herald mcp` starts the stdio MCP server.
+- [x] `herald mcp --transport http --remote-config PATH` serves OAuth-protected Streamable HTTP on loopback with per-client scopes and Cloudflare Tunnel deployment.
 - [x] `herald mcp --demo` serves deterministic demo mailbox tools without loading private config.
 - [x] `herald-mcp-server` delegates to the same implementation for at least one compatibility release.
 
@@ -669,6 +670,7 @@ These commands make the MCP surface discoverable from the main `herald --help` p
 - [x] `reply_to_email` — reply with pre-filled headers
 - [x] `forward_email` — forward with covering note
 - [x] `save_draft` / `list_drafts` / `send_draft`
+- [x] Remote OAuth grants a dedicated `mail:draft` scope for creating and editing standalone plain-text drafts; read scopes include draft retrieval, semantic search, rule inspection and safe attachment retrieval.
 - [x] `delete_thread` / `bulk_delete`
 - [x] `archive_thread` / `archive_sender`
 - [x] `bulk_move`

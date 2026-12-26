@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/demo"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/herald-email/herald-mail-app/internal/searchquery"
@@ -15,12 +16,14 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 )
 
-func newDemoMCPServer() *server.MCPServer {
+func newDemoMCPServer(options ...server.ServerOption) *server.MCPServer {
 	s := server.NewMCPServer(
 		"herald-demo",
 		"1.0.0",
-		server.WithToolCapabilities(false),
+		append(options, server.WithToolCapabilities(false))...,
 	)
+
+	registerDraftTools(s, &demoDraftService{backend: backend.NewDemoBackend()})
 
 	s.AddTool(
 		mcp.NewTool("list_recent_emails",

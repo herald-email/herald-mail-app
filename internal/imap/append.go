@@ -3,9 +3,11 @@ package imap
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/emersion/go-imap"
+	"github.com/emersion/go-imap/commands"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
@@ -40,7 +42,7 @@ func (c *Client) findDraftFolder() (string, error) {
 
 // AppendDraft stores a raw RFC 2822 message in the IMAP Drafts folder.
 // Tries "Drafts", "[Gmail]/Drafts", "INBOX.Drafts", "INBOX/Drafts" in order.
-// Returns the UID of the appended message (0 if APPENDUID extension unavailable).
+// Returns the UID of the appended message (0 if its identity cannot be confirmed).
 func (c *Client) AppendDraft(rawMsg []byte) (uint32, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -54,25 +56,63 @@ func (c *Client) AppendDraft(rawMsg []byte) (uint32, string, error) {
 		return 0, "", err
 	}
 
-	flags := []string{imap.SeenFlag, "\\Draft"}
-	if err := c.client.Append(folder, flags, time.Now(), bytes.NewReader(rawMsg)); err != nil {
+	// Capture the UID boundary before APPEND for servers without UIDPLUS.
+	before, _ := c.client.Status(folder, []imap.StatusItem{imap.StatusUidNext, imap.StatusUidValidity})
+	flags := []string{imap.SeenFlag, imap.DraftFlag}
+	status, err := c.client.Execute(&commands.Append{Mailbox: folder, Flags: flags, Date: time.Now(), Message: bytes.NewReader(rawMsg)}, nil)
+	if err != nil {
+		return 0, "", fmt.Errorf("APPEND to %s: %w", folder, err)
+	}
+	if err := status.Err(); err != nil {
 		return 0, "", fmt.Errorf("APPEND to %s: %w", folder, err)
 	}
 	logger.Info("AppendDraft: appended draft to %s (%d bytes)", folder, len(rawMsg))
-
-	// Attempt to find the UID of the message we just appended by searching for
-	// the most recent \Draft message in the folder.
-	uid := uint32(0)
-	if _, err := c.client.Select(folder, false); err == nil {
-		criteria := imap.NewSearchCriteria()
-		criteria.WithFlags = []string{"\\Draft"}
-		uids, searchErr := c.client.UidSearch(criteria)
-		if searchErr == nil && len(uids) > 0 {
-			uid = uids[len(uids)-1]
+	if status.Code == "APPENDUID" && len(status.Arguments) == 2 {
+		validity, validityErr := imap.ParseNumber(status.Arguments[0])
+		uid, uidErr := imap.ParseNumber(status.Arguments[1])
+		if validityErr == nil && uidErr == nil && validity != 0 && uid != 0 {
+			return uid, folder, nil
 		}
 	}
 
-	return uid, folder, nil
+	// A highest-UID guess can identify another client's draft. An unknown UID
+	// is safer than a wrong one; the append itself already succeeded.
+	if before == nil || before.UidNext == 0 || before.UidValidity == 0 {
+		return 0, folder, nil
+	}
+	after, err := c.client.Select(folder, true)
+	if err != nil || after.UidValidity != before.UidValidity {
+		return 0, folder, nil
+	}
+	criteria := imap.NewSearchCriteria()
+	criteria.WithFlags = []string{imap.DraftFlag}
+	criteria.WithoutFlags = []string{imap.DeletedFlag}
+	criteria.Uid = new(imap.SeqSet)
+	criteria.Uid.AddRange(before.UidNext, 0)
+	uids, err := c.client.UidSearch(criteria)
+	if err != nil {
+		return 0, folder, nil
+	}
+	return uniqueAppendedDraftUID(before.UidNext, uids), folder, nil
+}
+
+// uniqueAppendedDraftUID returns a UID only when exactly one candidate was
+// assigned at or after the pre-append UIDNEXT boundary.
+func uniqueAppendedDraftUID(next uint32, uids []uint32) uint32 {
+	if next == 0 {
+		return 0
+	}
+	var found uint32
+	for _, uid := range uids {
+		if uid < next {
+			continue
+		}
+		if found != 0 {
+			return 0
+		}
+		found = uid
+	}
+	return found
 }
 
 // ListDrafts returns all draft messages from the Drafts folder as models.Draft slices.
@@ -105,12 +145,12 @@ func (c *Client) ListDrafts() ([]*models.Draft, error) {
 	messages := make(chan *imap.Message, 10)
 	done := make(chan error, 1)
 	go func() {
-		done <- c.client.Fetch(seqset, []imap.FetchItem{imap.FetchEnvelope, imap.FetchUid}, messages)
+		done <- c.client.Fetch(seqset, []imap.FetchItem{imap.FetchEnvelope, imap.FetchUid, imap.FetchFlags}, messages)
 	}()
 
 	var drafts []*models.Draft
 	for msg := range messages {
-		if msg.Envelope == nil {
+		if msg.Envelope == nil || slices.Contains(msg.Flags, imap.DeletedFlag) {
 			continue
 		}
 		d := &models.Draft{
@@ -152,6 +192,27 @@ func (c *Client) DeleteDraft(uid uint32, folder string) error {
 
 	seqset := new(imap.SeqSet)
 	seqset.AddNum(uid)
+	uidPlus, err := c.client.Support("UIDPLUS")
+	if err != nil {
+		return fmt.Errorf("check UIDPLUS: %w", err)
+	}
+	// EXPUNGE on servers without UIDPLUS would also remove other clients'
+	// pending deletions. Fail before modifying the target if any are present.
+	deleted := imap.NewSearchCriteria()
+	deleted.WithFlags = []string{imap.DeletedFlag}
+	targetWasDeleted := false
+	if !uidPlus {
+		uids, err := c.client.UidSearch(deleted)
+		if err != nil {
+			return fmt.Errorf("check pending draft deletions: %w", err)
+		}
+		for _, other := range uids {
+			if other != uid {
+				return fmt.Errorf("cannot safely expunge draft: another message is already marked deleted")
+			}
+			targetWasDeleted = true
+		}
+	}
 
 	if err := c.client.UidStore(seqset,
 		imap.FormatFlagsOp(imap.AddFlags, true),
@@ -161,8 +222,27 @@ func (c *Client) DeleteDraft(uid uint32, folder string) error {
 		return fmt.Errorf("uid store \\Deleted on uid %d: %w", uid, err)
 	}
 
-	if err := c.client.Expunge(nil); err != nil {
-		return fmt.Errorf("expunge draft uid %d: %w", uid, err)
+	if uidPlus {
+		status, err := c.client.Execute(&commands.Uid{Cmd: &imap.Command{Name: "EXPUNGE", Arguments: []interface{}{seqset}}}, nil)
+		if err != nil {
+			return fmt.Errorf("expunge draft uid %d: %w", uid, err)
+		}
+		if err := status.Err(); err != nil {
+			return fmt.Errorf("expunge draft uid %d: %w", uid, err)
+		}
+	} else {
+		uids, err := c.client.UidSearch(deleted)
+		if err != nil || len(uids) != 1 || uids[0] != uid {
+			if !targetWasDeleted {
+				if undoErr := c.client.UidStore(seqset, imap.FormatFlagsOp(imap.RemoveFlags, true), []interface{}{imap.DeletedFlag}, nil); undoErr != nil {
+					return fmt.Errorf("cannot safely expunge draft; restoring its deletion flag failed: %w", undoErr)
+				}
+			}
+			return fmt.Errorf("cannot safely expunge draft: pending deletions changed")
+		}
+		if err := c.client.Expunge(nil); err != nil {
+			return fmt.Errorf("expunge draft uid %d: %w", uid, err)
+		}
 	}
 
 	logger.Info("DeleteDraft: removed draft uid %d from %s", uid, folder)

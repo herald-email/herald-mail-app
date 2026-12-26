@@ -24,7 +24,8 @@ Settings → AI shows the chat, embedding, and agent destinations before asking 
 
 - [x] AI permission covers private mail, contacts, calendar, attachments/images, prompts, and retained cached history sent by enabled AI features, including local providers.
 - [x] Background permission additionally enables indexing, classification, and contact enrichment. Interactive permission alone cannot authorize background embeddings, including mixed-provider configurations.
-- [x] MCP read access covers all attached clients and the displayed profile, including retained history. Clients may forward data to their own providers. Each action also requires a separate grant and a trusted local `mcp_approval_command` decision.
+- [x] MCP read access covers all attached clients and the displayed profile, including retained history. Clients may forward data to their own providers. Stdio actions and allowed remote mailbox mutations require a separate grant and a trusted local `mcp_approval_command` decision.
+- [x] Remote OAuth access additionally requires the token’s issuer, audience, client, subject and scope to match the private local policy. An explicit `mail:draft` grant authorizes unsent draft creation and plain-text edits, while independent Google write review remains required where applicable. The remote policy cannot authorize sending via the draft scope.
 - [x] Profiles aggregate account data. A partial grant cannot authorize a combined profile. Separate accounts into distinct profiles and caches to isolate them.
 - [x] Changing account identities or recipients invalidates grants. Editing AI settings starts the choices at No; review and explicitly allow the desired permissions before saving.
 - [x] Saving No revokes future calls. Running AI and MCP clients check the saved configuration before subsequent requests; agent follow-up requests are checked too. Already dispatched requests and previously shared data cannot be recalled.

@@ -348,7 +348,7 @@ The daemon now uses an authenticated Unix socket. Start every client with the sa
 
 ## MCP Setup
 
-Herald exposes an MCP server over stdio through `herald mcp`, so AI tools can read and manage email without opening the TUI. The legacy `herald-mcp-server` binary remains available as a compatibility wrapper for older MCP configs.
+Herald exposes an MCP server over stdio through `herald mcp`, so AI tools can read and manage email without opening the TUI. The legacy `herald-mcp-server` binary remains available as a compatibility wrapper for older MCP configs. Optional remote access uses OAuth-protected Streamable HTTP and a Cloudflare Tunnel. See the [remote MCP setup guide](docs/src/content/docs/advanced/mcp.md#remote-access-over-https-and-oauth-21).
 
 Before connecting a client, run `herald settings mcp -config ~/.herald/conf.yaml` or press **Shift+S → MCP access** in Herald. Review the scope and save your decision. This changes only MCP access, even with AI disabled. Clients can access data across all configured accounts and may forward results to their providers. Only grant access to trusted clients. Use the same config for `herald mcp`, which never prompts for consent.
 

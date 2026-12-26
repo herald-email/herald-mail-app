@@ -1,9 +1,9 @@
 ---
 title: MCP Setup
-description: Expose Herald email search and management tools to AI clients over stdio.
+description: Expose Herald email tools to local stdio clients and authenticated remote HTTP clients.
 ---
 
-Herald exposes MCP through the primary `herald mcp` subcommand. It reads the configured SQLite cache and exposes email tools over stdio. The legacy `herald-mcp-server` binary remains available only as a compatibility wrapper for older configs.
+Herald exposes MCP through the primary `herald mcp` subcommand. It reads the configured SQLite cache and exposes email tools over stdio by default, with optional authenticated HTTP for remote assistants. The legacy `herald-mcp-server` binary remains available only as a compatibility wrapper for older configs.
 
 ## Install or Build
 
@@ -134,3 +134,7 @@ Keep the boundaries explicit in reports:
 - `virtual lab`: local IMAP/SMTP with sanitized realistic fixtures
 - `live config`: provider-specific behavior with a real account
 - `daemon`: required for live mutation tools such as send, draft, attachment, sync, and folder changes
+
+## Remote assistants
+
+For an assistant on another machine or a hosted assistant, see the [remote MCP guide](/advanced/mcp/#remote-access-over-https-and-oauth-21) for OAuth client registration, scoped access and Cloudflare Tunnel configuration.
