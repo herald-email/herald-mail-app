@@ -38,7 +38,7 @@ herald
 For source installs or development:
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.16.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.16.1-beta.1
 herald --demo
 
 # Or build from a checkout:
@@ -60,7 +60,7 @@ Nightly builds are available as short-lived GitHub Actions artifacts for testers
 
 ## New in v0.16
 
-[Herald v0.16.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.0-beta.1) adds local attachment inspection and keeps duplicate messages distinct. Read [What's New in v0.16](/whats-new-in-v0-16/) before upgrading an existing profile.
+[Herald v0.16.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.1-beta.1) keeps AI tasks on the selected mailbox copy and improves local attachment inspection. Read [What's New in v0.16](/whats-new-in-v0-16/) before upgrading an existing profile.
 
 ![Chat panel open beside Timeline](/screenshots/chat-panel-open.png)
 

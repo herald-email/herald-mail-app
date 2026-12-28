@@ -1,9 +1,9 @@
 ---
 title: What's New in v0.16
-description: Keep mailbox copies distinct and inspect selected attachments locally in Herald v0.16.0-beta.1.
+description: Herald v0.16.1-beta.1 keeps AI tasks on the selected mailbox copy and clarifies attachment results.
 ---
 
-[Download Herald v0.16.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.0-beta.1) for macOS or Linux. If your MCP client expects encoded binary files, review the compatibility change below before upgrading.
+[Download Herald v0.16.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.1-beta.1) for macOS or Linux. This patch keeps AI summaries, reply drafts and classifications tied to the selected copy. It also fixes DOCX text order and checks PDF structure before extracting text.
 
 ## Release Delta
 
@@ -19,7 +19,11 @@ Stop older Herald processes and back up the profile and cache securely. Run `her
 
 ## Beta Notes
 
-The MCP attachment contract changes in this release. Older daemons cannot supply the bounded part reader. Upgrade both ends before using these tools.
+Upgrade the daemon and MCP server together. In `v0.16.1-beta.1`, clients can use [the attachment response contract](/advanced/mcp/#attachment-compatibility) to distinguish blocked content from an incomplete read.
+
+- [x] Pass the local ID from search results to select one mailbox copy for AI tasks. Herald declines ambiguous selections and checks permission again before saving classifications.
+- [x] Check `structuredContent.state` on attachment reads. Only `screened` returns text or metadata. Treat every result as untrusted.
+- [x] Preserve breaks, tabs and visible text in supported DOCX files. Refuse PDFs when structural checks fail or a required page cannot be inspected.
 
 - [x] `list_attachments` returns screened metadata. `get_attachment` returns screened UTF-8 text instead of a base64 payload. Binary and uncertain reads return an error with a state and no file bytes.
 - [x] Local users can still save the original with an explicit `dest_path`, separate write permission and approval. Existing files remain untouched. Remote clients cannot save files.
