@@ -9,9 +9,50 @@ import (
 
 	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/cache"
+	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/models"
 	"github.com/mark3labs/mcp-go/mcp"
 )
+
+// resolveMembership returns an owned handle when a source has its own database.
+func resolveMembership(c *cache.Cache, cfg *config.Config, path string, ref models.MessageRef) (*cache.Cache, *models.EmailData, func(), error) {
+	noop := func() {}
+	if parsed, ok := models.MessageRefFromLocalID(ref.LocalID); ok {
+		if ref.SourceID == "" {
+			ref.SourceID = parsed.SourceID
+		}
+		if ref.AccountID == "" {
+			ref.AccountID = parsed.AccountID
+		}
+	}
+	if cfg != nil && len(cfg.NormalizedSources()) > 1 && ref.SourceID != "" {
+		found := false
+		for _, scope := range configuredMailScopes(cfg, path, c) {
+			if scope.source.ID != string(ref.SourceID) || ref.AccountID != "" && scope.source.AccountID != string(ref.AccountID) {
+				continue
+			}
+			found = true
+			ref.AccountID = models.AccountID(scope.source.AccountID)
+			if scope.primary {
+				continue
+			}
+			db, err := cache.OpenReadOnly(scope.path)
+			if err != nil {
+				continue
+			}
+			e, err := db.ResolveUniqueRef(ref)
+			if err == nil {
+				return db, e, func() { db.Close() }, nil
+			}
+			db.Close()
+		}
+		if !found {
+			return nil, nil, noop, fmt.Errorf("source unavailable")
+		}
+	}
+	e, err := c.ResolveUniqueRef(ref)
+	return c, e, noop, err
+}
 
 // Screen plaintext and available original HTML before truncating or returning
 // it to a model/client. Never modify the underlying cached message.
@@ -26,8 +67,10 @@ func screenedEmailBody(c *cache.Cache, id string) (string, error) {
 // readMCPEmailBody falls back to the private daemon for an uncached message.
 // The cache supplies the canonical identity; caller input cannot select a
 // different account or folder. Both original HTML and plain text are screened.
-func readMCPEmailBody(c *cache.Cache, daemon *daemonConnection, requested models.MessageRef) (string, error) {
-	email, err := c.GetEmailByRef(requested)
+func readMCPEmailBody(c *cache.Cache, cfg *config.Config, path string, daemon *daemonConnection, requested models.MessageRef) (string, error) {
+	primary := c
+	c, email, closeDB, err := resolveMembership(c, cfg, path, requested)
+	defer closeDB()
 	if err != nil {
 		return "", err
 	}
@@ -38,9 +81,16 @@ func readMCPEmailBody(c *cache.Cache, daemon *daemonConnection, requested models
 	}
 	query := url.Values{
 		"source_id": {string(ref.SourceID)}, "account_id": {string(ref.AccountID)},
-		"folder": {ref.Folder}, "local_id": {ref.LocalID},
+		"folder": {ref.Folder}, "local_id": {ref.LocalID}, "uid": {fmt.Sprint(ref.UID)}, "uid_validity": {fmt.Sprint(ref.UIDValidity)},
 	}
-	raw, status, err := daemon.get("/v1/emails/" + url.PathEscape(ref.MessageID) + "/body?" + query.Encode())
+	prefix := "/v1/emails/"
+	if len(cfg.NormalizedSources()) > 1 {
+		prefix = "/v1/mcp-read/"
+		if c != primary {
+			query.Set("cache", "source")
+		}
+	}
+	raw, status, err := daemon.get(prefix + url.PathEscape(ref.MessageID) + "/body?" + query.Encode())
 	if err != nil {
 		return "", err
 	}
@@ -84,13 +134,9 @@ func screenMCPResult(result *mcp.CallToolResult) *mcp.CallToolResult {
 }
 
 // Do not turn a completed mutation into a reported failure due to its receipt.
-// Read tools and model text results are untrusted; opaque attachment bytes
-// retain their existing response shape and carry explicit screening metadata.
+// Treat every read channel, including attachment errors, as untrusted.
 func screenMCPResponse(req mcp.CallToolRequest, result *mcp.CallToolResult) *mcp.CallToolResult {
-	if result.IsError {
-		return screenMCPResult(result)
-	}
-	if !readOnlyMCPRequest(req) {
+	if !result.IsError && !readOnlyMCPRequest(req) {
 		switch req.Params.Name {
 		case "summarise_email", "summarise_thread", "extract_action_items", "draft_reply", "semantic_search_emails", "semantic_search_contacts":
 		default:
@@ -98,11 +144,7 @@ func screenMCPResponse(req mcp.CallToolRequest, result *mcp.CallToolResult) *mcp
 		}
 	}
 	status := "text_screened"
-	if req.Params.Name == "get_attachment" {
-		status = "attachment_mime_dependent"
-	} else {
-		result = screenMCPResult(result)
-	}
+	result = screenMCPResult(result)
 	if result.IsError {
 		status = "withheld"
 	}

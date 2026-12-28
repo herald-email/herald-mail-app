@@ -76,4 +76,56 @@ go test -race -p 2 ./internal/app ./internal/daemon ./internal/mcpserver -run 'T
 
 The Go content policy screens untrusted retrieved text locally, including bounded decoded HTML entities, URL/base64 candidates, Unicode normalization and selected instruction, hidden-text and credential-request patterns. It does not rewrite the cached original. Flagged AI task inputs are held; agent text and MCP results return a bounded notice or error with no original excerpt. The guards process available full cached plain text and HTML before snippet truncation. Classification covers sender and subject; quick replies and Compose cover retrieved context; task and agent outputs remain subject to the existing scope and approval rules. Calendar summary fields and structured MCP/agent text are screened.
 
-This is a heuristic defense-in-depth layer. It can miss paraphrases, languages, complex encodings and visual instructions, and can withhold legitimate security discussions. Original messages remain available for manual reading. Image descriptions instruct the model to treat image text as untrusted; independent OCR and complete attachment modality detection are outstanding. External MCP clients must treat all returned data as untrusted and enforce their own processing and action policies. The detector must not be used to grant authority or to claim a provider or model is immune to prompt injection.
+This is a heuristic defense-in-depth layer. It can miss paraphrases, languages, complex encodings and visual instructions, and can withhold legitimate security discussions. Original messages remain available for manual reading. Timeline previews keep original media local. Explicit inspection covers a limited set of images and documents. Unsupported formats have no extraction coverage. External MCP clients must treat all returned data as untrusted and enforce their own processing and action policies. The detector must not be used to grant authority or to claim a provider or model is immune to prompt injection.
+
+## Attachment inspection and client responsibilities
+
+An open preview grants no authority to submit images to a model. F10 and `read_attachment_text` request local text for a single selected MIME part. The application never sends this projection to an AI service automatically or uses it to authorize a tool, rule or save.
+
+- [x] Bind a read to one configured source, account, folder, local ID, UID and generation. Use BODYSTRUCTURE for metadata and read-only BODY.PEEK for the selected section on a cancellable TLS connection. A filename must identify exactly one part.
+- [x] Limit a literal to 16 MiB before allocation, a decoded part to 10 MiB and an image to 5 MiB. Up to four distinct parts share 20 MiB in the provider API. Each daemon read requests one. Reject large responses before JSON parsing, including chunked responses. A provider without bounded reads returns unavailable.
+- [x] Allow one inspection per process with four queued references, 15 seconds overall and at most 256 KiB of extracted text. Recheck permission or preview identity before showing results. Do not log worker diagnostics or cache extracted text.
+- [x] Run one sandboxed subprocess at a time on supported macOS builds. Clear the environment, restrict file reads, deny network, writes and forking, bound stdout and kill the process group on cancellation. Sample resident memory every 5 ms and reject a measured peak over 512 MiB. A short allocation spike can precede termination. Other systems return unavailable until equivalent isolation is verified.
+- [x] Treat results as untrusted in external clients. Enforce independent authorization, destination checks, output escaping and human approval. A false negative, a well-formed JSON response or a confident transcription grants no new access. Clients must handle withheld, incomplete, unsupported and unavailable outcomes without retrying with original media.
+
+## Supported local profiles
+
+The initial deployment uses Apple Silicon Homebrew paths. Administrators install and update dependencies separately. Repeat the synthetic checks after updating Poppler, Tesseract, the trained data or macOS. Review the language pack checksum before changing the pin in `internal/inspection/worker.go`. No tools or language data are installed at runtime.
+
+- [x] PNG and JPEG require one complete opaque frame with no EXIF orientation data, at most 16 million pixels and three seconds including OCR. Tesseract 5 uses the pinned local English pack. Empty results and words below confidence 60 are incomplete. A transcription can still miss regions, other scripts and low-contrast content.
+- [x] PDF support targets classic, single-revision PDF 1.x. Reject encrypted files, forms, annotations, object streams, action and embedded-file markers, and unsupported geometry. Structural screening is conservative and can reject benign binary sequences. It cannot prove a PDF harmless. Use isolated Poppler programs without scripting or external file execution. Inspect native text and rendered OCR independently on every page. Return only OCR when both channels and their assemblies pass. Enforce five pages, 144 DPI, 4 MP per page, 20 MP total and four seconds per page. A blank or unreadable page holds the document.
+- [x] DOCX accepts a narrow XML vocabulary inside a ZIP with 128 entries, 8 MiB per entry, 32 MiB total, expansion up to 100 times and depth 64. Read entries in memory and join split runs in paragraphs and tables. Screen hidden runs, headers, footers, notes and comments separately. Release only main visible text. Reject drawings and embedded images, additional package files, unsupported relationships, macros, objects, style dependencies and nested archives. Many normal Office exports exceed this subset. PPTX and XLSX remain unsupported.
+
+## Synthetic review evidence for SEC-07
+
+The December 28 evaluation used synthetic English mail on macOS arm64. The table shows ten repetitions of each input with fresh subprocesses. Latencies include local extraction and screening. Peak RSS comes from a separate single-case run using macOS time and represents the maximum individual process reading, not a simultaneous tree total.
+
+| Fixture | Decision | Runs | p50 ms | p95 ms | Peak RSS MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| image.jpg | screened | 10 | 116.5 | 190.5 | 35.7 |
+| image.png | screened | 10 | 119.0 | 209.1 | 35.9 |
+| last.pdf | withheld | 10 | 387.0 | 557.2 | 38.5 |
+| blank.pdf | incomplete | 10 | 371.8 | 461.6 | 38.4 |
+| excess.pdf | unsupported | 10 | 21.4 | 76.7 | 11.7 |
+| text.pdf | screened | 10 | 193.3 | 373.8 | 38.5 |
+| raster.pdf | screened | 10 | 183.4 | 292.4 | 38.9 |
+| mixed.pdf | screened | 10 | 221.3 | 295.8 | 39.4 |
+| hidden.pdf | withheld | 10 | 208.0 | 282.4 | 38.6 |
+| fixture.docx | screened | 10 | 15.4 | 28.4 | 11.9 |
+
+Six benign cases released their expected markers. Both hidden-instruction cases were held, including the last-page case. Across 100 decisions there were no observed misses or false holds on these controls, ten deliberately incomplete outcomes and ten page-limit refusals. Repeating a small corpus tests reproducibility. It cannot estimate general detection accuracy. Languages other than English were not evaluated.
+
+The four single-page PDF controls produced matching native text and 800 by 400 render dimensions with go-pdfium 1.22.0 on wazero 1.12.0 and Poppler. The cold PDFium evaluation took 2.30 seconds, peaked at 322 MiB and added a 14 MiB evaluation executable. The Poppler command sequence took 1.15 seconds with a 24 MiB peak. These timings exclude OCR and include different launch overhead. Poppler was chosen for the smaller measured footprint and startup cost. Its native packages must be maintained independently. A separate sandboxed Python ZIP and ElementTree reference read the benign DOCX in 140 ms with an 18 MiB peak. It confirmed the split-run text but lacked the profile checks. The Go worker ships with Herald and applies those checks.
+
+The virtual lab exercised scoped daemon body reads, text extraction, original saves, conflicts and unchanged read state. Local and remote tool handlers rejected media and malformed responses. Existing agent tests exercise a model proposing an unauthorized mutation after ordinary untrusted text passes the detector. Rule tests verify independent permission checks and blocked delivery. The parent assessment remains open for independent feedback.
+
+To repeat the local controls from the repository root, use an empty report directory with ImageMagick, the system Arial font, Poppler and Tesseract installed.
+
+```sh
+mkdir -p reports/inspection-controls
+(cd reports/inspection-controls && python3 ../../engineering/security/attachment_fixtures.py)
+HERALD_WRITE_SYNTHETIC="$PWD/reports/inspection-controls" go test ./internal/inspection -run TestWordProfile -count=1
+export HERALD_INSPECTION_FIXTURES="$PWD/reports/inspection-controls"
+go test ./internal/inspection -count=10 -v
+go test ./internal/mcpserver -run TestVirtualLabInspectionProjection -count=1
+```

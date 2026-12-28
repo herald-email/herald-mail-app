@@ -60,3 +60,7 @@ Open [Settings](/features/settings/) with Shift+S or use the terminal with an ex
 ## Previous Release
 
 [What's New in v0.14](/whats-new-in-v0-14/) covers compact layouts, attachment recovery and profile migration.
+
+## Next Release
+
+[What's New in v0.16](/whats-new-in-v0-16/) covers mailbox identity and explicit local attachment inspection.

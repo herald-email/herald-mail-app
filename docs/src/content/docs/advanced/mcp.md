@@ -7,7 +7,7 @@ Herald exposes its MCP server through the primary `herald mcp` subcommand. It sp
 
 ## Authorize a client
 
-[Herald v0.15.2-beta.1](/whats-new-in-v0-15/) separates read access from actions. The v0.10 and v0.13 betas have one combined MCP permission. Leave it disabled if a client needs read-only access and upgrade before granting that access.
+[Herald v0.16.0-beta.1](/whats-new-in-v0-16/) separates read access from actions. The v0.10 and v0.13 betas have one combined MCP permission. Leave it disabled if a client needs read-only access and upgrade before granting that access.
 
 Choose **Settings → MCP access** (or run `herald settings mcp`) and review the complete set of accounts. Read permission lets attached clients see cached data and history. Stdio does not identify individual client applications. Run separate profiles with separate caches when only one account should be visible.
 
@@ -24,7 +24,7 @@ Herald passes a JSON object with `accounts`, `tool` and `arguments` on standard 
 After installing Herald and completing account setup, review access in an interactive terminal. You can run `herald settings mcp` or press **Shift+S → MCP access** in Herald. Only allow clients you trust with data from all configured accounts, then confirm the change.
 
 ```sh
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.15.2-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.16.0-beta.1
 herald settings mcp -config ~/.herald/conf.yaml
 herald mcp -config ~/.herald/conf.yaml
 ```
@@ -109,7 +109,7 @@ Results include the cache scope and observations even for zero matches. Freshnes
 | Folder/sync | `list_folders`, `get_server_info`, `sync_folder`, `sync_all_folders`, `get_sync_status`, `create_folder`, `rename_folder`, `delete_folder` |
 | Message mutation | `mark_read`, `mark_unread`, `delete_email`, `archive_email`, `move_email`, `delete_thread`, `archive_thread`, `bulk_delete`, `archive_sender`, `bulk_move`, `unsubscribe_sender`, `soft_unsubscribe_sender` |
 | Compose/drafts | `send_email`, `save_draft`, `list_drafts`, `get_draft`, `update_draft`, `send_draft`, `reply_to_email`, `forward_email` |
-| Attachments | `list_attachments`, `get_attachment` |
+| Attachments | `list_attachments`, `get_attachment`, `read_attachment_text` |
 
 Read-only cache tools can work without the daemon after the TUI has populated the cache. `dry_run_cleanup_rules` is read-only: it previews selected or enabled cleanup-rule matches without mutating mail or updating rule metadata. Write, sync, send, draft, attachment, unsubscribe, folder mutation, live cleanup execution, and many live classification tools require the daemon.
 
@@ -402,3 +402,12 @@ Choose short access-token lifetimes (five minutes is a reasonable starting point
 - Remove the corresponding local grant and restart remote Herald. Rotating the introspection secret also requires a restart.
 - To revoke Herald's account-sharing consent, open **Settings → MCP access**, turn access off, and save, or use `herald settings mcp`. This revokes both the read and action grants. Subsequent private-data requests are rejected by the existing consent check.
 - Review local stderr logs for remote client IDs, subject IDs, tool names and authorization decisions, and inspect Cloudflare and issuer logs for anomalous traffic. Store these logs privately. Herald's remote audit line does not record access tokens, introspection secrets, tool arguments or message body content.
+
+
+## Attachment compatibility
+
+Version 0.16 requires a matching daemon. The client must treat screened text, metadata and errors as untrusted data and independently authorize every action. See [supported platforms and formats](/whats-new-in-v0-16/#beta-notes).
+
+- [x] Supply the exact local ID with the Message-ID. Use the part ID from the metadata list for repeated filenames. The optional source, account, folder, UID and UIDVALIDITY must agree.
+- [x] Read screened UTF-8 text with `get_attachment`. Binary reads no longer return base64. Only a local, separately approved `dest_path` saves original bytes.
+- [x] Request text explicitly with `read_attachment_text` and mail read permission. Withheld, unsupported, incomplete and unavailable responses contain no extracted text. A successful response grants no additional permissions.

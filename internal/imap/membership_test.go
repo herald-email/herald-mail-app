@@ -3,6 +3,8 @@
 package imap
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
 
 	"github.com/herald-email/herald-mail-app/internal/cache"
@@ -143,7 +145,8 @@ func TestMailboxMembershipRepairsMissingUIDAtEqualCount(t *testing.T) {
 	if err := db.ClearFolder("INBOX"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CacheEmail(&models.EmailData{Folder: "INBOX", UID: 999, MessageID: "stale"}); err != nil {
+	v, _, _ := db.GetFolderSyncState("INBOX")
+	if err := db.CacheEmail(&models.EmailData{Folder: "INBOX", UIDValidity: v, UID: 999, MessageID: "stale"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.ProcessEmailsIncremental("INBOX"); err != nil {
@@ -162,5 +165,83 @@ func TestMailboxMembershipRepairsMissingUIDAtEqualCount(t *testing.T) {
 	}
 	if n, err := db.CountEmailsInFolder("INBOX"); err != nil || n != 1 {
 		t.Fatalf("after reconcile %d %v", n, err)
+	}
+}
+
+func TestGenerationBeforePollAndSync(t *testing.T) {
+	lab := testmail.Start(t)
+	defer lab.Close()
+	a := lab.Account(testmail.DefaultAliceAddress)
+	a.AppendEML("INBOX", []byte("From: sender@example.com\r\nSubject: current\r\nMessage-ID: <same@example.com>\r\n\r\nnew\r\n"))
+	db, err := cache.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := New(a.Config(""), "", db, nil)
+	defer c.Close()
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	e := &models.EmailData{Folder: "INBOX", UID: 1, UIDValidity: 999, MessageID: "<same@example.com>", Subject: "old"}
+	if err := db.CacheEmail(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CacheBodyTextByRef(e.MessageRef(), "stale"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := c.PollForNewEmails("INBOX", e.Date)
+	if err != nil || len(rows) != 1 {
+		t.Errorf("poll skipped reused UID %d %v", len(rows), err)
+	}
+	if err := c.ProcessEmailsIncremental("INBOX"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetEmailByFolderUID("INBOX", 1)
+	if err != nil || got.Subject != "current" || got.UIDValidity == 999 {
+		t.Fatalf("wrong generation %+v %v", got, err)
+	}
+}
+
+func TestStateCommitFailureAndRecovery(t *testing.T) {
+	lab := testmail.Start(t)
+	defer lab.Close()
+	a := lab.Account(testmail.DefaultAliceAddress)
+	a.AppendEML("INBOX", []byte("From: test@example.test\r\nSubject: missing ID\r\n\r\nfixture\r\n"))
+	path := filepath.Join(t.TempDir(), "mail.db")
+	db, err := cache.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	raw, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec("CREATE TRIGGER fail_state BEFORE INSERT ON folder_sync_state WHEN NEW.uidnext>0 BEGIN SELECT RAISE(FAIL,'fixture'); END"); err != nil {
+		t.Fatal(err)
+	}
+	c := New(a.Config(""), "", db, nil)
+	defer c.Close()
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ProcessEmailsIncremental("INBOX"); err == nil {
+		t.Fatal("reported success")
+	}
+	obs, err := db.MailSyncObservation("default-mail", "default", "INBOX")
+	if err != nil || obs.State != "error" {
+		t.Fatal("lost error observation", err, obs)
+	}
+	if _, err := raw.Exec("DROP TRIGGER fail_state"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ProcessEmailsIncremental("INBOX"); err != nil {
+		t.Fatal(err)
+	}
+	obs, err = db.MailSyncObservation("default-mail", "default", "INBOX")
+	if err != nil || obs.State != "synced" {
+		t.Fatal("failed recovery", err, obs)
 	}
 }

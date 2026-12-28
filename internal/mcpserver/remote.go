@@ -54,7 +54,7 @@ var remoteToolScopes = map[string]string{
 	"get_custom_category": "mail:read", "list_rules": "mail:read",
 	"list_cleanup_rules": "mail:read", "dry_run_cleanup_rules": "mail:read",
 	"list_drafts": "mail:read", "get_draft": "mail:read",
-	"list_attachments": "mail:read", "get_attachment": "mail:read",
+	"read_attachment_text": "mail:read", "list_attachments": "mail:read", "get_attachment": "mail:read",
 	"list_contacts": "contacts:read", "search_contacts": "contacts:read",
 	"semantic_search_contacts": "contacts:read",
 	"get_contact":              "contacts:read",
@@ -209,7 +209,7 @@ func remoteServerOptions() []server.ServerOption {
 					if tool.Name == "get_attachment" {
 						tool.InputSchema.Properties = maps.Clone(tool.InputSchema.Properties)
 						delete(tool.InputSchema.Properties, "dest_path")
-						tool.Description = "Retrieve attachment data from an email. Requires the Herald daemon."
+						tool.Description = "Read screened untrusted text by part ID or unique filename. Binary or uncertain content is refused. Remote saves are disabled."
 					}
 					allowed = append(allowed, tool)
 				}

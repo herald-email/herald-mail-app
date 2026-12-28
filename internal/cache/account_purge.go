@@ -62,11 +62,10 @@ func (c *Cache) purgeScope(account models.AccountID, sourceIDs []models.SourceID
 	}
 	// Older builds only cached folder names. Remove names associated
 	// exclusively with the removed mail, preserving common names like INBOX.
-	for _, table := range []string{"folder_list_cache", "folder_sync_state"} {
-		if _, err := tx.Exec("DELETE FROM "+table+` WHERE folder IN (
-			SELECT folder FROM emails GROUP BY folder HAVING MIN(`+scope+`) = 1)`, args...); err != nil {
-			return fmt.Errorf("purge %s: %w", table, err)
-		}
+	// Sync cursors already have owners, including the default account.
+	if _, err := tx.Exec(`DELETE FROM folder_list_cache WHERE folder IN (
+ SELECT folder FROM emails GROUP BY folder HAVING MIN(`+scope+`) = 1)`, args...); err != nil {
+		return fmt.Errorf("purge folder names: %w", err)
 	}
 	for _, table := range []string{"custom_categories", "rule_action_log"} {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE message_id IN (SELECT message_id FROM emails WHERE "+scope+")", args...); err != nil {

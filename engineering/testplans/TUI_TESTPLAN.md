@@ -3310,3 +3310,12 @@ Use a synthetic two-mail-source profile with an INBOX in each, a known empty fol
 ## Remote draft workflow regression
 
 - Open an existing draft in Compose and preserve the existing edit/save behavior. Verify remote editing only accepts a matched standalone plain-text draft and preserves the original on a failed replacement.
+
+## TC-SEC07 — Local attachment inspection and scoped mail
+
+Use synthetic accounts with colliding IDs and a recording model. Confirm that previewing mail and inspecting an attachment are separate operations.
+
+- [x] Open, refresh and switch previews with inline images. Verify local rendering, zero model calls, explicit extraction and an accessible unavailable state.
+- [x] Select a PNG, JPEG, PDF or DOCX part, request text and change accounts before completion. Discard stale output. Show only complete screened text on success and never change flags or save files during inspection.
+- [x] Toggle flags on both copies of one message independently. Reopen after mailbox reset and confirm stale text and tags are gone.
+- [x] Check local and remote MCP with duplicate filenames, revoked consent and an old daemon. Verify screened text, typed binary refusal, and byte-exact approved local saves without overwrite.

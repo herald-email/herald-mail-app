@@ -69,6 +69,7 @@ const (
 	CommandAttachmentsToggle = "mail.attachments_toggle"
 	CommandAttachmentPrev    = "mail.attachment_prev"
 	CommandAttachmentNext    = "mail.attachment_next"
+	CommandAttachmentInspect = "mail.attachment_inspect"
 	CommandAttachmentSave    = "mail.attachment_save"
 	CommandHelpSearch        = "help.search"
 	CommandLogsToggle        = "logs.toggle"
@@ -176,6 +177,7 @@ var commandCatalog = map[string]struct{}{
 	CommandAttachmentsToggle: {},
 	CommandAttachmentPrev:    {},
 	CommandAttachmentNext:    {},
+	CommandAttachmentInspect: {},
 	CommandAttachmentSave:    {},
 	CommandHelpSearch:        {},
 	CommandLogsToggle:        {},
@@ -394,6 +396,7 @@ func builtInKeyboardProfile(profile string) (keyboardBindingMap, keyboardCommand
 	add(keyboardScopeGlobal, keyboardModeNormal, "?", CommandHelpOpen)
 	add(keyboardScopeGlobal, keyboardModeNormal, "f12", CommandHelpOpen)
 	add(keyboardScopeGlobal, keyboardModeNormal, "f8", CommandLayoutToggle)
+	add("timeline", keyboardModeNormal, "f10", CommandAttachmentInspect)
 	add("timeline", keyboardModeNormal, "f9", CommandAttachmentsToggle)
 	add(keyboardScopeGlobal, keyboardModeNormal, "S", CommandAppSettings)
 	prefer(keyboardScopeGlobal, keyboardModeNormal, "alt+r", CommandAppRefresh)
@@ -774,6 +777,8 @@ func canonicalKeyForCommand(scope, command string) string {
 		return "["
 	case CommandAttachmentNext:
 		return "]"
+	case CommandAttachmentInspect:
+		return "f10"
 	case CommandAttachmentSave:
 		return "s"
 	case CommandAccountSwitcher:

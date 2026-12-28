@@ -677,7 +677,26 @@ func (s *Server) handleGetEmailBody(w http.ResponseWriter, r *http.Request) {
 	if email == nil {
 		return
 	}
-	body, err := s.backend.FetchEmailBody(email.Folder, email.UID)
+	ref := email.MessageRef()
+	if ref.MessageID != r.PathValue("id") || constrainUID(r, &ref) != nil || ref != email.MessageRef() {
+		writeError(w, http.StatusNotFound, "invalid message identity")
+		return
+	}
+	var body *models.EmailBody
+	var err error
+	if reader, ok := s.backend.(interface {
+		GetMessage(context.Context, models.MessageRef) (backend.MessageReadResult, error)
+	}); ok {
+		var result backend.MessageReadResult
+		result, err = reader.GetMessage(r.Context(), ref)
+		body = result.Body
+	} else if !s.scopedMutationRequired() {
+		body, err = s.backend.FetchEmailBody(email.Folder, email.UID)
+	}
+	if body == nil || body.MessageID != "" && strings.Trim(body.MessageID, "<>") != strings.Trim(ref.MessageID, "<>") {
+		writeError(w, http.StatusNotFound, "message unavailable")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -802,12 +821,12 @@ func (s *Server) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = "INBOX"
 	}
-	ref, err := s.mutationRefForRequest(r, id, folder)
+	ref, err := s.flagRef(r, id, folder)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if mutator, ok := s.backend.(scopedMutationBackend); ok && s.shouldUseScopedMutation(r) {
+	if mutator, ok := s.backend.(interface{ MarkReadByRef(models.MessageRef) error }); ok && (s.shouldUseScopedMutation(r) || ref.UID != 0) {
 		err = mutator.MarkReadByRef(ref)
 	} else {
 		err = s.backend.MarkRead(id, folder)
@@ -1059,12 +1078,12 @@ func (s *Server) handleMarkUnread(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = "INBOX"
 	}
-	ref, err := s.mutationRefForRequest(r, id, folder)
+	ref, err := s.flagRef(r, id, folder)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if mutator, ok := s.backend.(scopedMutationBackend); ok && s.shouldUseScopedMutation(r) {
+	if mutator, ok := s.backend.(interface{ MarkUnreadByRef(models.MessageRef) error }); ok && (s.shouldUseScopedMutation(r) || ref.UID != 0) {
 		err = mutator.MarkUnreadByRef(ref)
 	} else {
 		err = s.backend.MarkUnread(id, folder)
@@ -1084,12 +1103,12 @@ func (s *Server) handleMarkStarred(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = "INBOX"
 	}
-	ref, err := s.mutationRefForRequest(r, id, folder)
+	ref, err := s.flagRef(r, id, folder)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if mutator, ok := s.backend.(scopedMutationBackend); ok && s.shouldUseScopedMutation(r) {
+	if mutator, ok := s.backend.(interface{ MarkStarredByRef(models.MessageRef) error }); ok && (s.shouldUseScopedMutation(r) || ref.UID != 0) {
 		err = mutator.MarkStarredByRef(ref)
 	} else {
 		err = s.backend.MarkStarred(id, folder)
@@ -1109,12 +1128,12 @@ func (s *Server) handleUnmarkStarred(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = "INBOX"
 	}
-	ref, err := s.mutationRefForRequest(r, id, folder)
+	ref, err := s.flagRef(r, id, folder)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if mutator, ok := s.backend.(scopedMutationBackend); ok && s.shouldUseScopedMutation(r) {
+	if mutator, ok := s.backend.(interface{ UnmarkStarredByRef(models.MessageRef) error }); ok && (s.shouldUseScopedMutation(r) || ref.UID != 0) {
 		err = mutator.UnmarkStarredByRef(ref)
 	} else {
 		err = s.backend.UnmarkStarred(id, folder)
@@ -2014,4 +2033,72 @@ func (s *Server) handleUpdateRawDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"supported": true, "uid": uid, "folder": folder})
+}
+
+func constrainUID(r *http.Request, ref *models.MessageRef) error {
+	for key, dest := range map[string]*uint32{"uid": &ref.UID, "uid_validity": &ref.UIDValidity} {
+		if v := r.URL.Query().Get(key); v != "" {
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil || (*dest != 0 && n != 0 && *dest != uint32(n)) {
+				return fmt.Errorf("invalid %s", key)
+			}
+			if n != 0 {
+				*dest = uint32(n)
+			}
+		}
+	}
+	return nil
+}
+func (s *Server) flagRef(r *http.Request, id, folder string) (models.MessageRef, error) {
+	checked, err := s.mutationRefForRequest(r, id, folder)
+	if err != nil {
+		return checked, err
+	}
+	scope := readScopeFromRequest(r)
+	if scope.localID != "" && scope.localID != checked.LocalID || scope.sourceID != "" && scope.sourceID != checked.SourceID || scope.accountID != "" && scope.accountID != checked.AccountID || checked.Folder != folder || checked.MessageID != id {
+		return checked, fmt.Errorf("inconsistent message identity")
+	}
+	if scope.localID == "" {
+		checked = models.MessageRef{SourceID: scope.sourceID, AccountID: scope.accountID, MessageID: id, Folder: folder}
+	}
+	err = constrainUID(r, &checked)
+	return checked, err
+}
+
+// handleParts is a private, versioned transport. Legacy full-body endpoints
+// cannot provide these bounds and are never a fallback for an inspection.
+func (s *Server) handleParts(w http.ResponseWriter, r *http.Request) {
+	reader, ok := s.backend.(models.PartReader)
+	if !ok || readScopeFromRequest(r).localID == "" {
+		writeError(w, 400, "part unavailable")
+		return
+	}
+	e := s.emailForRead(w, r)
+	if e == nil {
+		return
+	}
+	ref := e.MessageRef()
+	if ref.MessageID != r.PathValue("id") || constrainUID(r, &ref) != nil || ref != e.MessageRef() {
+		writeError(w, 404, "part unavailable")
+		return
+	}
+	q := r.URL.Query()
+	var selectors []models.PartSelector
+	if q.Get("mode") == "read" {
+		selectors = []models.PartSelector{{ID: q.Get("part_id"), Filename: q.Get("filename")}}
+	} else if q.Get("mode") != "list" {
+		writeError(w, 400, "invalid operation")
+		return
+	}
+	parts, err := reader.ReadParts(r.Context(), ref, selectors)
+	if err != nil || !s.visibleEmail(e) || r.Context().Err() != nil {
+		writeError(w, 422, "part unavailable")
+		return
+	}
+	if len(selectors) == 0 {
+		for i := range parts {
+			parts[i].Data = nil
+		}
+	}
+	writeJSON(w, 200, models.PartResponse{Ref: ref, Parts: parts})
 }

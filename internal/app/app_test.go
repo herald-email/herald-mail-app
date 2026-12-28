@@ -17,6 +17,7 @@ import (
 	"github.com/herald-email/herald-mail-app/internal/aicheck"
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/config"
+	"github.com/herald-email/herald-mail-app/internal/inspection"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
@@ -1170,5 +1171,55 @@ func TestHandleKeyMsg_QuitWorksFromTimelineSearchInput(t *testing.T) {
 	case <-done:
 	case <-time.After(100 * time.Millisecond):
 		t.Fatal("expected global quit to work from timeline search input")
+	}
+}
+
+type previewVisionProbe struct {
+	stubClassifier
+	calls int
+}
+
+func (p *previewVisionProbe) HasVisionModel() bool { return true }
+func (p *previewVisionProbe) DescribeImage(context.Context, []byte, string) (string, error) {
+	p.calls++
+	return "", nil
+}
+func TestNoAutomaticPreviewVision(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "test")
+	p := &previewVisionProbe{}
+	m := makeReclassifyModel(p)
+	m.timeline.selectedEmail = &models.EmailData{MessageID: "probe", IsRead: true}
+	body := &models.EmailBody{InlineImages: []models.InlineImage{{ContentID: "image", Data: []byte("fixture"), MIMEType: "image/png"}}}
+	for range 2 {
+		_, cmd, _ := m.handleTimelineMsg(EmailBodyMsg{MessageID: "probe", Body: body})
+		if cmd != nil {
+			cmd()
+		}
+		if p.calls != 0 || m.timeline.body != body {
+			t.Fatal("preview transferred original media or lost local image")
+		}
+	}
+}
+
+func TestInspectAttachmentProfilesAndAccountChange(t *testing.T) {
+	for _, profile := range []string{keyboardProfileDefault, keyboardProfileVim, keyboardProfileEmacs, keyboardProfileCustom} {
+		cfg := &config.Config{}
+		cfg.Keyboard.Profile = profile
+		if cmd, ok := NewKeyboardResolver(cfg).Resolve("timeline", keyboardModeNormal, "f10"); !ok || cmd != CommandAttachmentInspect {
+			t.Fatalf("profile %s resolved %s", profile, cmd)
+		}
+	}
+	m := makeReclassifyModel(&stubClassifier{})
+	m.activeTab = tabTimeline
+	m.timeline.selectedEmail = &models.EmailData{MessageID: "fixture"}
+	m.timeline.body = &models.EmailBody{TextPlain: "original"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	x := &attachmentInspection{cancel: cancel, body: m.timeline.body, ref: m.timeline.selectedEmail.MessageRef()}
+	m.inspection = x
+	m.activeSourceID = "other"
+	m.Update(inspectionDone{request: x, result: inspection.Result{State: inspection.Screened, Text: "stale"}})
+	if ctx.Err() == nil || m.inspection != nil || x.text != "" || m.timeline.body.TextPlain != "original" {
+		t.Fatal("stale inspection published")
 	}
 }

@@ -249,7 +249,7 @@ func TestScopedMailVirtualLab(t *testing.T) {
 	for i, address := range []string{testmail.DefaultAliceAddress, testmail.DefaultBobAddress} {
 		account := lab.Account(address)
 		id := []string{"alpha", "beta"}[i]
-		account.AppendEML("INBOX", rawVirtualLabTextMessage(id+"@sender.test", address, "Virtual fixture "+id, "<"+id+"@scope.test>", "Synthetic body"))
+		account.AppendEML("INBOX", rawVirtualLabTextMessage(id+"@sender.test", address, "Virtual fixture "+id, "<shared@scope.test>", "Synthetic body "+id))
 		child := account.Config("")
 		cfg.Sources = append(cfg.Sources, config.SourceConfig{ID: id + "-mail", AccountID: id, Kind: "mail", Provider: "protonmail", Credentials: child.Credentials, IMAP: child.Server, SMTP: child.SMTP})
 	}
@@ -347,6 +347,18 @@ func TestScopedMailVirtualLab(t *testing.T) {
 	for _, source := range result.Sources {
 		if len(source.Folders) != 1 || source.Folders[0].LastSuccess == nil || source.Folders[0].CachedCount != 1 {
 			t.Fatalf("missing real sync observation: %+v", source)
+		}
+	}
+	for _, e := range timeline {
+		if e.SourceID != "beta-mail" {
+			continue
+		}
+		bodyReq := mcp.CallToolRequest{}
+		bodyReq.Params.Name = "get_email_body"
+		bodyReq.Params.Arguments = map[string]any{"message_id": e.MessageID, "local_id": e.LocalID}
+		body, err := c.CallTool(ctx, bodyReq)
+		if err != nil || body.IsError || !strings.Contains(body.Content[0].(mcp.TextContent).Text, "Synthetic body beta") || strings.Contains(body.Content[0].(mcp.TextContent).Text, "body alpha") {
+			t.Fatalf("second source body: %+v %v", body, err)
 		}
 	}
 	// Sync a new arrival via the daemon's primary cache while the TUI source
@@ -481,4 +493,64 @@ func TestScopedMailMissingCacheDoesNotCreateDatabase(t *testing.T) {
 		t.Fatalf("never-synced source offline state: %s", response)
 	}
 
+}
+
+func TestSourceBodyIdentity(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Cache.DatabasePath = filepath.Join(t.TempDir(), "cache.db")
+	cfg.Sources = []config.SourceConfig{{ID: "alpha-mail", AccountID: "alpha", Kind: "mail", Provider: "imap"}, {ID: "beta-mail", AccountID: "beta", Kind: "mail", Provider: "imap"}}
+	cfg.GrantSharing(false, false, true)
+	primary := newScopedMutationTestMCP(t)
+	db, err := cache.New(backend.SourceCachePath(cfg.Cache.DatabasePath, "", "beta-mail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e := &models.EmailData{MessageID: "same", Folder: "INBOX", UID: 11, UIDValidity: 99, SourceID: "alpha-mail", AccountID: "alpha"}
+	if err := primary.CacheEmail(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := primary.CacheBodyTextByRef(e.MessageRef(), "ALPHA"); err != nil {
+		t.Fatal(err)
+	}
+	e.SourceID = "beta-mail"
+	e.AccountID = "beta"
+	e.LocalID = ""
+	if err := db.CacheEmail(e); err != nil {
+		t.Fatal(err)
+	}
+	ref := e.MessageRef()
+	calls := 0
+	d := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/status" {
+			return
+		}
+		calls++
+		q := r.URL.Query()
+		if q.Get("source_id") != "beta-mail" || q.Get("local_id") != ref.LocalID || q.Get("uid") != "11" || q.Get("uid_validity") != "99" {
+			t.Error("lost membership")
+		}
+		json.NewEncoder(w).Encode(models.EmailBody{MessageID: "same", TextPlain: "BETALIVE"})
+	}))
+	s := newMCPServerWithProfile(primary, nil, cfg, d, nil, "")
+	args := map[string]any{"message_id": "same", "local_id": ref.LocalID}
+	check := func(i int, want string) {
+		result := callVirtualLabTool(t, s, i, "get_email_body", args)
+		if strings.Contains(result, "ALPHA") || !strings.Contains(result, want) || (want == "" && strings.Contains(result, "BETA")) {
+			t.Errorf("case %d: %s", i, result)
+		}
+	}
+	check(1, "BETALIVE")
+	if err := db.CacheBodyTextByRef(ref, "BETACACHED"); err != nil {
+		t.Fatal(err)
+	}
+	check(2, "BETACACHED")
+	args["uid_validity"] = 98
+	check(3, "")
+	delete(args, "uid_validity")
+	cfg.Cache.DatabasePath = filepath.Join(t.TempDir(), "missing.db")
+	check(4, "")
+	if calls != 1 {
+		t.Errorf("daemon calls %d", calls)
+	}
 }

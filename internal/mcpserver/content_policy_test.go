@@ -83,3 +83,22 @@ func TestMCPLiveBodyReadUsesScopedDaemonAndScreensHTML(t *testing.T) {
 		t.Fatalf("live HTML was not screened: %s", result)
 	}
 }
+
+func TestLegacyDaemonAttachmentRefusal(t *testing.T) {
+	c := newScopedMutationTestMCP(t)
+	if err := c.CacheEmail(&models.EmailData{MessageID: "legacy", Folder: "INBOX", UID: 1, UIDValidity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	payload := ""
+	d := testDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(payload)) }))
+	s := newConsentedTestMCPWithDaemon(c, nil, d)
+	for i, data := range []string{`{"mimeType":"image/png","data":"U0VDUkVU"}`, `{"mimeType":"text/plain","data":"AAECAw=="}`, "SECRET"} {
+		payload = data
+		for _, tool := range []string{"get_attachment", "list_attachments"} {
+			got := callVirtualLabTool(t, s, i+1, tool, map[string]any{"message_id": "legacy", "filename": "image.png"})
+			if strings.Contains(got, "SECRET") || strings.Contains(got, "U0VDUkVU") || strings.Contains(got, "AAECAw==") || !strings.Contains(got, "isError") {
+				t.Errorf("unsafe %s response %s", tool, got)
+			}
+		}
+	}
+}

@@ -1161,3 +1161,9 @@ Compose and Memories should use only the content that the user has selected. The
 
 - [x] Embed local Markdown images using the current message's selected attachment bytes, independent of subsequent file changes.
 - [x] Keep imported notes, approved vault updates and memory records inside their configured directories.
+
+## Local attachment inspection
+
+Reading mail must keep private media local. Users need an explicit way to inspect text without granting additional permissions.
+
+- [x] Request screened text from one selected image, PDF or DOCX part in Timeline or MCP and see a clear status when complete inspection is unavailable.

@@ -23,16 +23,19 @@ import (
 // in the given folder. It returns parsed plain text and any inline images.
 // On connection errors (broken pipe, EOF), it reconnects once and retries.
 func (c *Client) FetchEmailBody(uid uint32, folder string) (*models.EmailBody, error) {
+	return c.FetchMembershipBody(models.MessageRef{Folder: folder, UID: uid})
+}
+func (c *Client) FetchMembershipBody(ref models.MessageRef) (*models.EmailBody, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	body, err := c.fetchEmailBodyLocked(uid, folder)
+	body, err := c.fetchEmailBodyLocked(ref.UID, ref.Folder, ref.UIDValidity)
 	if err != nil && isConnectionError(err) {
 		logger.Info("FetchEmailBody: connection error, reconnecting: %v", err)
 		if reconErr := c.Reconnect(); reconErr != nil {
 			return nil, fmt.Errorf("reconnect failed: %w (original: %v)", reconErr, err)
 		}
-		body, err = c.fetchEmailBodyLocked(uid, folder)
+		body, err = c.fetchEmailBodyLocked(ref.UID, ref.Folder, ref.UIDValidity)
 	}
 	return body, err
 }
@@ -102,7 +105,7 @@ func (c *Client) fetchEmailPreviewBodyLocked(uid uint32, folder string) (*models
 	}
 	if msg.BodyStructure == nil {
 		logger.Warn("FetchEmailPreviewBody: no BODYSTRUCTURE for uid %d in %s, falling back to full body", uid, folder)
-		return c.fetchEmailBodyLocked(uid, folder)
+		return c.fetchEmailBodyLocked(uid, folder, 0)
 	}
 
 	result := &models.EmailBody{}
@@ -217,16 +220,20 @@ func (c *Client) fetchEmailPreviewBodyLocked(uid uint32, folder string) (*models
 }
 
 // fetchEmailBodyLocked performs the actual IMAP fetch. Must be called with c.mu held.
-func (c *Client) fetchEmailBodyLocked(uid uint32, folder string) (*models.EmailBody, error) {
+func (c *Client) fetchEmailBodyLocked(uid uint32, folder string, validity uint32) (*models.EmailBody, error) {
 	if c.client == nil {
 		return nil, fmt.Errorf("not connected")
 	}
 
 	// Select folder read-only; subsequent write ops will re-select read-write.
-	if _, err := retryAfterReconnect(func() (*imap.MailboxStatus, error) {
+	box, selectErr := retryAfterReconnect(func() (*imap.MailboxStatus, error) {
 		return c.client.Select(folder, true)
-	}, c.Reconnect); err != nil {
-		return nil, fmt.Errorf("select folder %s: %w", folder, err)
+	}, c.Reconnect)
+	if selectErr != nil {
+		return nil, selectErr
+	}
+	if validity != 0 && box.UidValidity != validity {
+		return nil, fmt.Errorf("stale mailbox generation")
 	}
 
 	seqset := new(imap.SeqSet)

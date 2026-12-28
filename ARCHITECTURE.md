@@ -725,3 +725,10 @@ Compose selects files before the message reaches a mail provider. Memories uses 
 ## Google recipient review and untrusted AI input
 
 Google-source profiles require both sharing consent and a current deployment review decision at the request boundary; the decision file is independent of ordinary settings saves. AI and MCP content handling uses a shared local screening policy before model or client exposure, alongside existing independent tool and action guards.
+
+## Attachment inspection
+
+The caller supplies a scoped message reference and a part identifier. The provider resolves the current membership before any content read, and the local inspection boundary releases text only after screening all required channels.
+
+- [x] Keep metadata separate from bounded part fetches, reject stale identities, and separate authorized file saves from text inspection.
+- [x] Limit isolated local processing by time, memory and output size. Return a status without content for incomplete decisions.

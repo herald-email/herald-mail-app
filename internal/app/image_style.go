@@ -63,6 +63,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousStatus, previousContext := m.statusMessage, m.transientStatusContext()
 	m.expireTransientStatus(time.Now())
 	model, cmd := m.update(msg)
+	if m.inspection != nil && !m.inspection.current(m) {
+		m.cancelInspection()
+	}
 	m.observeTransientStatus(previousStatus, previousContext, time.Now())
 	return model, tea.Batch(cmd, m.prepareStyledImages())
 }

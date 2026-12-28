@@ -522,6 +522,7 @@ type AppleContactsImportedMsg struct{ Count int }
 
 // StarResultMsg is returned after a star/unstar operation completes.
 type StarResultMsg struct {
+	Ref       models.MessageRef
 	MessageID string
 	Starred   bool
 	Err       error
@@ -728,6 +729,7 @@ func sanitizedCalendarValidationHostAndPath(rawURL string) (string, bool) {
 
 // Model represents the main application state
 type Model struct {
+	inspection   *attachmentInspection
 	backend      backend.Backend
 	progressCh   <-chan models.ProgressInfo
 	syncEventsCh <-chan models.FolderSyncEvent

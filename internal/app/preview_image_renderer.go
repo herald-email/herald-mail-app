@@ -317,7 +317,7 @@ func previewImagePlaceholderText(req previewImageRenderRequest) string {
 	if mime == "" {
 		mime = "image"
 	}
-	return fmt.Sprintf("[image: %s  %d KB]", mime, len(req.Image.Data)/1024)
+	return fmt.Sprintf("[image: %s  %d KB] Text unavailable without local inspection.", mime, len(req.Image.Data)/1024)
 }
 
 func oneLinePreviewImageFallback(text string, innerW int) previewImageRenderResult {

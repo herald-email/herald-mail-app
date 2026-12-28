@@ -1,7 +1,10 @@
 package imap
 
 import (
+	"fmt"
+
 	"github.com/emersion/go-imap"
+	"github.com/herald-email/herald-mail-app/internal/models"
 )
 
 // MarkRead sets the \Seen flag on a message by UID in the given folder.
@@ -78,4 +81,41 @@ func (c *Client) UnmarkStarred(uid uint32, folder string) error {
 		[]interface{}{imap.FlaggedFlag},
 		nil,
 	)
+}
+
+// SetMembershipFlag keeps SELECT, validation and UID STORE on one connection.
+func (c *Client) SetMembershipFlag(ref models.MessageRef, star, add bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	src, acct := c.sourceScope()
+	if c.client == nil || ref.SourceID != src || ref.AccountID != acct || ref.UID == 0 || ref.UIDValidity == 0 {
+		return fmt.Errorf("unavailable message identity")
+	}
+	box, err := c.client.Select(ref.Folder, false)
+	if err != nil {
+		return err
+	}
+	if box.UidValidity != ref.UIDValidity {
+		return fmt.Errorf("stale mailbox generation")
+	}
+	set := new(imap.SeqSet)
+	set.AddNum(ref.UID)
+	criteria := imap.NewSearchCriteria()
+	criteria.Uid = set
+	uids, err := c.client.UidSearch(criteria)
+	if err != nil {
+		return err
+	}
+	if len(uids) != 1 || uids[0] != ref.UID {
+		return fmt.Errorf("missing message UID")
+	}
+	flag := imap.SeenFlag
+	if star {
+		flag = imap.FlaggedFlag
+	}
+	var op imap.FlagsOp = imap.RemoveFlags
+	if add {
+		op = imap.AddFlags
+	}
+	return c.client.UidStore(set, imap.FormatFlagsOp(op, true), []interface{}{flag}, nil)
 }

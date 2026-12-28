@@ -643,7 +643,11 @@ func (c *Client) ProcessEmailsIncremental(folder string) (syncErr error) {
 		Message: fmt.Sprintf("Checking sync state in %s (%d messages on server)...", folder, mbox.Messages),
 	})
 
-	storedValidity, storedNext, err := c.cache.GetFolderSyncState(folder)
+	storedNext, err := c.cache.EnsureGeneration(folder, mbox.UidValidity)
+	storedValidity := mbox.UidValidity
+	if storedNext == 0 {
+		storedValidity = 0
+	}
 	if err != nil {
 		return fmt.Errorf("get folder sync state: %w", err)
 	}
@@ -704,15 +708,8 @@ func (c *Client) ProcessEmailsIncremental(folder string) (syncErr error) {
 			Total:   totalMessages,
 			Message: fmt.Sprintf("Refreshing %s from the server...", folder),
 		})
-		cacheCleared := false
-		if storedValidity != 0 && storedValidity != mbox.UidValidity {
-			if err := c.cache.ClearFolder(folder); err != nil {
-				return fmt.Errorf("clear folder on uidvalidity change: %w", err)
-			}
-			cacheCleared = true
-		}
 		if totalMessages > 0 {
-			if cacheCleared || cachedCount == 0 {
+			if cachedCount == 0 {
 				if err := c.fetchAndCacheRangeNewestFirst(folder, 1, mbox.Messages, totalMessages, mbox.UidValidity); err != nil {
 					return err
 				}
@@ -742,7 +739,7 @@ func (c *Client) ProcessEmailsIncremental(folder string) (syncErr error) {
 	}
 
 	if err := c.cache.SetFolderSyncState(folder, mbox.UidValidity, mbox.UidNext); err != nil {
-		logger.Warn("ProcessEmailsIncremental: failed to persist sync state: %v", err)
+		return fmt.Errorf("persist sync state: %w", err)
 	} else {
 		logger.Debug("ProcessEmailsIncremental: persisted sync state folder=%s uidvalidity=%d uidnext=%d", folder, mbox.UidValidity, mbox.UidNext)
 	}
@@ -756,7 +753,7 @@ func (c *Client) ProcessEmailsIncremental(folder string) (syncErr error) {
 	}
 	logger.Info("IMAP sync folder=%s before=%d persisted=%d uid_matches=%d server=%d state=%s", folder, cachedCount, persisted, matched, totalMessages, state)
 	if err := c.cache.RecordMailSync(string(sourceID), string(accountID), folder, state, &totalMessages); err != nil {
-		logger.Warn("Failed to record mail sync observation: %v", err)
+		return fmt.Errorf("record mail sync observation: %w", err)
 	}
 	return nil
 }
@@ -1018,7 +1015,11 @@ func (c *Client) StartBackgroundReconcile(folder string, validIDsCh chan<- map[s
 			close(validIDsCh)
 			return
 		}
-		if _, err := c.client.Select(folder, true); err != nil {
+		mbox, err := c.client.Select(folder, true)
+		if err == nil {
+			_, err = c.cache.EnsureGeneration(folder, mbox.UidValidity)
+		}
+		if err != nil {
 			c.mu.Unlock()
 			logger.Warn("StartBackgroundReconcile: select %s: %v", folder, err)
 			close(validIDsCh)
@@ -1069,7 +1070,7 @@ func (c *Client) StartBackgroundReconcile(folder string, validIDsCh chan<- map[s
 			if end > len(staleUIDs) {
 				end = len(staleUIDs)
 			}
-			if err := c.cache.DeleteEmailsByUIDs(folder, staleUIDs[i:end]); err != nil {
+			if err := c.cache.DeleteReconciled(folder, mbox.UidValidity, staleUIDs[i:end], nil); err != nil {
 				logger.Warn("StartBackgroundReconcile: delete batch: %v", err)
 			}
 			logger.Debug("StartBackgroundReconcile: deleted stale uid batch folder=%s size=%d remaining=%d", folder, end-i, len(staleUIDs)-end)
@@ -1080,7 +1081,7 @@ func (c *Client) StartBackgroundReconcile(folder string, validIDsCh chan<- map[s
 			if end > len(staleMessageIDs) {
 				end = len(staleMessageIDs)
 			}
-			if err := c.cache.DeleteEmailsByMessageIDs(folder, staleMessageIDs[i:end]); err != nil {
+			if err := c.cache.DeleteReconciled(folder, mbox.UidValidity, nil, staleMessageIDs[i:end]); err != nil {
 				logger.Warn("StartBackgroundReconcile: delete legacy batch: %v", err)
 			}
 			logger.Debug("StartBackgroundReconcile: deleted legacy batch folder=%s size=%d remaining=%d", folder, end-i, len(staleMessageIDs)-end)
@@ -1500,6 +1501,11 @@ func (c *Client) PollForNewEmails(folder string, sinceDate time.Time) ([]*models
 		return nil, fmt.Errorf("failed to select folder: %w", err)
 	}
 
+	if c.cache != nil {
+		if _, err = c.cache.EnsureGeneration(folder, mbox.UidValidity); err != nil {
+			return nil, err
+		}
+	}
 	criteria := imap.NewSearchCriteria()
 	// IMAP SINCE compares dates without a time or zone. Overlap the prior
 	// calendar day and use cached UIDs to avoid announcing the overlap again.
@@ -1515,23 +1521,17 @@ func (c *Client) PollForNewEmails(folder string, sinceDate time.Time) ([]*models
 	}
 
 	if c.cache != nil {
-		validity, _, err := c.cache.GetFolderSyncState(folder)
+		cached, err := c.cache.GetCachedUIDs(folder)
 		if err != nil {
 			return nil, err
 		}
-		if validity == 0 || validity == mbox.UidValidity {
-			cached, err := c.cache.GetCachedUIDs(folder)
-			if err != nil {
-				return nil, err
+		pending := uids[:0]
+		for _, uid := range uids {
+			if !cached[uid] {
+				pending = append(pending, uid)
 			}
-			pending := uids[:0]
-			for _, uid := range uids {
-				if !cached[uid] {
-					pending = append(pending, uid)
-				}
-			}
-			uids = pending
 		}
+		uids = pending
 	}
 	if len(uids) == 0 {
 		return nil, nil

@@ -190,15 +190,11 @@ func (c *Cache) initDB() error {
 			c.dropFTSTriggers()
 			for _, trigSQL := range triggers {
 				if _, err := c.db.Exec(trigSQL); err != nil {
-					logger.Debug("FTS trigger creation: %v", err)
+					return fmt.Errorf("FTS trigger creation: %w", err)
 				}
 			}
 		}
-		if ftsNeedsRebuild {
-			if _, err := c.db.Exec(`INSERT INTO emails_fts(emails_fts) VALUES('rebuild')`); err != nil {
-				logger.Debug("FTS rebuild after source-scope migration failed: %v", err)
-			}
-		}
+
 	}
 
 	// Embeddings table for semantic search
@@ -509,6 +505,22 @@ func (c *Cache) initDB() error {
 	if err := c.migrateMemberships(); err != nil {
 		return err
 	}
+	if ftsAvailable {
+		if err := c.verifyFTS(ftsNeedsRebuild); err != nil {
+			return err
+		}
+	}
+	// Only repair a canonical/copy pair that provably represents the
+	// same IMAP membership. Arbitrary provider IDs and UID zero are untouched.
+	if _, err = c.db.Exec(`DELETE FROM emails WHERE local_id IN (
+ SELECT ordinary.local_id FROM emails copy JOIN emails ordinary
+ ON ordinary.local_id='mail:'||copy.source_id||':'||copy.account_id||':'||copy.folder||':'||copy.message_id
+ AND ordinary.source_id=copy.source_id AND ordinary.account_id=copy.account_id AND ordinary.folder=copy.folder
+ AND ordinary.message_id=copy.message_id AND ordinary.uid=copy.uid AND ordinary.uid_validity=copy.uid_validity
+ WHERE copy.local_id GLOB 'imap-copy:*' AND copy.uid>0 AND copy.uid_validity>0
+ AND copy.local_id='imap-copy:'||copy.uid_validity||':'||copy.uid||':'||ordinary.local_id)`); err != nil {
+		return fmt.Errorf("repair replayed IMAP membership: %w", err)
+	}
 	_, err = c.db.Exec(`CREATE INDEX IF NOT EXISTS idx_emails_message_id ON emails(message_id);
  CREATE INDEX IF NOT EXISTS idx_emails_mailbox_uid ON emails(folder,uid,source_id,account_id);
  CREATE UNIQUE INDEX IF NOT EXISTS idx_legacy_chunks ON email_embedding_chunks(source_id,account_id,message_id,chunk_index) WHERE local_id IS NULL`)
@@ -737,9 +749,19 @@ func (c *Cache) GetFolderSyncState(folder string) (uidValidity, uidNext uint32, 
 
 // SetFolderSyncState persists UIDVALIDITY and UIDNEXT for a folder.
 func (c *Cache) SetFolderSyncState(folder string, uidValidity, uidNext uint32) error {
+	source, account := c.source, c.account
+	// Legacy callers without a scoped view can infer a single owner when
+	// writing a cursor. Never infer ownership later from the remaining rows.
+	if source == "" {
+		err := c.db.QueryRow(`SELECT min(source_id),min(account_id) FROM
+ (SELECT DISTINCT source_id,account_id FROM emails WHERE folder=? LIMIT 2) HAVING count(*)=1`, folder).Scan(&source, &account)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+	}
 	_, err := c.db.Exec(
 		`INSERT OR REPLACE INTO folder_sync_state (source_id, account_id,folder, uidvalidity, uidnext, updated_at) VALUES (?, ?, ?, ?,?,?)`,
-		models.NormalizeSourceID(c.source, models.DefaultMailSourceID), models.NormalizeAccountID(c.account), folder, uidValidity, uidNext, time.Now().Format(time.RFC3339),
+		models.NormalizeSourceID(source, models.DefaultMailSourceID), models.NormalizeAccountID(account), folder, uidValidity, uidNext, time.Now().Format(time.RFC3339),
 	)
 	return err
 }
@@ -788,10 +810,7 @@ func (c *Cache) GetCachedUIDsAndMessageIDs(folder string) ([]struct {
 // ClearFolder removes all cached emails for a folder.
 // Called when UIDVALIDITY changes and the cache must be rebuilt from scratch.
 func (c *Cache) ClearFolder(folder string) error {
-	const base = `DELETE FROM emails WHERE folder = ?`
-	query, args := c.mailbox(folder, base, base+accountFilter)
-	_, err := c.db.Exec(query, args...)
-	return err
+	return c.clearGeneration(folder, 0)
 }
 
 // DeleteEmailsByUIDs removes cache rows whose UID is in the given slice for a folder.
@@ -858,13 +877,23 @@ func (c *Cache) SetClassificationByRef(ref models.MessageRef, category string) e
 	return err
 }
 
-// GetClassifications returns a map of message_id → category for a folder
 func (c *Cache) GetClassifications(folder string) (map[string]string, error) {
+	return c.classifications(folder, true)
+}
+
+// MembershipClassifications returns one category per local ID without RFC aliases.
+func (c *Cache) MembershipClassifications(folder string) (map[string]string, error) {
+	return c.classifications(folder, false)
+}
+
+func (c *Cache) classifications(folder string, aliases bool) (map[string]string, error) {
 	rows, err := c.db.Query(`
-		SELECT ec.message_id, COALESCE(ec.local_id, ''), ec.category
+		SELECT e.message_id, e.local_id, ec.category, (SELECT count(*) FROM emails copies WHERE copies.message_id=e.message_id AND copies.folder=e.folder)
 		FROM email_classifications ec
 		JOIN emails e ON ec.source_id=e.source_id AND ec.account_id=e.account_id AND ec.message_id=e.message_id
-		 AND (ec.local_id=e.local_id OR ec.local_id IS NULL OR ec.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+		 AND (ec.local_id=e.local_id OR ((ec.local_id IS NULL OR ec.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+ AND NOT EXISTS (SELECT 1 FROM emails other WHERE other.message_id=e.message_id AND other.source_id=e.source_id AND other.account_id=e.account_id AND other.rowid<>e.rowid)
+ AND NOT EXISTS (SELECT 1 FROM email_classifications exact WHERE exact.local_id=e.local_id)))
 		WHERE e.folder = ?`, folder)
 	if err != nil {
 		return nil, err
@@ -874,10 +903,13 @@ func (c *Cache) GetClassifications(folder string) (map[string]string, error) {
 	result := make(map[string]string)
 	for rows.Next() {
 		var id, localID, cat string
-		if err := rows.Scan(&id, &localID, &cat); err != nil {
+		var n int
+		if err := rows.Scan(&id, &localID, &cat, &n); err != nil {
 			return nil, err
 		}
-		result[id] = cat
+		if aliases && n == 1 {
+			result[id] = cat
+		}
 		if strings.TrimSpace(localID) != "" {
 			result[localID] = cat
 		}
@@ -891,7 +923,9 @@ func (c *Cache) GetUnclassifiedIDs(folder string) ([]string, error) {
 		SELECT e.message_id
 		FROM emails e
 		LEFT JOIN email_classifications ec ON ec.source_id=e.source_id AND ec.account_id=e.account_id AND ec.message_id=e.message_id
-		 AND (ec.local_id=e.local_id OR ec.local_id IS NULL OR ec.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+		 AND (ec.local_id=e.local_id OR ((ec.local_id IS NULL OR ec.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+ AND NOT EXISTS (SELECT 1 FROM emails other WHERE other.message_id=e.message_id AND other.source_id=e.source_id AND other.account_id=e.account_id AND other.rowid<>e.rowid)
+ AND NOT EXISTS (SELECT 1 FROM email_classifications exact WHERE exact.local_id=e.local_id)))
 		WHERE e.folder = ? AND ec.message_id IS NULL
 		ORDER BY e.date DESC`, folder)
 	if err != nil {
@@ -978,7 +1012,10 @@ func (c *Cache) BatchCacheEmails(emails []*models.EmailData) error {
 	defer stmt.Close()
 	now := time.Now().Format(time.RFC3339)
 	for _, email := range emails {
-		ref := email.MessageRef()
+		ref, err := preserveCopy(tx, email.MessageRef())
+		if err != nil {
+			return err
+		}
 		write := func() (int64, error) {
 			result, err := stmt.Exec(email.MessageID, email.UID, ref.UIDValidity, ref.SourceID, ref.AccountID, ref.LocalID, email.Sender, email.Subject,
 				email.InReplyTo, email.References, email.ProviderThreadID, email.Date.Format(time.RFC3339), email.Size, email.HasAttachments,
@@ -1214,7 +1251,7 @@ func (c *Cache) getPreviewBodyByRef(ref models.MessageRef) (*models.EmailBody, s
 		SELECT message_id, from_addr, to_addr, cc, bcc, subject, text_plain, text_html, is_from_html,
 		       list_id, list_unsubscribe, list_unsubscribe_post, inline_images_json, attachments_json, calendar_invitations_json, cache_policy
 		FROM email_preview_bodies
-		WHERE invalidated_at IS NULL
+		WHERE invalidated_at IS NULL AND (?=0 OR uid_validity=?)
 		  AND (
 		    (local_id = ? AND local_id <> '')
 		    OR (source_id=? AND account_id=? AND message_id=? AND
@@ -1222,7 +1259,7 @@ func (c *Cache) getPreviewBodyByRef(ref models.MessageRef) (*models.EmailBody, s
 		  )
 		ORDER BY CASE WHEN local_id = ? AND local_id <> '' THEN 0 ELSE 1 END
 		LIMIT 1
-	`, ref.LocalID, ref.SourceID, ref.AccountID, ref.MessageID, ref.LocalID).Scan(
+	`, ref.UIDValidity, ref.UIDValidity, ref.LocalID, ref.SourceID, ref.AccountID, ref.MessageID, ref.LocalID).Scan(
 		&messageID,
 		&body.From,
 		&body.To,
@@ -1953,6 +1990,14 @@ func (c *Cache) GetEmailByID(messageID string) (*models.EmailData, error) {
 }
 
 func (c *Cache) GetEmailByRef(ref models.MessageRef) (*models.EmailData, error) {
+	return c.lookupEmail(ref, false)
+}
+
+// ResolveUniqueRef never breaks ties for operations on a particular membership.
+func (c *Cache) ResolveUniqueRef(ref models.MessageRef) (*models.EmailData, error) {
+	return c.lookupEmail(ref, true)
+}
+func (c *Cache) lookupEmail(ref models.MessageRef, unique bool) (*models.EmailData, error) {
 	if ref.MessageID == "" && ref.LocalID == "" && (ref.Folder == "" || ref.UID == 0) {
 		return nil, sql.ErrNoRows
 	}
@@ -1967,14 +2012,24 @@ func (c *Cache) GetEmailByRef(ref models.MessageRef) (*models.EmailData, error) 
         AND (?5 = '' OR account_id = ?5)
         AND (?6 = 0 OR uid = ?6)
         AND (?7 = 0 OR uid_validity = ?7)
-        ORDER BY folder='INBOX' DESC, local_id LIMIT 1`
+        ORDER BY folder='INBOX' DESC, local_id LIMIT 2`
 	query := lookup + "folder = ?3 AND uid = ?6" + constraints
 	if ref.LocalID != "" {
 		query = lookup + "local_id = ?1" + constraints
 	} else if ref.MessageID != "" {
 		query = lookup + "message_id = ?2" + constraints
 	}
-	row := c.db.QueryRow(query, ref.LocalID, ref.MessageID, ref.Folder, ref.SourceID, ref.AccountID, ref.UID, ref.UIDValidity)
+	row, err := c.db.Query(query, ref.LocalID, ref.MessageID, ref.Folder, ref.SourceID, ref.AccountID, ref.UID, ref.UIDValidity)
+	if err != nil {
+		return nil, err
+	}
+	defer row.Close()
+	if !row.Next() {
+		if row.Err() != nil {
+			return nil, row.Err()
+		}
+		return nil, sql.ErrNoRows
+	}
 	var msgID, sender, subject, inReplyTo, references, providerThreadID, folder string
 	var sourceID, accountID, localID string
 	var uid uint32
@@ -1982,6 +2037,12 @@ func (c *Cache) GetEmailByRef(ref models.MessageRef) (*models.EmailData, error) 
 	var date time.Time
 	var size, hasAtt, isRead, isStarred, isDraft int
 	if err := row.Scan(&sourceID, &accountID, &localID, &uidValidity, &msgID, &uid, &sender, &subject, &inReplyTo, &references, &providerThreadID, &date, &size, &hasAtt, &folder, &isRead, &isStarred, &isDraft); err != nil {
+		return nil, err
+	}
+	if unique && row.Next() {
+		return nil, fmt.Errorf("ambiguous message reference")
+	}
+	if err := row.Err(); err != nil {
 		return nil, err
 	}
 	return normalizeEmailScope(&models.EmailData{
@@ -2242,7 +2303,7 @@ func (c *Cache) CacheBodyTextByRef(ref models.MessageRef, bodyText string) error
 		}
 		ref = email.MessageRef()
 	}
-	_, err := c.db.Exec("UPDATE emails SET body_text=? WHERE local_id=?", bodyText, ref.LocalID)
+	_, err := c.db.Exec("UPDATE emails SET body_text=? WHERE local_id=? AND (?=0 OR uid_validity=?) AND (?=0 OR uid=?)", bodyText, ref.LocalID, ref.UIDValidity, ref.UIDValidity, ref.UID, ref.UID)
 	return err
 }
 
@@ -2553,13 +2614,15 @@ func (c *Cache) HasEmbeddingByRef(ref models.MessageRef) (bool, error) {
 	return exists, nil
 }
 
-// GetAllEmbeddings returns all embeddings for emails in a folder as message_id → vector
+// GetAllEmbeddings returns all embeddings for emails in a folder as local_id → vector
 func (c *Cache) GetAllEmbeddings(folder string) (map[string][]float32, error) {
 	rows, err := c.db.Query(`
-		SELECT ee.message_id, ee.embedding
+		SELECT e.local_id, ee.embedding
 		FROM email_embeddings ee
 		JOIN emails e ON ee.source_id=e.source_id AND ee.account_id=e.account_id AND ee.message_id=e.message_id
-		 AND (ee.local_id=e.local_id OR ee.local_id IS NULL OR ee.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+		 AND (ee.local_id=e.local_id OR ((ee.local_id IS NULL OR ee.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+ AND NOT EXISTS (SELECT 1 FROM emails other WHERE other.message_id=e.message_id AND other.source_id=e.source_id AND other.account_id=e.account_id AND other.rowid<>e.rowid)
+ AND NOT EXISTS (SELECT 1 FROM email_embeddings exact WHERE exact.local_id=e.local_id)))
 		WHERE e.folder = ?`, folder)
 	if err != nil {
 		return nil, err
@@ -2587,7 +2650,9 @@ func (c *Cache) GetUnembeddedIDs(folder string) ([]string, error) {
 		SELECT e.message_id
 		FROM emails e
 		LEFT JOIN email_embeddings ee ON ee.source_id=e.source_id AND ee.account_id=e.account_id AND ee.message_id=e.message_id
-		 AND (ee.local_id=e.local_id OR ee.local_id IS NULL OR ee.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+		 AND (ee.local_id=e.local_id OR ((ee.local_id IS NULL OR ee.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+ AND NOT EXISTS (SELECT 1 FROM emails other WHERE other.message_id=e.message_id AND other.source_id=e.source_id AND other.account_id=e.account_id AND other.rowid<>e.rowid)
+ AND NOT EXISTS (SELECT 1 FROM email_embeddings exact WHERE exact.local_id=e.local_id)))
 		WHERE e.folder = ? AND ee.message_id IS NULL
 		ORDER BY e.date DESC`, folder)
 	if err != nil {
@@ -2610,7 +2675,9 @@ func (c *Cache) GetUnembeddedIDs(folder string) ([]string, error) {
 const chunkMembership = `
  eec.source_id=e.source_id AND eec.account_id=e.account_id AND eec.message_id=e.message_id
  AND (eec.local_id=COALESCE(e.local_id,'mail:'||e.source_id||':'||e.account_id||':'||e.folder||':'||e.message_id)
-      OR eec.local_id IS NULL OR eec.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)`
+      OR ((eec.local_id IS NULL OR eec.local_id='mail:'||e.source_id||':'||e.account_id||'::'||e.message_id)
+ AND NOT EXISTS (SELECT 1 FROM emails other WHERE other.message_id=e.message_id AND other.source_id=e.source_id AND other.account_id=e.account_id AND other.rowid<>e.rowid)
+ AND NOT EXISTS (SELECT 1 FROM email_embedding_chunks exact WHERE exact.local_id=e.local_id)))`
 
 // GetUnembeddedRefsWithBody returns scoped message refs in a folder that have
 // body_text cached but no embedding chunks. Ordered newest-first.
@@ -2684,14 +2751,14 @@ func (c *Cache) SearchSemantic(folder string, queryVec []float32, limit int, min
 		return nil, err
 	}
 	type scored struct {
-		messageID string
-		score     float64
+		localID string
+		score   float64
 	}
 	var results []scored
-	for msgID, vec := range embeddings {
+	for localID, vec := range embeddings {
 		score := cosineSimilarity(queryVec, vec)
 		if score >= minScore {
-			results = append(results, scored{msgID, score})
+			results = append(results, scored{localID, score})
 		}
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].score > results[j].score })
@@ -2700,7 +2767,7 @@ func (c *Cache) SearchSemantic(folder string, queryVec []float32, limit int, min
 	}
 	var emails []*models.EmailData
 	for _, r := range results {
-		email, err := c.GetEmailByRef(models.MessageRef{MessageID: r.messageID, Folder: folder})
+		email, err := c.GetEmailByRef(models.MessageRef{LocalID: r.localID, Folder: folder})
 		if err != nil {
 			continue
 		}

@@ -183,7 +183,7 @@ func TestRemoteConfiguration(t *testing.T) {
 
 func TestRemoteToolScopeMatrix(t *testing.T) {
 	matrix := map[string][]string{
-		"mail:read":     {"list_recent_emails", "get_email_body", "list_drafts", "get_draft", "get_attachment", "semantic_search_emails", "summarise_email"},
+		"mail:read":     {"list_recent_emails", "get_email_body", "list_drafts", "get_draft", "get_attachment", "read_attachment_text", "semantic_search_emails", "summarise_email"},
 		"contacts:read": {"list_contacts", "search_contacts"},
 		"calendar:read": {"list_calendar_events", "get_calendar_event"},
 		"mail:write":    {"mark_read", "mark_unread", "archive_email", "move_email"},

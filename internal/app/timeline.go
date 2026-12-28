@@ -14,7 +14,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/aipolicy"
 	"github.com/herald-email/herald-mail-app/internal/backend"
-	"github.com/herald-email/herald-mail-app/internal/iterm2"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
 )
@@ -3315,6 +3314,11 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 
+	case inspectionDone:
+		if m.inspection != nil && m.inspection == msg.request && msg.request.current(m) {
+			m.showInspection(msg)
+		}
+		return m, nil, true
 	case EmailBodyMsg:
 		if msg.reader == previewSelectionContacts || (msg.reader == previewSelectionNone && m.contactPreviewLoading && m.contactPreviewEmail != nil && msg.MessageRef == m.contactPreviewEmail.MessageRef()) {
 			return m, nil, false
@@ -3358,13 +3362,21 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			m.timeline.body = msg.Body
 			m.timeline.bodyMessageID = msg.MessageID
 			if msg.Body != nil && msg.Body.TextPlain != "" && m.timeline.selectedEmail != nil {
-				msgID := m.timeline.selectedEmail.MessageID
+				bodyRef := m.timeline.selectedEmail.MessageRef()
 				bodyText := msg.Body.TextPlain
 				// The print chooser may replace the model and the user may
 				// switch accounts before this asynchronous write runs.
 				target := m.backend
 				go func() {
-					if err := target.CacheBodyText(msgID, bodyText); err != nil {
+					var err error
+					if scoped, ok := target.(interface {
+						CacheBodyTextByRef(models.MessageRef, string) error
+					}); ok {
+						err = scoped.CacheBodyTextByRef(bodyRef, bodyText)
+					} else {
+						err = target.CacheBodyText(bodyRef.MessageID, bodyText)
+					}
+					if err != nil {
 						logger.Warn("Failed to cache body text: %v", err)
 					}
 				}()
@@ -3378,9 +3390,6 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 				}
 				if body != nil && (body.ListUnsubscribe != "" || body.ListUnsubscribePost != "") && !m.timelineIsReadOnlyDiagnostic() {
 					cmds = append(cmds, cacheUnsubscribeHeadersCmd(m.backend, email.MessageID, body.ListUnsubscribe, body.ListUnsubscribePost))
-				}
-				if body != nil && len(body.InlineImages) > 0 && m.classifier != nil && m.classifier.HasVisionModel() && !iterm2.IsSupported() {
-					cmds = append(cmds, describeImagesCmd(m.classifier, body.InlineImages)...)
 				}
 				m.timeline.quickRepliesReady = true
 				if m.timeline.quickReplyPending {
@@ -3754,12 +3763,22 @@ func (m *Model) handleTimelineMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.retireSentDraft(ref)
 		return m, nil, true
 
+	case readFlagFailed:
+		for _, e := range append([]*models.EmailData{m.timeline.selectedEmail}, m.timeline.emails...) {
+			if e != nil && e.MessageRef() == msg.ref && e.IsRead == msg.read {
+				m.setTimelineEmailReadState(e, !msg.read)
+				m.updateTimelineTable()
+				m.statusMessage = "Read status change failed"
+				break
+			}
+		}
+		return m, nil, true
 	case StarResultMsg:
 		if msg.Err != nil {
 			m.statusMessage = "Star failed: " + msg.Err.Error()
 		} else {
 			for _, e := range m.timeline.emails {
-				if e.MessageID == msg.MessageID {
+				if e.MessageID == msg.MessageID && (msg.Ref == (models.MessageRef{}) || e.MessageRef() == msg.Ref) {
 					e.IsStarred = msg.Starred
 					break
 				}
@@ -4116,6 +4135,8 @@ func (m *Model) handleTimelineResolvedCommand(command, key string) (tea.Model, t
 			m.clearTimelinePreviewDocumentCache()
 		}
 		return m, m.timelineIterm2NativeImageRepaintCmd(), true
+	case CommandAttachmentInspect:
+		return m, m.inspectAttachment(), true
 	case CommandAttachmentsToggle:
 		return m, m.toggleAttachments(), true
 	case CommandAppRefresh:

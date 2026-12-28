@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/herald-email/herald-mail-app/internal/cache"
@@ -236,9 +237,12 @@ func (s *IMAPMailSource) FetchMessageNoCache(ctx context.Context, ref models.Mes
 		return nil, err
 	}
 	ref = ref.WithDefaults()
-	body, err := client.FetchEmailBody(ref.UID, ref.Folder)
+	body, err := client.FetchMembershipBody(ref)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil && body.MessageID != "" && ref.MessageID != "" && strings.Trim(body.MessageID, "<>") != strings.Trim(ref.MessageID, "<>") {
+		return nil, fmt.Errorf("message identity mismatch")
 	}
 	if body != nil && body.MessageID == "" {
 		body.MessageID = ref.MessageID
@@ -517,4 +521,12 @@ func (s *IMAPMailSource) DeleteMailbox(ctx context.Context, name string) error {
 		return err
 	}
 	return mailSourceContextErr(ctx)
+}
+
+func (s *IMAPMailSource) SetMembershipFlag(ref models.MessageRef, star, add bool) error {
+	client, err := s.ensureClient()
+	if err != nil {
+		return err
+	}
+	return client.SetMembershipFlag(ref, star, add)
 }

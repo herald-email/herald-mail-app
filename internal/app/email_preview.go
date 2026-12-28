@@ -729,6 +729,9 @@ func (m *Model) timelinePreviewDocumentLayout(innerW, availableRows int) preview
 	}
 
 	doc := buildPreviewDocument(m.timeline.body, m.timeline.inlineImageDescs)
+	if x := m.inspection; x != nil && x.current(m) && x.text != "" {
+		doc.Blocks = append([]previewDocumentBlock{{Kind: previewBlockText, Text: "Untrusted attachment text (local inspection)\n" + x.text + "\nEnd of attachment text\n"}}, doc.Blocks...)
+	}
 	images := previewDocumentRenderableImages(doc, m.timeline.remoteImageLoads)
 	imageLinks := m.localImageLinkMap(scopeKey, images, mode)
 	layout := layoutPreviewDocument(doc, previewLayoutOptions{

@@ -986,7 +986,7 @@ func (m *Model) shortcutHelpSections() []shortcutHelpSection {
 	default:
 		section := m.timelineShortcutHelpSection()
 		if m.timelineHasAttachments() && !m.timeline.quickReplyOpen {
-			section.Entries = append(section.Entries, m.commandHelpEntry("timeline", CommandAttachmentsToggle, "show attachments or fold the file list"))
+			section.Entries = append(section.Entries, m.commandHelpEntry("timeline", CommandAttachmentInspect, "inspect selected file locally or hide its untrusted text"), m.commandHelpEntry("timeline", CommandAttachmentsToggle, "show attachments or fold the file list"))
 		}
 		sections = append(sections, section)
 	}

@@ -890,3 +890,34 @@ func (b *RemoteBackend) UpdateRawDraftForAccount(sourceID models.SourceID, uid u
 	}
 	return resp.UID, resp.Folder, nil
 }
+func (b *RemoteBackend) MarkReadByRef(ref models.MessageRef) error {
+	path := "/v1/emails/" + url.PathEscape(ref.MessageID) + "/read?" + membershipQuery(ref)
+	return b.post(path, nil)
+}
+func (b *RemoteBackend) MarkUnreadByRef(ref models.MessageRef) error {
+	path := "/v1/emails/" + url.PathEscape(ref.MessageID) + "/unread?" + membershipQuery(ref)
+	return b.post(path, nil)
+}
+func (b *RemoteBackend) MarkStarredByRef(ref models.MessageRef) error {
+	path := "/v1/emails/" + url.PathEscape(ref.MessageID) + "/star?" + membershipQuery(ref)
+	return b.post(path, nil)
+}
+func (b *RemoteBackend) UnmarkStarredByRef(ref models.MessageRef) error {
+	path := "/v1/emails/" + url.PathEscape(ref.MessageID) + "/star?" + membershipQuery(ref)
+	return b.delete(path)
+}
+
+func membershipQuery(ref models.MessageRef) string {
+	return url.Values{"folder": {ref.Folder}, "local_id": {ref.LocalID}, "source_id": {string(ref.SourceID)}, "account_id": {string(ref.AccountID)}, "uid": {fmt.Sprint(ref.UID)}, "uid_validity": {fmt.Sprint(ref.UIDValidity)}}.Encode()
+}
+
+func (b *RemoteBackend) ReadParts(ctx context.Context, ref models.MessageRef, selectors []models.PartSelector) ([]models.Attachment, error) {
+	if len(selectors) > 1 {
+		return nil, models.ErrPartUnavailable
+	}
+	var sel models.PartSelector
+	if len(selectors) == 1 {
+		sel = selectors[0]
+	}
+	return daemonapi.ReadParts(ctx, b.httpClient, b.baseURL, ref, sel, len(selectors) == 0, false, false)
+}

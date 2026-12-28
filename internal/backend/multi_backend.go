@@ -1357,36 +1357,72 @@ func (m *MultiBackend) DeleteCachedEmail(ref models.MessageRef) error {
 }
 
 func (m *MultiBackend) MarkReadByRef(ref models.MessageRef) error {
+	original := ref
 	slot, ref, err := m.slotForRef(ref)
 	if err != nil {
 		return err
+	}
+	if original.AccountID != "" && original.AccountID != slot.info.AccountID {
+		return fmt.Errorf("account mismatch")
+	}
+	if exact, ok := slot.backend.(interface{ MarkReadByRef(models.MessageRef) error }); ok {
+		original.SourceID = slot.info.SourceID
+		original.AccountID = slot.info.AccountID
+		return exact.MarkReadByRef(original)
 	}
 	ref = resolveMessageRefForSlot(slot, ref)
 	return slot.backend.MarkRead(ref.MessageID, ref.Folder)
 }
 
 func (m *MultiBackend) MarkUnreadByRef(ref models.MessageRef) error {
+	original := ref
 	slot, ref, err := m.slotForRef(ref)
 	if err != nil {
 		return err
+	}
+	if original.AccountID != "" && original.AccountID != slot.info.AccountID {
+		return fmt.Errorf("account mismatch")
+	}
+	if exact, ok := slot.backend.(interface{ MarkUnreadByRef(models.MessageRef) error }); ok {
+		original.SourceID = slot.info.SourceID
+		original.AccountID = slot.info.AccountID
+		return exact.MarkUnreadByRef(original)
 	}
 	ref = resolveMessageRefForSlot(slot, ref)
 	return slot.backend.MarkUnread(ref.MessageID, ref.Folder)
 }
 
 func (m *MultiBackend) MarkStarredByRef(ref models.MessageRef) error {
+	original := ref
 	slot, ref, err := m.slotForRef(ref)
 	if err != nil {
 		return err
+	}
+	if original.AccountID != "" && original.AccountID != slot.info.AccountID {
+		return fmt.Errorf("account mismatch")
+	}
+	if exact, ok := slot.backend.(interface{ MarkStarredByRef(models.MessageRef) error }); ok {
+		original.SourceID = slot.info.SourceID
+		original.AccountID = slot.info.AccountID
+		return exact.MarkStarredByRef(original)
 	}
 	ref = resolveMessageRefForSlot(slot, ref)
 	return slot.backend.MarkStarred(ref.MessageID, ref.Folder)
 }
 
 func (m *MultiBackend) UnmarkStarredByRef(ref models.MessageRef) error {
+	original := ref
 	slot, ref, err := m.slotForRef(ref)
 	if err != nil {
 		return err
+	}
+	if original.AccountID != "" && original.AccountID != slot.info.AccountID {
+		return fmt.Errorf("account mismatch")
+	}
+	if exact, ok := slot.backend.(interface{ UnmarkStarredByRef(models.MessageRef) error }); ok {
+		original.SourceID = slot.info.SourceID
+		original.AccountID = slot.info.AccountID
+		return exact.UnmarkStarredByRef(original)
 	}
 	ref = resolveMessageRefForSlot(slot, ref)
 	return slot.backend.UnmarkStarred(ref.MessageID, ref.Folder)
@@ -1950,4 +1986,17 @@ func (m *MultiBackend) UpdateRawDraftForAccount(sourceID models.SourceID, uid ui
 		return 0, "", ErrDraftUpdateUnsupported
 	}
 	return updater.UpdateRawDraftForAccount(slot.info.SourceID, uid, folder, raw)
+}
+
+func (m *MultiBackend) CacheBodyTextByRef(ref models.MessageRef, text string) error {
+	slot, ref, err := m.slotForRef(ref)
+	if err != nil {
+		return err
+	}
+	if scoped, ok := slot.backend.(interface {
+		CacheBodyTextByRef(models.MessageRef, string) error
+	}); ok {
+		return scoped.CacheBodyTextByRef(ref, text)
+	}
+	return slot.backend.CacheBodyText(ref.MessageID, text)
 }

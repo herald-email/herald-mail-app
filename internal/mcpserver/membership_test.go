@@ -30,3 +30,19 @@ func TestMailboxMembershipMCPBody(t *testing.T) {
 		}
 	}
 }
+
+func TestClassificationMembershipCount(t *testing.T) {
+	c := newScopedMutationTestMCP(t)
+	s := newConsentedTestMCPServer(c, demo.NewAI())
+	e := &models.EmailData{MessageID: "shared", Folder: "INBOX", UID: 11, UIDValidity: 101, Date: time.Now()}
+	if err := c.CacheEmail(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetClassificationByRef(e.MessageRef(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	out := callVirtualLabTool(t, s, 1, "get_email_classifications", map[string]any{"folder": "INBOX"})
+	if !strings.Contains(out, "(1 tagged)") {
+		t.Fatal(out)
+	}
+}

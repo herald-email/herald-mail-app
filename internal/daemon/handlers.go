@@ -17,6 +17,7 @@ func (s *Server) registerRoutes(root *http.ServeMux) {
 		}
 		s.profile = newProfileScope(cfg)
 	}
+	root.Handle("GET /v1/mcp-read/{id}/{operation}", s.access.Protect(http.HandlerFunc(s.handleMCPRead)))
 	root.Handle("/", s.access.Protect(s.profile.guard(mux)))
 
 	// Health / control
@@ -49,6 +50,7 @@ func (s *Server) registerRoutes(root *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/emails/{id}/star", s.handleUnmarkStarred)
 	mux.HandleFunc("POST /v1/emails/{id}/reply", s.handleReplyEmail)
 	mux.HandleFunc("POST /v1/emails/{id}/forward", s.handleForwardEmail)
+	mux.HandleFunc("GET /v1/emails/{id}/parts", s.handleParts)
 	mux.HandleFunc("GET /v1/emails/{id}/attachments", s.handleListAttachments)
 	mux.HandleFunc("GET /v1/emails/{id}/attachments/{filename...}", s.handleGetAttachment)
 

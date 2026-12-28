@@ -159,7 +159,7 @@ func markReadEmailCmd(b backend.Backend, email *models.EmailData) tea.Cmd {
 			err = b.MarkRead(messageID, folder)
 		}
 		if err != nil {
-			logger.Warn("markReadEmailCmd failed for %s: %v", messageID, err)
+			return readFlagFailed{ref: ref, read: true}
 		}
 		return nil
 	}
@@ -190,7 +190,7 @@ func markUnreadEmailCmd(b backend.Backend, email *models.EmailData) tea.Cmd {
 			err = b.MarkUnread(messageID, folder)
 		}
 		if err != nil {
-			logger.Warn("markUnreadEmailCmd failed for %s: %v", messageID, err)
+			return readFlagFailed{ref: ref}
 		}
 		return nil
 	}
@@ -219,9 +219,9 @@ func (m *Model) toggleStarCmd(email *models.EmailData) tea.Cmd {
 			}
 		}
 		if err != nil {
-			return StarResultMsg{MessageID: messageID, Err: err}
+			return StarResultMsg{Ref: ref, MessageID: messageID, Err: err}
 		}
-		return StarResultMsg{MessageID: messageID, Starred: starred}
+		return StarResultMsg{Ref: ref, MessageID: messageID, Starred: starred}
 	}
 }
 
@@ -261,4 +261,9 @@ func copyPlainTextToClipboard(text string) error {
 	}
 	cmd.Stdin = strings.NewReader(text)
 	return cmd.Run()
+}
+
+type readFlagFailed struct {
+	ref  models.MessageRef
+	read bool
 }

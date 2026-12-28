@@ -1494,50 +1494,57 @@ func (b *LocalBackend) CacheBodyText(messageID, bodyText string) error {
 	return b.cache.CacheBodyText(messageID, bodyText)
 }
 
+func (b *LocalBackend) setMembershipFlag(ref models.MessageRef, star, add bool) error {
+	e, err := b.cache.ResolveUniqueRef(ref)
+	if err != nil {
+		return err
+	}
+	if provider, ok := b.mailSource.(interface {
+		SetMembershipFlag(models.MessageRef, bool, bool) error
+	}); ok {
+		err = provider.SetMembershipFlag(e.MessageRef(), star, add)
+	} else {
+		ctx := context.Background()
+		switch {
+		case star && add:
+			err = b.mailSource.MarkStarred(ctx, e.UID, e.Folder)
+		case star:
+			err = b.mailSource.UnmarkStarred(ctx, e.UID, e.Folder)
+		case add:
+			err = b.mailSource.MarkRead(ctx, e.UID, e.Folder)
+		default:
+			err = b.mailSource.MarkUnread(ctx, e.UID, e.Folder)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return b.cache.UpdateMembershipFlag(e.MessageRef(), star, add)
+}
 func (b *LocalBackend) MarkRead(messageID, folder string) error {
-	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
-	if err != nil {
-		return err
-	}
-	if err := b.mailSource.MarkRead(context.Background(), email.UID, folder); err != nil {
-		logger.Warn("MarkRead IMAP failed for %s: %v", messageID, err)
-	}
-	return b.cache.UpdateReadByLocalID(email.LocalID, true)
+	return b.MarkReadByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 }
-
+func (b *LocalBackend) MarkReadByRef(ref models.MessageRef) error {
+	return b.setMembershipFlag(ref, false, true)
+}
 func (b *LocalBackend) MarkUnread(messageID, folder string) error {
-	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
-	if err != nil {
-		return err
-	}
-	if err := b.mailSource.MarkUnread(context.Background(), email.UID, folder); err != nil {
-		logger.Warn("MarkUnread IMAP failed for %s: %v", messageID, err)
-	}
-	return b.cache.UpdateReadByLocalID(email.LocalID, false)
+	return b.MarkUnreadByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 }
-
+func (b *LocalBackend) MarkUnreadByRef(ref models.MessageRef) error {
+	return b.setMembershipFlag(ref, false, false)
+}
 func (b *LocalBackend) MarkStarred(messageID, folder string) error {
-	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
-	if err != nil {
-		return err
-	}
-	if err := b.mailSource.MarkStarred(context.Background(), email.UID, folder); err != nil {
-		logger.Warn("MarkStarred IMAP failed for %s: %v", messageID, err)
-	}
-	return b.cache.UpdateStarredByLocalID(email.LocalID, true)
+	return b.MarkStarredByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 }
-
+func (b *LocalBackend) MarkStarredByRef(ref models.MessageRef) error {
+	return b.setMembershipFlag(ref, true, true)
+}
 func (b *LocalBackend) UnmarkStarred(messageID, folder string) error {
-	email, err := b.cache.GetEmailByRef(models.MessageRef{MessageID: messageID, Folder: folder})
-	if err != nil {
-		return err
-	}
-	if err := b.mailSource.UnmarkStarred(context.Background(), email.UID, folder); err != nil {
-		logger.Warn("UnmarkStarred IMAP failed for %s: %v", messageID, err)
-	}
-	return b.cache.UpdateStarredByLocalID(email.LocalID, false)
+	return b.UnmarkStarredByRef(models.MessageRef{MessageID: messageID, Folder: folder})
 }
-
+func (b *LocalBackend) UnmarkStarredByRef(ref models.MessageRef) error {
+	return b.setMembershipFlag(ref, true, false)
+}
 func (b *LocalBackend) GetEmailsByThread(folder, subject string) ([]*models.EmailData, error) {
 	return b.cache.GetEmailsByThread(folder, subject)
 }
@@ -2920,4 +2927,8 @@ func (b *LocalBackend) UpdateRawDraftForAccount(_ models.SourceID, uid uint32, f
 		return 0, "", ErrDraftUpdateUnsupported
 	}
 	return updater.UpdateDraft(context.Background(), uid, folder, raw)
+}
+
+func (b *LocalBackend) CacheBodyTextByRef(ref models.MessageRef, text string) error {
+	return b.cache.CacheBodyTextByRef(ref, text)
 }

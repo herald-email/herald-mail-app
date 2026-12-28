@@ -13,7 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/herald-email/herald-mail-app/internal/ai"
-	"github.com/herald-email/herald-mail-app/internal/aipolicy"
+
 	"github.com/herald-email/herald-mail-app/internal/backend"
 	"github.com/herald-email/herald-mail-app/internal/logger"
 	"github.com/herald-email/herald-mail-app/internal/models"
@@ -40,24 +40,6 @@ var openBrowserFn = func(url string) error {
 }
 
 type tickMsg struct{}
-
-func describeImagesCmd(classifier ai.AIClient, images []models.InlineImage) []tea.Cmd {
-	cmds := make([]tea.Cmd, 0, len(images))
-	visionAI := ai.WithTaskKind(classifier, ai.TaskKindImageDescription)
-	for _, img := range images {
-		img := img // capture loop variable
-		cmds = append(cmds, func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			desc, err := visionAI.DescribeImage(ctx, img.Data, img.MIMEType)
-			if err == nil {
-				desc = aipolicy.ScreenRetrieved(desc).Text
-			}
-			return ImageDescMsg{ContentID: img.ContentID, Description: desc, Err: err}
-		})
-	}
-	return cmds
-}
 
 // tickSpinner returns a command to tick the spinner
 func (m *Model) tickSpinner() tea.Cmd {
