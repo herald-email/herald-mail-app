@@ -41,16 +41,16 @@ func parseWord(b []byte) (channels, error) {
 	files := map[string][]byte{}
 	remaining := 32 << 20
 	for _, f := range z.File {
-		if !wordEntry.MatchString(f.Name) || files[f.Name] != nil || !f.Mode().IsRegular() || f.Flags&1 != 0 || f.CompressedSize64 > uint64(len(b)) {
+		if !wordEntry.MatchString(f.Name) || files[f.Name] != nil || !f.Mode().IsRegular() || f.Flags&1 != 0 || f.CompressedSize64 > uint64(len(b)) || f.CompressedSize64 != uint64(f.CompressedSize) {
 			return channels{}, errUnsupported
 		}
 		r, err := f.Open()
 		if err != nil {
 			return channels{}, errIncomplete
 		}
-		data, err := models.ReadBounded(r, min(remaining, 8<<20, int(f.CompressedSize64)*100))
-		r.Close()
-		if err != nil || len(data) == 0 {
+		data, err := models.ReadBounded(r, min(remaining, 8<<20, int(f.CompressedSize)*100))
+		closeErr := r.Close()
+		if closeErr != nil || err != nil || len(data) == 0 {
 			return channels{}, errIncomplete
 		}
 		remaining -= len(data)

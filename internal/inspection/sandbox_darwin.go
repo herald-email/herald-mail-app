@@ -5,7 +5,7 @@ package inspection
 /*
 #include <libproc.h>
 #include <sys/resource.h>
-static int overBudget(int pid) {
+static int overBudget(long pid) {
  struct proc_taskinfo info;
  int count=proc_pidinfo(pid,PROC_PIDTASKINFO,0,&info,sizeof(info));
  if(count!=sizeof(info))return -1;
@@ -83,7 +83,7 @@ func run(ctx context.Context, tool string, args []string, input []byte, max int)
 				stopped <- false
 				return
 			case <-timer.C:
-				if C.overBudget(C.int(cmd.Process.Pid)) == 1 {
+				if C.overBudget(C.long(cmd.Process.Pid)) == 1 {
 					cmd.Cancel()
 					stopped <- true
 					return

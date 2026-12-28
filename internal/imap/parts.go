@@ -97,7 +97,7 @@ func (c *Client) ReadParts(ctx context.Context, ref models.MessageRef, selectors
 		return nil, models.ErrPartUnavailable
 	}
 	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	deadline, _ := ctx.Deadline()
 	if conn.SetDeadline(deadline) != nil {

@@ -42,9 +42,9 @@ func resolveMembership(c *cache.Cache, cfg *config.Config, path string, ref mode
 			}
 			e, err := db.ResolveUniqueRef(ref)
 			if err == nil {
-				return db, e, func() { db.Close() }, nil
+				return db, e, func() { _ = db.Close() }, nil
 			}
-			db.Close()
+			_ = db.Close()
 		}
 		if !found {
 			return nil, nil, noop, fmt.Errorf("source unavailable")

@@ -121,8 +121,8 @@ func ocr(ctx context.Context, b []byte) (string, error) {
 		return "", errUnavailable
 	}
 	data, err := models.ReadBounded(f, 5<<20)
-	f.Close()
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2" {
+	closeErr := f.Close()
+	if closeErr != nil || err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2" {
 		return "", errUnavailable
 	}
 	version, err := run(ctx, "tesseract", []string{"--version"}, nil, 4096)

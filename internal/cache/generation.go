@@ -39,17 +39,22 @@ func (c *Cache) clearGeneration(folder string, validity uint32) error {
 	defer tx.Rollback()
 	const members = `SELECT local_id FROM emails WHERE folder=? AND (?='' OR (source_id=? AND account_id=?))`
 	args := []any{folder, c.source, c.source, c.account}
-	for _, table := range []string{"email_preview_bodies", "email_classifications", "email_embeddings", "email_embedding_chunks"} {
-		// Folderless rows have no provenance after a reset.
-		// Remove orphaned side rows as well, using equality so a folder
-		// whose name is a prefix of another folder cannot match it.
-		if _, err = tx.Exec("DELETE FROM "+table+` WHERE (?='' OR (source_id=? AND account_id=?))
- AND local_id='mail:'||source_id||':'||account_id||':'||?||':'||message_id`, c.source, c.source, c.account, folder); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("DELETE FROM "+table+` WHERE local_id IN (`+members+`) OR
+	// Match orphaned canonical keys by equality, including folder names
+	// containing colons. Folderless rows lose provenance on a reset.
+	const derived = ` WHERE ((?='' OR (source_id=? AND account_id=?))
+ AND local_id='mail:'||source_id||':'||account_id||':'||?||':'||message_id)
+ OR local_id IN (` + members + `) OR
  ((local_id IS NULL OR local_id='mail:'||source_id||':'||account_id||'::'||message_id)
- AND (source_id,account_id,message_id) IN (SELECT source_id,account_id,message_id FROM emails WHERE local_id IN (`+members+`)))`, append(args, args...)...); err != nil {
+ AND (source_id,account_id,message_id) IN (SELECT source_id,account_id,message_id FROM emails WHERE local_id IN (` + members + `)))`
+	bindings := append([]any{c.source, c.source, c.account, folder}, args...)
+	bindings = append(bindings, args...)
+	for _, query := range []string{
+		"DELETE FROM email_preview_bodies" + derived,
+		"DELETE FROM email_classifications" + derived,
+		"DELETE FROM email_embeddings" + derived,
+		"DELETE FROM email_embedding_chunks" + derived,
+	} {
+		if _, err = tx.Exec(query, bindings...); err != nil {
 			return err
 		}
 	}
