@@ -18,6 +18,13 @@ import (
 
 // OpenReadOnly opens an existing cache without migrations or creating a database.
 func OpenReadOnly(path string) (*Cache, error) {
+	return openExisting(path, "ro")
+}
+
+// OpenClassificationCache opens only an existing private database after write approval.
+func OpenClassificationCache(path string) (*Cache, error) { return openExisting(path, "rw") }
+
+func openExisting(path, mode string) (*Cache, error) {
 	files, err := inspectCacheFiles(path)
 	if err != nil {
 		return nil, err
@@ -34,7 +41,7 @@ func OpenReadOnly(path string) (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
-	uri := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=ro&_busy_timeout=5000"}
+	uri := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=" + mode + "&_busy_timeout=5000"}
 	db, err := sql.Open(privateSQLiteDriver, uri.String())
 	if err != nil {
 		return nil, err

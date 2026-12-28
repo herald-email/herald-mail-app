@@ -69,6 +69,9 @@ func Inspect(ctx context.Context, load func(context.Context) (models.Attachment,
 	return result
 }
 
+// peakKey permits the synthetic verification harness to measure worker RSS.
+type peakKey struct{}
+
 type channels struct{ Visible, Hidden []string }
 
 func decide(c channels, err error) Result {
@@ -107,6 +110,7 @@ func decide(c channels, err error) Result {
 	}
 	return Result{Screened, text}
 }
+
 func extract(ctx context.Context, a models.Attachment) Result {
 	media, _, err := mime.ParseMediaType(a.MIMEType)
 	if err != nil || len(a.Data) > models.PartLimit(media) {
@@ -114,6 +118,9 @@ func extract(ctx context.Context, a models.Attachment) Result {
 	}
 	if aipolicy.CheckRetrieved(a.Filename, a.MIMEType) != nil {
 		return Result{State: Withheld}
+	}
+	if !supportedWorker && (media == "image/png" || media == "image/jpeg" || media == "application/pdf" || media == DOCX) {
+		return Result{State: Unavailable}
 	}
 	var c channels
 	switch media {

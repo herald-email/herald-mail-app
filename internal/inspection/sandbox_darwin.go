@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && arm64 && cgo
 
 package inspection
 
@@ -38,6 +38,8 @@ const profile = `(version 1)
  (subpath "/opt/homebrew/share/tessdata") (subpath "/opt/homebrew/etc/fonts")
  (subpath "/opt/homebrew/share/poppler") (subpath "/Library/Fonts") (subpath "/opt/homebrew/var/cache/fontconfig"))
 (allow sysctl-read)`
+
+const supportedWorker = true
 
 func run(ctx context.Context, tool string, args []string, input []byte, max int) ([]byte, error) {
 	var path string
@@ -83,7 +85,10 @@ func run(ctx context.Context, tool string, args []string, input []byte, max int)
 				stopped <- false
 				return
 			case <-timer.C:
-				if C.overBudget(C.long(cmd.Process.Pid)) == 1 {
+				// A process can exit between the tick and proc_pidinfo. The
+				// final kernel high-water mark is mandatory even if no sample ran.
+				measured := C.overBudget(C.long(cmd.Process.Pid))
+				if measured == 1 {
 					cmd.Cancel()
 					stopped <- true
 					return
@@ -98,16 +103,20 @@ func run(ctx context.Context, tool string, args []string, input []byte, max int)
 	close(done)
 	exceeded := <-stopped
 	waitErr := cmd.Wait()
-	if exceeded || err != nil || len(out) > max || ctx.Err() != nil {
+	if exceeded || err != nil || len(out) > max || ctx.Err() != nil || cmd.ProcessState == nil {
 		return nil, errIncomplete
+	}
+	usage, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
+	if !ok || usage == nil || !validPeak(usage.Maxrss) {
+		return nil, errIncomplete
+	}
+	if peak, ok := ctx.Value(peakKey{}).(*int64); ok && usage.Maxrss > *peak {
+		*peak = usage.Maxrss
 	}
 	if waitErr != nil {
 		if cmd.ProcessState.ExitCode() == 42 {
 			return nil, errUnsupported
 		}
-		return nil, errIncomplete
-	}
-	if cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss > 512<<20 {
 		return nil, errIncomplete
 	}
 	if diagnostic.Len() != 0 && (tool == "pdftotext" || tool == "pdfinfo" || tool == "pdftoppm") {

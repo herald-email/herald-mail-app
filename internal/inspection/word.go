@@ -48,7 +48,7 @@ func parseWord(b []byte) (channels, error) {
 		if err != nil {
 			return channels{}, errIncomplete
 		}
-		data, err := models.ReadBounded(r, min(remaining, 8<<20, int(f.CompressedSize)*100))
+		data, err := readWordEntry(r, int(f.CompressedSize), remaining)
 		closeErr := r.Close()
 		if closeErr != nil || err != nil || len(data) == 0 {
 			return channels{}, errIncomplete
@@ -80,12 +80,14 @@ func parseWord(b []byte) (channels, error) {
 	}
 	return c, nil
 }
+
 func wordXML(name string, data []byte, files map[string][]byte) (string, string, error) {
 	d := xml.NewDecoder(bytes.NewReader(data))
 	var visible, hidden strings.Builder
 	depth, tokens, roots := 0, 0, 0
 	inText, inRun, hide := false, false, false
 	var runText strings.Builder
+	visibility := map[string]bool{}
 	ids := map[string]bool{}
 	relationships := strings.HasSuffix(name, ".rels")
 	types := name == "[Content_Types].xml"
@@ -129,7 +131,7 @@ func wordXML(name string, data []byte, files map[string][]byte) (string, string,
 						if target != "word/document.xml" || kind != relNS+"officeDocument" {
 							return "", "", errUnsupported
 						}
-					} else if files["word/"+target] == nil || !strings.HasPrefix(kind, relNS) || !regexpWordRelation.MatchString(strings.TrimPrefix(kind, relNS)) {
+					} else if files["word/"+target] == nil || !strings.HasPrefix(kind, relNS) || !regexpWordRelation.MatchString(strings.TrimPrefix(kind, relNS)) || strings.TrimRight(strings.TrimSuffix(target, ".xml"), "0123456789") != strings.TrimPrefix(kind, relNS) {
 						return "", "", errUnsupported
 					}
 				}
@@ -154,20 +156,40 @@ func wordXML(name string, data []byte, files map[string][]byte) (string, string,
 					return "", "", errUnsupported
 				}
 				runText.Reset()
+				clear(visibility)
 				inRun = true
 				hide = false
 			case "vanish", "webHidden", "specVanish":
-				if !inRun || inText {
+				if !inRun || inText || visibility[tag] || runText.Len() > 0 {
 					return "", "", errUnsupported
 				}
-				hide = true
+				visibility[tag] = true
+				for _, a := range v.Attr {
+					if a.Name.Space != wordNS || a.Name.Local != "val" {
+						return "", "", errUnsupported
+					}
+				}
+				switch attrs["val"] {
+				case "", "1", "true", "on":
+					hide = true
+				case "0", "false", "off":
+				default:
+					return "", "", errUnsupported
+				}
 			case "t":
 				if !inRun {
 					return "", "", errUnsupported
 				}
 				inText = true
 			case "br", "tab":
-				visible.WriteByte(' ')
+				if !inRun {
+					return "", "", errUnsupported
+				}
+				if tag == "tab" {
+					runText.WriteByte('\t')
+				} else {
+					runText.WriteByte('\n')
+				}
 			default:
 				return "", "", errUnsupported
 			}
@@ -213,3 +235,7 @@ func wordXML(name string, data []byte, files map[string][]byte) (string, string,
 }
 
 var regexpWordRelation = regexp.MustCompile(`^(header|footer|footnotes|endnotes|comments)$`)
+
+func readWordEntry(r io.Reader, compressed, remaining int) ([]byte, error) {
+	return models.ReadBounded(r, min(remaining, 8<<20, compressed*100))
+}

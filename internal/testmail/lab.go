@@ -106,14 +106,15 @@ type Account struct {
 	Address  string
 	Password string
 
-	t        testing.TB
-	lab      *Lab
-	imapAddr string
-	mem      *imapmemory.Backend
-	user     backend.User
-	server   *server.Server
-	listener net.Listener
-	mu       sync.Mutex
+	t          testing.TB
+	lab        *Lab
+	imapAddr   string
+	mem        *imapmemory.Backend
+	user       backend.User
+	server     *server.Server
+	listener   net.Listener
+	mu         sync.Mutex
+	fetchTrace *[]string
 }
 
 // MessageRef identifies a message inside the virtual lab.
@@ -315,7 +316,7 @@ func (l *Lab) startAccount(t testing.TB, address, password string) *Account {
 		mem:      mem,
 		user:     user,
 	}
-	wrapped := &credentialWrapper{mu: &account.mu, inner: mem, username: address, password: password}
+	wrapped := &credentialWrapper{account: account, mu: &account.mu, inner: mem, username: address, password: password}
 	srv := server.New(wrapped)
 	srv.AllowInsecureAuth = true
 	srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{l.tlsCert}}
@@ -514,6 +515,7 @@ func (l *bytesLiteral) Len() int {
 }
 
 type credentialWrapper struct {
+	account  *Account
 	mu       *sync.Mutex
 	inner    *imapmemory.Backend
 	username string
@@ -528,7 +530,7 @@ func (b *credentialWrapper) Login(connInfo *goImap.ConnInfo, username, password 
 	if err != nil {
 		return nil, err
 	}
-	return &labUser{u, b.mu}, nil
+	return &labUser{u, b.mu, b.account}, nil
 }
 
 func splitHostPort(t testing.TB, addr string) (string, int) {
@@ -665,4 +667,24 @@ func generateSelfSignedCert() (tls.Certificate, error) {
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	return tls.X509KeyPair(certPEM, keyPEM)
+}
+
+// TraceFetch records only item names, never credentials or literals.
+func (a *Account) TraceFetch() func() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var items []string
+	a.fetchTrace = &items
+	return func() []string { a.mu.Lock(); defer a.mu.Unlock(); a.fetchTrace = nil; return items }
+}
+
+func (a *Account) SourceSnapshot(folder string, uid uint32) ([]byte, []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, m := range a.mustMailbox(folder).Messages {
+		if m.Uid == uid {
+			return bytes.Clone(m.Body), append([]string(nil), m.Flags...)
+		}
+	}
+	return nil, nil
 }

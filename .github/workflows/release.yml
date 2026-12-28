@@ -39,10 +39,37 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+  attachment-verification:
+    name: Mandatory attachment verification
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Check mandatory result accounting
+        run: python3 -B tools/security/test_verify_attachments.py
+      - name: Install local inspection dependencies
+        run: |
+          brew install imagemagick poppler tesseract
+          /opt/homebrew/bin/fc-cache -f
+      - name: Require supported worker and virtual mail passes
+        run: python3 tools/security/verify_attachments.py reports/attachment-supported.json
+      - name: Require no-CGO refusal
+        run: CGO_ENABLED=0 python3 tools/security/verify_attachments.py --unsupported reports/attachment-unavailable.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: attachment-evidence
+          path: reports/attachment-*.json
+          if-no-files-found: error
+          retention-days: 30
+
   build-release:
     name: Build release (${{ matrix.goos }}/${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: [test, security]
+    needs: [test, security, attachment-verification]
     strategy:
       fail-fast: false
       matrix:

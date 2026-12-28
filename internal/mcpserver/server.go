@@ -340,6 +340,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 		server.WithToolHandlerMiddleware(func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 			return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				if err := cfg.CheckSharing("mcp"); err != nil {
+					if attachmentRead(req) {
+						return partError("denied"), nil
+					}
 					return mcp.NewToolResultError(err.Error()), nil
 				}
 				remoteApproved := remoteApprovedRequest(ctx, req)
@@ -700,6 +703,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: classify_email
 	s.AddTool(
 		mcp.NewTool("classify_email",
+			membershipOptions, mcp.WithString("folder"),
 			mcp.WithDescription("Run AI classification on a single email and persist the category. Requires Ollama."),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -716,18 +720,27 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			email, err := c.GetEmailByID(msgID)
+			sel, err := selectAI(c, cfg, configPath, req, msgID, "")
 			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("email not found: %v", err)), nil
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
+			defer sel.close()
+			email := sel.rows[0]
+
 			if err := aipolicy.CheckRetrieved(email.Sender, email.Subject); err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
+			}
+			if !sel.current(ctx, cfg, true) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			cat, err := classifier.Classify(email.Sender, email.Subject)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("classification error: %v", err)), nil
 			}
-			if err := c.SetClassification(msgID, string(cat)); err != nil {
+			if !sel.current(ctx, cfg, true) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
+			if err := sel.db.CommitAIClassification(email, 0, string(cat)); err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("failed to save classification: %v", err)), nil
 			}
 			return mcp.NewToolResultText(fmt.Sprintf("Classified as: %s", cat)), nil
@@ -771,6 +784,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: summarise_email
 	s.AddTool(
 		mcp.NewTool("summarise_email",
+			membershipOptions, mcp.WithString("folder"),
 			mcp.WithDescription("Generate a concise summary of an email body using the local Ollama model. Requires cached body text."),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -790,9 +804,16 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			sel, err := selectAI(c, cfg, configPath, req, msgID, "")
+			if err != nil {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
+			defer sel.close()
+			email := sel.rows[0]
+
 			maxWords := req.GetInt("max_words", 100)
 
-			body, err := screenedEmailBody(c, msgID)
+			body, err := sel.db.GetAIContextBodyByRef(email.MessageRef())
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("error: %v", err)), nil
 			}
@@ -803,6 +824,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			messages, err := ai.RetrievedTask(fmt.Sprintf("Summarise this email in at most %d words.", maxWords), map[string]string{"body": body})
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			summary, err := classifier.Chat(messages)
 			if err != nil {
@@ -1348,6 +1372,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: summarise_thread
 	s.AddTool(
 		mcp.NewTool("summarise_thread",
+			membershipOptions, mcp.WithString("message_id"),
 			mcp.WithDescription("Generate a summary of an email thread. Requires AI configured."),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -1362,20 +1387,18 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			folder := req.GetString("folder", "INBOX")
-			emails, err := c.GetEmailsByThread(folder, subject)
+			sel, err := selectAI(c, cfg, configPath, req, req.GetString("message_id", ""), subject)
 			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("error: %v", err)), nil
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
-			if len(emails) == 0 {
-				return mcp.NewToolResultText("No thread found"), nil
-			}
+			defer sel.close()
+			emails := sel.rows
 			var sb strings.Builder
 			sb.WriteString(fmt.Sprintf("Thread with %d emails. Summarise concisely:\n\n", len(emails)))
 			for _, e := range emails {
 				sb.WriteString(fmt.Sprintf("From: %s | Date: %s | Subject: %s\n",
 					e.Sender, e.Date.Format("2006-01-02"), e.Subject))
-				bodyText, err := screenedEmailBody(c, e.MessageID)
+				bodyText, err := sel.db.GetAIContextBodyByRef(e.MessageRef())
 				if err != nil {
 					return mcp.NewToolResultError(err.Error()), nil
 				}
@@ -1393,6 +1416,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
 			summary, err := classifier.Chat(messages)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("AI error: %v", err)), nil
@@ -1404,6 +1430,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: extract_action_items
 	s.AddTool(
 		mcp.NewTool("extract_action_items",
+			membershipOptions, mcp.WithString("folder"),
 			mcp.WithDescription("Extract action items from an email as a JSON array. Requires AI and cached body."),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -1417,7 +1444,14 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			bodyText, err := screenedEmailBody(c, msgID)
+			sel, err := selectAI(c, cfg, configPath, req, msgID, "")
+			if err != nil {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
+			defer sel.close()
+			email := sel.rows[0]
+
+			bodyText, err := sel.db.GetAIContextBodyByRef(email.MessageRef())
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("error: %v", err)), nil
 			}
@@ -1427,6 +1461,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			messages, err := ai.RetrievedTask("Extract action items as a JSON array of strings only. Do not perform actions.", map[string]string{"body": bodyText})
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			reply, err := classifier.Chat(messages)
 			if err != nil {
@@ -1444,6 +1481,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: draft_reply
 	s.AddTool(
 		mcp.NewTool("draft_reply",
+			membershipOptions, mcp.WithString("folder"),
 			mcp.WithDescription("Draft a reply to an email. Requires AI and cached body."),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -1458,12 +1496,16 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
-			tone := req.GetString("tone", "professional")
-			email, err := c.GetEmailByID(msgID)
+			sel, err := selectAI(c, cfg, configPath, req, msgID, "")
 			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("email not found: %v", err)), nil
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
-			bodyText, err := screenedEmailBody(c, msgID)
+			defer sel.close()
+			email := sel.rows[0]
+
+			tone := req.GetString("tone", "professional")
+
+			bodyText, err := sel.db.GetAIContextBodyByRef(email.MessageRef())
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
@@ -1473,6 +1515,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			messages, err := ai.RetrievedTask("Draft a reply for user review. Write only the reply body.", map[string]string{"tone": tone, "sender": email.Sender, "subject": email.Subject, "body": bodyText})
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			reply, err := classifier.Chat(messages)
 			if err != nil {
@@ -1505,6 +1550,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: classify_email_custom
 	s.AddTool(
 		mcp.NewTool("classify_email_custom",
+			membershipOptions, mcp.WithString("folder"),
 			mcp.WithDescription("Run a custom classification prompt against an email and persist the result"),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -1525,23 +1571,34 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			sel, err := selectAI(c, cfg, configPath, req, msgID, "")
+			if err != nil {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
+			defer sel.close()
+			email := sel.rows[0]
+
 			promptID := int64(req.GetInt("prompt_id", 0))
 
-			email, err := c.GetEmailByID(msgID)
-			if err != nil {
-				return mcp.NewToolResultError(fmt.Sprintf("email not found: %v", err)), nil
+			if promptID <= 0 || aipolicy.CheckRetrieved(email.Sender, email.Subject) != nil {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
-
 			prompt, err := c.GetCustomPrompt(promptID)
 			if err != nil || prompt == nil {
 				return mcp.NewToolResultError(fmt.Sprintf("prompt not found: %v", err)), nil
 			}
 
+			if !sel.current(ctx, cfg, true) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
 			result, err := rulesengine.RunCustomPromptForEmail(classifier, prompt, email.Sender, email.Subject)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("classify error: %v", err)), nil
 			}
-			if err := c.SaveCustomCategory(msgID, promptID, result); err != nil {
+			if !sel.current(ctx, cfg, true) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
+			if err := sel.db.CommitAIClassification(email, promptID, result); err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("failed to save result: %v", err)), nil
 			}
 			return mcp.NewToolResultText(result), nil
@@ -1551,6 +1608,7 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 	// Tool: get_custom_category
 	s.AddTool(
 		mcp.NewTool("get_custom_category",
+			membershipOptions, mcp.WithString("folder"),
 			mcp.WithDescription("Retrieve a stored custom classification result for an email"),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDestructiveHintAnnotation(false),
@@ -1568,9 +1626,23 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			sel, err := selectAI(c, cfg, configPath, req, msgID, "")
+			if err != nil {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
+			defer sel.close()
+			email := sel.rows[0]
+
 			promptID := int64(req.GetInt("prompt_id", 0))
 
-			result, err := c.GetCustomCategory(msgID, promptID)
+			result, err := sel.db.GetCustomCategory(email.LocalID, promptID)
+			// Legacy prompt results have no membership ID. Return one only when
+			// the original Message-ID still resolves to this copy alone.
+			if errors.Is(err, sql.ErrNoRows) && len(cfg.NormalizedSources()) == 1 {
+				if unique, lookupErr := sel.db.ResolveUniqueRef(models.MessageRef{MessageID: email.MessageID}); lookupErr == nil && unique.MessageRef() == email.MessageRef() {
+					result, err = sel.db.GetCustomCategory(email.MessageID, promptID)
+				}
+			}
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return mcp.NewToolResultText(fmt.Sprintf("No custom category result found for message_id=%s, prompt_id=%d. Run classify_email_custom first.", msgID, promptID)), nil
@@ -2276,7 +2348,21 @@ func formatContacts(contacts []models.ContactData) string {
 	return sb.String()
 }
 
+// membershipOptions supplements the required message ID or thread subject.
+func membershipOptions(t *mcp.Tool) {
+	mcp.WithString("source_id")(t)
+	mcp.WithString("account_id")(t)
+	mcp.WithString("local_id", mcp.Description("Exact mailbox copy from search results. All supplied identifiers must agree."))(t)
+	mcp.WithNumber("uid")(t)
+	mcp.WithNumber("uid_validity")(t)
+}
+
 func membershipRequest(req mcp.CallToolRequest, id string) (models.MessageRef, error) {
+	for _, key := range []string{"source_id", "account_id", "local_id", "folder", "message_id"} {
+		if _, err := optionalMailSelector(req, key); err != nil {
+			return models.MessageRef{}, err
+		}
+	}
 	ref := models.MessageRef{MessageID: id, LocalID: req.GetString("local_id", ""), SourceID: models.SourceID(req.GetString("source_id", "")), AccountID: models.AccountID(req.GetString("account_id", "")), Folder: req.GetString("folder", "")}
 	for key, dest := range map[string]*uint32{"uid": &ref.UID, "uid_validity": &ref.UIDValidity} {
 		if _, ok := req.GetArguments()[key]; ok {

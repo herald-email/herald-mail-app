@@ -74,6 +74,11 @@ func (c *Cache) purgeScope(account models.AccountID, sourceIDs []models.SourceID
  )=1)`, account, string(sources)); err != nil {
 		return fmt.Errorf("purge folder names: %w", err)
 	}
+	if _, err := tx.Exec(`DELETE FROM custom_categories WHERE message_id IN (
+ SELECT local_id FROM emails WHERE (?1<>'' AND account_id=?1) OR
+ ((?1='' OR account_id IN ('','default')) AND source_id<>'' AND source_id IN (SELECT value FROM json_each(?2))))`, account, string(sources)); err != nil {
+		return err
+	}
 	for _, table := range []string{"custom_categories", "rule_action_log"} {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE message_id IN (SELECT message_id FROM emails WHERE "+scope+")", args...); err != nil {
 			return fmt.Errorf("purge %s: %w", table, err)

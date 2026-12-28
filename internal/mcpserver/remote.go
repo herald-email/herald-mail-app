@@ -222,11 +222,14 @@ func remoteServerOptions() []server.ServerOption {
 				allowed := identity.allows(req.Params.Name)
 				log.Printf("remote MCP client=%q subject=%q tool=%q authorized=%t", identity.clientID, identity.subject, req.Params.Name, allowed)
 				if !allowed {
+					if attachmentRead(req) {
+						return partError("denied"), nil
+					}
 					return mcp.NewToolResultError("Remote access denied: insufficient scope or tool unavailable"), nil
 				}
 				if req.Params.Name == "get_attachment" {
-					if value, supplied := req.GetArguments()["dest_path"]; supplied && value != "" && value != nil {
-						return mcp.NewToolResultError("Remote attachment download cannot write to the laptop filesystem"), nil
+					if _, supplied := req.GetArguments()["dest_path"]; supplied {
+						return attachmentState(mcp.NewToolResultError("Remote attachment download cannot write to the laptop filesystem"), "denied"), nil
 					}
 				}
 				return next(ctx, req)

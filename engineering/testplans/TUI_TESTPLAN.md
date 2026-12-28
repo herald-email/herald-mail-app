@@ -3315,6 +3315,7 @@ Use a synthetic two-mail-source profile with an INBOX in each, a known empty fol
 
 Use synthetic accounts with colliding IDs and a recording model. Confirm that previewing mail and inspecting an attachment are separate operations.
 
+- [x] Press F10 on the synthetic JPEG in the Timeline preview. Check the exact visible text, no automatic model calls and unchanged preview content. Press F10 again to dismiss the result.
 - [x] Open, refresh and switch previews with inline images. Verify local rendering, zero model calls, explicit extraction and an accessible unavailable state.
 - [x] Select a PNG, JPEG, PDF or DOCX part, request text and change accounts before completion. Discard stale output. Show only complete screened text on success and never change flags or save files during inspection.
 - [x] Toggle flags on both copies of one message independently. Reopen after mailbox reset and confirm stale text and tags are gone.

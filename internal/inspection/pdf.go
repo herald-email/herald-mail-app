@@ -20,8 +20,14 @@ import (
 var excludedPDF = regexp.MustCompile(`/(?:[[:alnum:]]*#[[:xdigit:]]{2}|ObjStm|XRef|Prev|Encrypt|AcroForm|JavaScript|JS|AA|OpenAction|Action|A\b|Launch|URI|GoTo|FileSpec|Filespec|Embedded|EF\b|F\b|RichMedia|Sound|Movie|SubmitForm|ImportData|XFA|Annots|OCProperties|OCG|OCMD|UserUnit|PageMode|Collection|3D|JBIG2Decode|JPXDecode)`)
 
 func pdfProfile(b []byte) bool {
-	return bytes.HasPrefix(b, []byte("%PDF-1.")) && bytes.HasSuffix(bytes.TrimSpace(b), []byte("%%EOF")) && bytes.Count(b, []byte("startxref")) == 1 && bytes.Count(b, []byte("%%EOF")) == 1 && !excludedPDF.Match(b)
+	_, tail, ok := bytes.Cut(b, []byte("startxref"))
+	if !ok {
+		return false
+	}
+	off, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(tail)), "%%EOF")))
+	return err == nil && off > 0 && off < len(b) && bytes.HasPrefix(b[off:], []byte("xref")) && bytes.HasPrefix(b, []byte("%PDF-1.")) && bytes.HasSuffix(bytes.TrimSpace(b), []byte("%%EOF")) && bytes.Count(b, []byte("startxref")) == 1 && bytes.Count(b, []byte("%%EOF")) == 1 && !excludedPDF.Match(b)
 }
+
 func pageCount(info string) (int, error) {
 	n, dimensions, rotations := 0, 0, 0
 	checks := map[string]string{"Encrypted": "no", "Form": "none", "JavaScript": "no"}
@@ -62,9 +68,14 @@ func pageCount(info string) (int, error) {
 	}
 	return n, nil
 }
+
 func readPDF(ctx context.Context, b []byte) (channels, error) {
 	if !pdfProfile(b) {
 		return channels{}, errUnsupported
+	}
+	count, err := run(ctx, "worker", []string{workerArg, "application/pdf"}, b, 8)
+	if err != nil {
+		return channels{}, err
 	}
 	info, err := run(ctx, "pdfinfo", []string{"-f", "1", "-l", "5", "-box", "-"}, b, 64<<10)
 	if err != nil {
@@ -73,6 +84,9 @@ func readPDF(ctx context.Context, b []byte) (channels, error) {
 	n, err := pageCount(string(info))
 	if err != nil {
 		return channels{}, err
+	}
+	if string(count) != strconv.Itoa(n) {
+		return channels{}, errIncomplete
 	}
 	var c channels
 	remaining := aipolicy.MaxRetrievedBytes
@@ -92,6 +106,7 @@ func readPDF(ctx context.Context, b []byte) (channels, error) {
 	}
 	return c, nil
 }
+
 func pdfPage(ctx context.Context, b []byte, p string, remaining int) (string, string, error) {
 	native, err := run(ctx, "pdftotext", []string{"-f", p, "-l", p, "-raw", "-nopgbrk", "-enc", "UTF-8", "-", "-"}, b, remaining)
 	if err != nil {

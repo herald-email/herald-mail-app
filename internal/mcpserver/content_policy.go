@@ -54,16 +54,6 @@ func resolveMembership(c *cache.Cache, cfg *config.Config, path string, ref mode
 	return c, e, noop, err
 }
 
-// Screen plaintext and available original HTML before truncating or returning
-// it to a model/client. Never modify the underlying cached message.
-func screenedEmailBody(c *cache.Cache, id string) (string, error) {
-	email, err := c.GetEmailByID(id)
-	if err != nil {
-		return "", err
-	}
-	return c.GetAIContextBodyByRef(email.MessageRef())
-}
-
 // readMCPEmailBody falls back to the private daemon for an uncached message.
 // The cache supplies the canonical identity; caller input cannot select a
 // different account or folder. Both original HTML and plain text are screened.
@@ -142,6 +132,20 @@ func screenMCPResponse(req mcp.CallToolRequest, result *mcp.CallToolResult) *mcp
 		default:
 			return result
 		}
+	}
+	if attachmentRead(req) {
+		if result.IsError {
+			if meta, ok := result.StructuredContent.(map[string]any); ok {
+				if state, ok := meta["state"].(string); ok {
+					return attachmentState(result, state)
+				}
+			}
+			return partError("unavailable")
+		}
+		if screenMCPResult(result).IsError {
+			return partError("withheld")
+		}
+		return attachmentState(result, "screened")
 	}
 	status := "text_screened"
 	result = screenMCPResult(result)

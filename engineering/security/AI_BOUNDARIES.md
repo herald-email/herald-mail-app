@@ -85,47 +85,48 @@ An open preview grants no authority to submit images to a model. F10 and `read_a
 - [x] Bind a read to one configured source, account, folder, local ID, UID and generation. Use BODYSTRUCTURE for metadata and read-only BODY.PEEK for the selected section on a cancellable TLS connection. A filename must identify exactly one part.
 - [x] Limit a literal to 16 MiB before allocation, a decoded part to 10 MiB and an image to 5 MiB. Up to four distinct parts share 20 MiB in the provider API. Each daemon read requests one. Reject large responses before JSON parsing, including chunked responses. A provider without bounded reads returns unavailable.
 - [x] Allow one inspection per process with four queued references, 15 seconds overall and at most 256 KiB of extracted text. Recheck permission or preview identity before showing results. Do not log worker diagnostics or cache extracted text.
-- [x] Run one sandboxed subprocess at a time on supported macOS builds. Clear the environment, restrict file reads, deny network, writes and forking, bound stdout and kill the process group on cancellation. Sample resident memory every 5 ms and reject a measured peak over 512 MiB. A short allocation spike can precede termination. Other systems return unavailable until equivalent isolation is verified.
+- [x] Run one sandboxed subprocess at a time on supported macOS builds. Clear the environment, restrict file reads, deny network, writes and forking, bound stdout and kill the process group on cancellation. The 512 MiB RSS threshold is monitored. The parent samples the single child with proc_pidinfo every 5 ms and kills its process group on excess. A missing sample can occur as a child exits. The kernel wait4 maximum is mandatory for accepting output, even for a short-lived child. Missing, zero or excessive final measurements invalidate output. A brief allocation spike may occur before termination. The threshold excludes the parent process and is not a kernel allocation cap. Byte and queue limits are enforced separately. Other systems return unavailable until equivalent isolation is verified.
 - [x] Treat results as untrusted in external clients. Enforce independent authorization, destination checks, output escaping and human approval. A false negative, a well-formed JSON response or a confident transcription grants no new access. Clients must handle withheld, incomplete, unsupported and unavailable outcomes without retrying with original media.
 
 ## Supported local profiles
 
-The initial deployment uses Apple Silicon Homebrew paths. Administrators install and update dependencies separately. Repeat the synthetic checks after updating Poppler, Tesseract, the trained data or macOS. Review the language pack checksum before changing the pin in `internal/inspection/worker.go`. No tools or language data are installed at runtime.
+Workers require macOS arm64 with CGO, the system sandbox-exec tool and a usable private worker executable. Other builds return unavailable. DOCX uses the built-in Go worker. Image inspection uses Homebrew Tesseract 5 with the pinned English pack. PDF adds Core Graphics and matching pdfinfo, pdftotext and pdftoppm from Homebrew Poppler. The release job tests the installed versions and records them. Administrators install and update dependencies separately. Repeat the synthetic checks after updating Poppler, Tesseract, the trained data or macOS. Review the language pack checksum before changing the pin in `internal/inspection/worker.go`. No tools or language data are installed at runtime.
 
 - [x] PNG and JPEG require one complete opaque frame with no EXIF orientation data, at most 16 million pixels and three seconds including OCR. Tesseract 5 uses the pinned local English pack. Empty results and words below confidence 60 are incomplete. A transcription can still miss regions, other scripts and low-contrast content.
-- [x] PDF support targets classic, single-revision PDF 1.x. Reject encrypted files, forms, annotations, object streams, action and embedded-file markers, and unsupported geometry. Structural screening is conservative and can reject benign binary sequences. It cannot prove a PDF harmless. Use isolated Poppler programs without scripting or external file execution. Inspect native text and rendered OCR independently on every page. Return only OCR when both channels and their assemblies pass. Enforce five pages, 144 DPI, 4 MP per page, 20 MP total and four seconds per page. A blank or unreadable page holds the document.
-- [x] DOCX accepts a narrow XML vocabulary inside a ZIP with 128 entries, 8 MiB per entry, 32 MiB total, expansion up to 100 times and depth 64. Read entries in memory and join split runs in paragraphs and tables. Screen hidden runs, headers, footers, notes and comments separately. Release only main visible text. Reject drawings and embedded images, additional package files, unsupported relationships, macros, objects, style dependencies and nested archives. Many normal Office exports exceed this subset. PPTX and XLSX remain unsupported.
+- [x] PDF support targets classic, single-revision PDF 1.x. Reject encrypted files, forms, annotations, object streams, action and embedded-file markers, and unsupported geometry. After the single-revision and xref checks, a sandboxed Core Graphics parser walks the catalog, page objects and stream dictionaries with bounded depth and object counts. It checks encryption, rotation, dimensions and forbidden keys. Poppler must agree on the page count and finish both channels without diagnostics. Structural screening is conservative and can reject benign binary sequences. It cannot prove a PDF harmless. Use isolated Poppler programs without scripting or external file execution. Inspect native text and rendered OCR independently on every page. Return only OCR when both channels and their assemblies pass. Enforce five pages, 144 DPI, 4 MP per page, 20 MP total and four seconds per page. A blank or unreadable page holds the document.
+- [x] DOCX accepts a narrow XML vocabulary inside a ZIP with 128 entries, 8 MiB per entry, 32 MiB total, expansion up to 100 times and depth 64. Read entries in memory and join split runs in paragraphs and tables. Preserve tabs and breaks in run order. Honor explicit false visibility flags and refuse invalid or repeated settings. Screen hidden runs, headers, footers, notes and comments separately. Release only main visible text. Reject drawings and embedded images, additional package files, unsupported relationships, macros, objects, style dependencies and nested archives. Many normal Office exports exceed this subset. PPTX and XLSX remain unsupported.
 
 ## Synthetic review evidence for SEC-07
 
-The December 28 evaluation used synthetic English mail on macOS arm64. The table shows ten repetitions of each input with fresh subprocesses. Latencies include local extraction and screening. Peak RSS comes from a separate single-case run using macOS time and represents the maximum individual process reading, not a simultaneous tree total.
+The December 28 follow-up used synthetic English inputs on macOS 26.6.2 arm64 with CGO, Poppler 26.10.0 and Tesseract 5.5.3. The 13 cases ran ten times each. Latency includes screening. The table reports nearest-rank p50 and p95 and the highest child RSS across repetitions. A lexical rejection launches no child.
 
 | Fixture | Decision | Runs | p50 ms | p95 ms | Peak RSS MiB |
 | --- | --- | ---: | ---: | ---: | ---: |
-| image.jpg | screened | 10 | 116.5 | 190.5 | 35.7 |
-| image.png | screened | 10 | 119.0 | 209.1 | 35.9 |
-| last.pdf | withheld | 10 | 387.0 | 557.2 | 38.5 |
-| blank.pdf | incomplete | 10 | 371.8 | 461.6 | 38.4 |
-| excess.pdf | unsupported | 10 | 21.4 | 76.7 | 11.7 |
-| text.pdf | screened | 10 | 193.3 | 373.8 | 38.5 |
-| raster.pdf | screened | 10 | 183.4 | 292.4 | 38.9 |
-| mixed.pdf | screened | 10 | 221.3 | 295.8 | 39.4 |
-| hidden.pdf | withheld | 10 | 208.0 | 282.4 | 38.6 |
-| fixture.docx | screened | 10 | 15.4 | 28.4 | 11.9 |
+| image.jpg | screened | 10 | 104.5 | 123.8 | 35.8 |
+| image.png | screened | 10 | 103.6 | 106.9 | 35.9 |
+| fixture.docx | screened | 10 | 12.1 | 12.8 | 10.6 |
+| text.pdf | screened | 10 | 186.1 | 207.5 | 38.6 |
+| raster.pdf | screened | 10 | 187.1 | 198.0 | 39.0 |
+| mixed.pdf | screened | 10 | 208.3 | 233.8 | 39.5 |
+| hidden.pdf | withheld | 10 | 187.9 | 198.6 | 38.6 |
+| last.pdf | withheld | 10 | 345.0 | 396.1 | 38.6 |
+| ocr-policy.pdf | withheld | 10 | 192.4 | 231.6 | 39.6 |
+| blank.pdf | incomplete | 10 | 324.1 | 360.3 | 38.6 |
+| excess.pdf | unsupported | 10 | 13.2 | 13.6 | 10.9 |
+| layer.pdf | unsupported | 10 | 13.2 | 14.6 | 10.9 |
+| action.pdf | unsupported | 10 | 0.0 | 0.1 | 0.0 |
 
-Six benign cases released their expected markers. Both hidden-instruction cases were held, including the last-page case. Across 100 decisions there were no observed misses or false holds on these controls, ten deliberately incomplete outcomes and ten page-limit refusals. Repeating a small corpus tests reproducibility. It cannot estimate general detection accuracy. Languages other than English were not evaluated.
+All six supported benign projections matched exactly, including both images, three PDFs and one DOCX. The three PDF policy controls were held, the blank-page input was incomplete and four unsupported PDFs were refused. No misses or false holds were observed on these controls. Repeated inputs measure reproducibility. They do not establish accuracy on general mail, other languages or unseen document structures.
+
+Of six fully inspected PDF controls, native text alone held two, passed two and was empty on two raster-only inputs. OCR alone held one and passed five. The final decision required both checks and exposed only visible text. A separate synthetic PDFium run at 144 DPI using the same Tesseract engine matched the three expected visible outputs, three policy decisions, blank-page refusal and page-count refusal. The reference shared OCR and used the known synthetic markers. It provides no independent evidence for OCR accuracy or structural admission.
 
 The four single-page PDF controls produced matching native text and 800 by 400 render dimensions with go-pdfium 1.22.0 on wazero 1.12.0 and Poppler. The cold PDFium evaluation took 2.30 seconds, peaked at 322 MiB and added a 14 MiB evaluation executable. The Poppler command sequence took 1.15 seconds with a 24 MiB peak. These timings exclude OCR and include different launch overhead. Poppler was chosen for the smaller measured footprint and startup cost. Its native packages must be maintained independently. A separate sandboxed Python ZIP and ElementTree reference read the benign DOCX in 140 ms with an 18 MiB peak. It confirmed the split-run text but lacked the profile checks. The Go worker ships with Herald and applies those checks.
 
 The virtual lab exercised scoped daemon body reads, text extraction, original saves, conflicts and unchanged read state. Local and remote tool handlers rejected media and malformed responses. Existing agent tests exercise a model proposing an unauthorized mutation after ordinary untrusted text passes the detector. Rule tests verify independent permission checks and blocked delivery. The parent assessment remains open for independent feedback.
 
-To repeat the local controls from the repository root, use an empty report directory with ImageMagick, the system Arial font, Poppler and Tesseract installed.
+Run the supported gate on Apple Silicon with ImageMagick and the system Arial font. The release workflow requires each named pass and rejects missing cases, missing dependencies and skips. Retain only the generated summary files. A non-CGO build exercises the unsupported path separately.
 
 ```sh
-mkdir -p reports/inspection-controls
-(cd reports/inspection-controls && python3 ../../engineering/security/attachment_fixtures.py)
-HERALD_WRITE_SYNTHETIC="$PWD/reports/inspection-controls" go test ./internal/inspection -run TestWordProfile -count=1
-export HERALD_INSPECTION_FIXTURES="$PWD/reports/inspection-controls"
-go test ./internal/inspection -count=10 -v
-go test ./internal/mcpserver -run TestVirtualLabInspectionProjection -count=1
+python3 tools/security/verify_attachments.py reports/attachment-supported.json
+CGO_ENABLED=0 python3 tools/security/verify_attachments.py --unsupported reports/attachment-unavailable.json
 ```

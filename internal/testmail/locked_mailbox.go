@@ -11,7 +11,8 @@ import (
 // out-of-band deliveries must use the same per-account lock.
 type labUser struct {
 	backend.User
-	mu *sync.Mutex
+	mu      *sync.Mutex
+	account *Account
 }
 
 func (u *labUser) GetMailbox(name string) (backend.Mailbox, error) {
@@ -21,7 +22,7 @@ func (u *labUser) GetMailbox(name string) (backend.Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &labMailbox{m, u.mu}, nil
+	return &labMailbox{m, u.mu, u.account}, nil
 }
 
 func (u *labUser) ListMailboxes(subscribed bool) ([]backend.Mailbox, error) {
@@ -29,14 +30,15 @@ func (u *labUser) ListMailboxes(subscribed bool) ([]backend.Mailbox, error) {
 	defer u.mu.Unlock()
 	boxes, err := u.User.ListMailboxes(subscribed)
 	for i, m := range boxes {
-		boxes[i] = &labMailbox{m, u.mu}
+		boxes[i] = &labMailbox{m, u.mu, u.account}
 	}
 	return boxes, err
 }
 
 type labMailbox struct {
 	backend.Mailbox
-	mu *sync.Mutex
+	mu      *sync.Mutex
+	account *Account
 }
 
 func (m *labMailbox) ListMessages(uid bool, set *imap.SeqSet, items []imap.FetchItem, out chan<- *imap.Message) error {
@@ -44,6 +46,11 @@ func (m *labMailbox) ListMessages(uid bool, set *imap.SeqSet, items []imap.Fetch
 	// Copy the mutable flags before releasing the mailbox. Do not hold the
 	// account lock while the server waits on a slow client.
 	m.mu.Lock()
+	if m.account != nil && m.account.fetchTrace != nil {
+		for _, item := range items {
+			*m.account.fetchTrace = append(*m.account.fetchTrace, string(item))
+		}
+	}
 	var messages []*imap.Message
 	ch := make(chan *imap.Message)
 	done := make(chan error, 1)

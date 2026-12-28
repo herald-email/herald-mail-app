@@ -58,6 +58,9 @@ func (c *Cache) clearGeneration(folder string, validity uint32) error {
 			return err
 		}
 	}
+	if _, err = tx.Exec(`DELETE FROM custom_categories WHERE message_id IN (`+members+`)`, args...); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`DELETE FROM emails WHERE folder=? AND (?='' OR (source_id=? AND account_id=?))`, args...); err != nil {
 		return err
 	}

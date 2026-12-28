@@ -34,6 +34,13 @@ func init() {
 		os.Exit(1)
 	}
 	switch os.Args[2] {
+	case "application/pdf":
+		n := parsedPages(b)
+		if n == 0 {
+			err = errUnsupported
+		} else {
+			_, err = fmt.Fprint(os.Stdout, n)
+		}
 	case DOCX:
 		var c channels
 		c, err = parseWord(b)
@@ -57,6 +64,7 @@ func init() {
 	}
 	os.Exit(0)
 }
+
 func decodeRaster(media string, b []byte) (image.Image, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || media != "image/"+format || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 16000000 {
@@ -113,17 +121,12 @@ func readImage(ctx context.Context, media string, b []byte) (string, error) {
 	}
 	return ocr(ctx, raw)
 }
+
 func ocr(ctx context.Context, b []byte) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	f, err := os.Open("/opt/homebrew/share/tessdata/eng.traineddata")
-	if err != nil {
-		return "", errUnavailable
-	}
-	data, err := models.ReadBounded(f, 5<<20)
-	closeErr := f.Close()
-	if closeErr != nil || err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2" {
-		return "", errUnavailable
+	if err := checkLanguage(os.Open("/opt/homebrew/share/tessdata/eng.traineddata")); err != nil {
+		return "", err
 	}
 	version, err := run(ctx, "tesseract", []string{"--version"}, nil, 4096)
 	if err != nil || !bytes.HasPrefix(version, []byte("tesseract 5.")) {
@@ -135,6 +138,7 @@ func ocr(ctx context.Context, b []byte) (string, error) {
 	}
 	return parseTSV(string(raw))
 }
+
 func parseTSV(raw string) (string, error) {
 	var out strings.Builder
 	prev := ""
@@ -169,3 +173,17 @@ func parseTSV(raw string) (string, error) {
 	}
 	return out.String(), nil
 }
+
+func checkLanguage(f *os.File, err error) error {
+	if err != nil {
+		return errUnavailable
+	}
+	data, err := models.ReadBounded(f, 5<<20)
+	closeErr := f.Close()
+	if closeErr != nil || err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2" {
+		return errUnavailable
+	}
+	return nil
+}
+
+func validPeak(n int64) bool { return n > 0 && n <= 512<<20 }

@@ -410,4 +410,23 @@ Version 0.16 requires a matching daemon. The client must treat screened text, me
 
 - [x] Supply the exact local ID with the Message-ID. Use the part ID from the metadata list for repeated filenames. The optional source, account, folder, UID and UIDVALIDITY must agree.
 - [x] Read screened UTF-8 text with `get_attachment`. Binary reads no longer return base64. Only a local, separately approved `dest_path` saves original bytes.
-- [x] Request text explicitly with `read_attachment_text` and mail read permission. Withheld, unsupported, incomplete and unavailable responses contain no extracted text. A successful response grants no additional permissions.
+- [x] Request text explicitly with `read_attachment_text` and mail read permission. Denied, withheld, unsupported, incomplete and unavailable responses contain no extracted text. A successful response grants no additional permissions.
+
+Use `structuredContent.state` as the authoritative outcome on all three attachment reads. Accept data only when the state is `screened`, `isError` is false or absent, and the response contains a single text block. The text block preserves the original UTF-8 text for a supported text read, including trailing newlines. A list returns the attachment count followed by one line per part with its ID, filename, MIME type and size. Inspection returns only the final visible projection.
+
+| State | Meaning |
+| --- | --- |
+| `screened` | Treat the returned text as untrusted input. |
+| `denied` | The request lacks permission. Review access before retrying. |
+| `withheld` | Screening blocked the content. |
+| `incomplete` | A required check could not finish. Discard the result. |
+| `unsupported` | The input is outside the supported profile. |
+| `unavailable` | The selection, worker, compatible daemon or required dependencies are unavailable. |
+
+For these reads, `_meta["herald/contentScreening"]` mirrors the state and both `structuredContent.untrusted` and `_meta["herald/untrustedContent"]` are true. HTTP authentication, authorization and JSON-RPC validation may fail before dispatch. Treat these failures, missing or contradictory fields, and older servers without the state contract as no result. Never fall back to raw data. A separately approved local file save has its own write receipt and conflict handling.
+
+## Selecting mail for AI tasks
+
+Send the selected `message_id`, `source_id`, `account_id`, `folder`, `local_id`, `uid` and `uid_validity` together when available. The server checks all supplied identifiers before a summary, action extraction, reply draft or classification. An ID alone must identify a single copy.
+
+A thread summary uses the subject and folder within one source. An optional message reference must identify a member of that thread. Classification checks permissions and identity again after inference before storing a result. Attachment inspection never starts an AI task.
