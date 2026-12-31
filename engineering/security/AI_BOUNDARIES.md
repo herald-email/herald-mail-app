@@ -76,7 +76,19 @@ go test -race -p 2 ./internal/app ./internal/daemon ./internal/mcpserver -run 'T
 
 The Go content policy screens untrusted retrieved text locally, including bounded decoded HTML entities, URL/base64 candidates, Unicode normalization and selected instruction, hidden-text and credential-request patterns. It does not rewrite the cached original. Flagged AI task inputs are held; agent text and MCP results return a bounded notice or error with no original excerpt. The guards process available full cached plain text and HTML before snippet truncation. Classification covers sender and subject; quick replies and Compose cover retrieved context; task and agent outputs remain subject to the existing scope and approval rules. Calendar summary fields and structured MCP/agent text are screened.
 
-This is a heuristic defense-in-depth layer. It can miss paraphrases, languages, complex encodings and visual instructions, and can withhold legitimate security discussions. Original messages remain available for manual reading. Timeline previews keep original media local. Explicit inspection covers a limited set of images and documents. Unsupported formats have no extraction coverage. External MCP clients must treat all returned data as untrusted and enforce their own processing and action policies. The detector must not be used to grant authority or to claim a provider or model is immune to prompt injection.
+This is a heuristic defense-in-depth layer. It can miss paraphrases, languages, complex encodings and visual instructions, and can withhold legitimate security discussions. Original messages remain available for manual reading. Timeline previews keep original media local. Explicit inspection covers a limited set of images and documents. Unsupported formats have no extraction coverage. External MCP clients must treat all returned data as untrusted and enforce their own processing and action policies. The detector must not be used to grant authority or to claim a provider or model is immune to prompt injection. A missed phrase never expands tool scope, write consent or rule authority.
+
+| Retrieved source | Input screening | Output handling | Independent authority |
+| --- | --- | --- | --- |
+| Sender, subject, cached plain text and HTML | Full decoded fields before truncation | MCP and agent results screened again | User request, account scope and sharing grants |
+| Thread snippets and quoted Compose context | Full cached body, then task framing | Drafts and summaries remain untrusted suggestions | Local review before send or save |
+| Quick replies | Full body and HTML before the preview cut | Suggestions stay in the local UI | User selects a reply; send is separate |
+| Calendar titles and nearby events | Field screening before summary assembly | Summary text is display-only | Calendar writes need their own confirmation |
+| Memory excerpts | Agent tool returns screened as structured data | Withheld notices replace flagged payloads | Memory tools require explicit memory intent |
+| Attachment metadata and extracted text | Filename, type and extracted channels | Typed refusal or untrusted screened text | Inspection grants no model, save or rule authority |
+| Enabled automation | Match uses configured triggers | Flagged webhook payloads are held | Enabled rules keep only their configured actions |
+
+Summaries, drafts, subject suggestions, classifications and extracted actions are untrusted model output. Herald validates structured extraction, keeps classification writes on the selected copy, and never treats a well-formed reply as approval to send, delete, create rules or change sharing.
 
 ## Attachment inspection and client responsibilities
 
