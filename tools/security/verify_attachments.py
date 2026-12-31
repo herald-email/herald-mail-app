@@ -27,9 +27,10 @@ CHECKS = {
     "mcpserver": """AICopyAdmission AIRejectsMissingConsent AISeparateCacheThreadAndCustom AttachmentOutcomes
         AttachmentTransportMatrix InspectionTransportRecovery AttachmentReadAndApprovalBoundaries LegacyDaemonAttachmentRefusal
         VirtualLabInspectionProjection PartTransportEscapingAndLimits RemoteAttachmentCannotWriteToDisk
-        VirtualLabDaemonBackedMCPForwardAndAttachments MCPReviewIsLocalAndChecksRevocationAfterApproval""",
+        VirtualLabDaemonBackedMCPForwardAndAttachments MCPReviewIsLocalAndChecksRevocationAfterApproval
+        MCPDetectorMissDoesNotGrantAuthority MCPScreenRetrievedBodyBeforeReturnOrInference""",
     "imap": "BoundedPartsMailLab AggregatePartsMailLab PartSelectionLimits",
-    "agent": "AgentUntrustedMailCannotDispatchMutation AgentOutputCannotAuthorizeNewDataTransfers",
+    "agent": "AgentUntrustedMailCannotDispatchMutation AgentDetectorMissCannotDispatchMutation AgentOutputCannotAuthorizeNewDataTransfers",
     "rules": "RulesExternalGuardAndScreeningPreventEgress AutomationRequiresMatchingScopeAndEnabledRule",
 }
 CHANNELS = ["text.pdf", "mixed.pdf", "raster.pdf", "hidden.pdf", "last.pdf", "ocr-policy.pdf"]
