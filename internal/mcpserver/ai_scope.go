@@ -14,9 +14,10 @@ import (
 )
 
 type aiSelection struct {
-	db    *cache.Cache
-	rows  []*models.EmailData
-	owned bool
+	db     *cache.Cache
+	rows   []*models.EmailData
+	bodies []string
+	owned  bool
 }
 
 func (s *aiSelection) close() {
@@ -30,13 +31,31 @@ func (s *aiSelection) current(ctx context.Context, cfg *config.Config, write boo
 	if ctx.Err() != nil || cfg.CheckSharing("ai") != nil || cfg.CheckSharing("mcp") != nil || write && cfg.CheckSharing("mcp_write") != nil {
 		return false
 	}
-	for _, e := range s.rows {
+	for i, e := range s.rows {
 		row, err := s.db.ResolveUniqueRef(e.MessageRef())
 		if err != nil || row.MessageRef() != e.MessageRef() || row.Sender != e.Sender || row.Subject != e.Subject {
 			return false
 		}
+		if s.bodies != nil {
+			body, err := s.db.GetAIContextBodyByRef(e.MessageRef())
+			if err != nil || body != s.bodies[i] {
+				return false
+			}
+		}
 	}
 	return ctx.Err() == nil
+}
+
+func (s *aiSelection) captureBodies() error {
+	s.bodies = make([]string, len(s.rows))
+	for i, e := range s.rows {
+		body, err := s.db.GetAIContextBodyByRef(e.MessageRef())
+		if err != nil {
+			return err
+		}
+		s.bodies[i] = body
+	}
+	return nil
 }
 
 var errSelection = errors.New("message selection unavailable or ambiguous")

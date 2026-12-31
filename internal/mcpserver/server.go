@@ -825,12 +825,18 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			if err := sel.captureBodies(); err != nil || sel.bodies[0] != body {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
 			if !sel.current(ctx, cfg, false) {
 				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			summary, err := classifier.Chat(messages)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("Ollama error: %v", err)), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			return mcp.NewToolResultText(summary), nil
 		},
@@ -1393,15 +1399,17 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			}
 			defer sel.close()
 			emails := sel.rows
+			sel.bodies = make([]string, len(emails))
 			var sb strings.Builder
 			sb.WriteString(fmt.Sprintf("Thread with %d emails. Summarise concisely:\n\n", len(emails)))
-			for _, e := range emails {
+			for i, e := range emails {
 				sb.WriteString(fmt.Sprintf("From: %s | Date: %s | Subject: %s\n",
 					e.Sender, e.Date.Format("2006-01-02"), e.Subject))
 				bodyText, err := sel.db.GetAIContextBodyByRef(e.MessageRef())
 				if err != nil {
 					return mcp.NewToolResultError(err.Error()), nil
 				}
+				sel.bodies[i] = bodyText
 				if err := aipolicy.CheckRetrieved(e.Sender, e.Subject); err != nil {
 					return mcp.NewToolResultError(err.Error()), nil
 				}
@@ -1422,6 +1430,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			summary, err := classifier.Chat(messages)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("AI error: %v", err)), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			return mcp.NewToolResultText(summary), nil
 		},
@@ -1462,12 +1473,18 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			if err := sel.captureBodies(); err != nil || sel.bodies[0] != bodyText {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
 			if !sel.current(ctx, cfg, false) {
 				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			reply, err := classifier.Chat(messages)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("AI error: %v", err)), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			var items []string
 			if err := json.Unmarshal([]byte(reply), &items); err != nil || items == nil {
@@ -1509,6 +1526,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil
 			}
+			if err := sel.captureBodies(); err != nil || sel.bodies[0] != bodyText {
+				return mcp.NewToolResultError(errSelection.Error()), nil
+			}
 			if bodyText == "" {
 				bodyText = "(body not cached)"
 			}
@@ -1522,6 +1542,9 @@ func newMCPServerWithProfile(c *cache.Cache, classifier ai.AIClient, cfg *config
 			reply, err := classifier.Chat(messages)
 			if err != nil {
 				return mcp.NewToolResultError(fmt.Sprintf("AI error: %v", err)), nil
+			}
+			if !sel.current(ctx, cfg, false) {
+				return mcp.NewToolResultError(errSelection.Error()), nil
 			}
 			return mcp.NewToolResultText(reply), nil
 		},

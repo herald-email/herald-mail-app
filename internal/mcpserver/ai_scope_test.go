@@ -24,6 +24,9 @@ type recordingAI struct {
 func (f *recordingAI) Chat(m []ai.ChatMessage) (string, error) {
 	b, _ := json.Marshal(m)
 	f.inputs = append(f.inputs, string(b))
+	if f.after != nil {
+		f.after()
+	}
 	return `["item"]`, nil
 }
 
@@ -65,15 +68,30 @@ func TestAICopyAdmission(t *testing.T) {
 		for _, bad := range []map[string]any{{}, {"source_id": "other"}, {"source_id": "b", "folder": "INBOX", "uid_validity": 10}, {"source_id": "b", "account_id": "a"}, {"source_id": 42}} {
 			bad["message_id"] = "shared"
 			bad["subject"] = "meeting"
+			before, err := c.MembershipClassifications("INBOX")
+			if err != nil {
+				t.Fatal(err)
+			}
 			f.inputs = nil
 			got := callVirtualLabTool(t, s, 1, tool, bad)
-			if len(f.inputs) != 0 || !strings.Contains(got, `"isError":true`) {
+			cats, err := c.MembershipClassifications("INBOX")
+			if err != nil || len(f.inputs) != 0 || !strings.Contains(got, `"isError":true`) || len(cats) != len(before) {
 				t.Errorf("%s admitted invalid selection", tool)
 			}
+		}
+		catsBefore, err := c.MembershipClassifications("INBOX")
+		if err != nil {
+			t.Fatal(err)
 		}
 		f.inputs = nil
 		args := map[string]any{"message_id": "shared", "subject": "meeting", "source_id": "b", "account_id": "b", "folder": "INBOX", "local_id": selected.LocalID, "uid": 2, "uid_validity": 11}
 		got := callVirtualLabTool(t, s, 2, tool, args)
+		if tool != "classify_email" {
+			catsAfter, err := c.MembershipClassifications("INBOX")
+			if err != nil || len(catsAfter) != len(catsBefore) {
+				t.Errorf("%s wrote a classification", tool)
+			}
+		}
 		want := "payloadbINBOX"
 		if tool == "classify_email" {
 			want = "bINBOX meeting"
@@ -89,6 +107,54 @@ func TestAICopyAdmission(t *testing.T) {
 	f.after = func() { cfg.GrantSharingPermissions(false, false, true, false) }
 	if got := callVirtualLabTool(t, s, 3, "classify_email", map[string]any{"message_id": "shared", "local_id": selected.LocalID}); !strings.Contains(got, `"isError":true`) {
 		t.Error("accepted revoked write")
+	}
+}
+
+func TestAIRechecksCopyAfterInference(t *testing.T) {
+	c := newScopedMutationTestMCP(t)
+	e := &models.EmailData{MessageID: "recheck", Folder: "INBOX", Sender: "sender", Subject: "subject", UID: 4, UIDValidity: 8}
+	if err := c.CacheEmail(e); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := c.ResolveUniqueRef(models.MessageRef{MessageID: "recheck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CacheBodyTextByRef(stored.MessageRef(), "authorized-copy-body"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.GrantSharingPermissions(true, false, true, true)
+	review := func(context.Context, *config.Config, mcp.CallToolRequest) bool { return true }
+
+	revoke := &recordingAI{after: func() { cfg.GrantSharingPermissions(false, false, true, false) }}
+	s := newMCPServerWithProfile(c, revoke, cfg, nil, review, "")
+	for i, tool := range []string{"summarise_email", "extract_action_items", "draft_reply", "summarise_thread"} {
+		cfg.GrantSharingPermissions(true, false, true, true)
+		revoke.inputs = nil
+		args := map[string]any{"message_id": "recheck", "subject": "subject"}
+		got := callVirtualLabTool(t, s, i+1, tool, args)
+		if len(revoke.inputs) != 1 || strings.Contains(got, "authorized-copy-body") || !strings.Contains(got, `"isError":true`) {
+			t.Errorf("%s returned a result after sharing was revoked", tool)
+		}
+	}
+
+	cfg.GrantSharingPermissions(true, false, true, true)
+	replace := &recordingAI{after: func() {
+		_ = c.CacheBodyTextByRef(stored.MessageRef(), "replaced-copy-body")
+	}}
+	s = newMCPServerWithProfile(c, replace, cfg, nil, review, "")
+	got := callVirtualLabTool(t, s, 9, "summarise_email", map[string]any{"message_id": "recheck"})
+	if strings.Contains(got, "authorized-copy-body") || strings.Contains(got, "replaced-copy-body") || !strings.Contains(got, `"isError":true`) {
+		t.Fatal("summary used a body that no longer matched the selected copy")
+	}
+	if err := c.CacheBodyTextByRef(stored.MessageRef(), "authorized-copy-body"); err != nil {
+		t.Fatal(err)
+	}
+	replace.after = nil
+	ok := callVirtualLabTool(t, s, 10, "summarise_email", map[string]any{"message_id": "recheck"})
+	if strings.Contains(ok, `"isError":true`) || !strings.Contains(ok, "item") {
+		t.Fatal("approved summary did not complete")
 	}
 }
 
