@@ -125,7 +125,8 @@ def main():
         os.environ["HERALD_LOG_DIR"] = tmp
         if args.unsupported:
             tests("inspection", ["TestUnavailableWorkers"])
-            result = dict(passed=["TestUnavailableWorkers"])
+            result = dict(passed=["TestUnavailableWorkers"], language="none",
+                          methodology="Unsupported builds must refuse extraction and return no original media.")
         else:
             result = supported(tmp)
     result.update(commit=run("git", "rev-parse", "HEAD").strip(),
