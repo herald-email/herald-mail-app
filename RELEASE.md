@@ -127,6 +127,7 @@ The release workflow blocks packaging until an Apple Silicon runner has passed t
 - [x] Check that missing or skipped cases fail with `python3 -B tools/security/test_verify_attachments.py`.
 - [x] Generate the supported report with `python3 tools/security/verify_attachments.py reports/attachment-supported.json`.
 - [x] Verify refusal without CGO using `CGO_ENABLED=0 python3 tools/security/verify_attachments.py --unsupported reports/attachment-unavailable.json`.
+- [x] Verify Linux refusal with `python3 tools/security/verify_attachments.py --unsupported reports/attachment-linux.json`.
 - [x] Compare both commit IDs with the tag and retain only the sanitized JSON files. Keep synthetic inputs, raw logs and any private diagnostics out of release assets.
 
 ## Release Channels

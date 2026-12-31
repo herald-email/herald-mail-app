@@ -124,7 +124,7 @@ The four single-page PDF controls produced matching native text and 800 by 400 r
 
 The virtual lab exercised scoped daemon body reads, text extraction, original saves, conflicts and unchanged read state. Local and remote tool handlers rejected media and malformed responses. Existing agent tests exercise a model proposing an unauthorized mutation after ordinary untrusted text passes the detector. Rule tests verify independent permission checks and blocked delivery. The parent assessment remains open for independent feedback.
 
-Run the supported gate on Apple Silicon with ImageMagick and the system Arial font. The release workflow requires each named pass and rejects missing cases, missing dependencies and skips. Retain only the generated summary files. A non-CGO build exercises the unsupported path separately.
+Run the supported gate on Apple Silicon with ImageMagick and the system Arial font. Pull-request security checks and the release workflow require each named pass and reject missing cases, missing dependencies and skips. Retain only the generated summary files. Linux and non-CGO builds exercise the unsupported path separately and must return unavailable with no original media.
 
 ```sh
 python3 tools/security/verify_attachments.py reports/attachment-supported.json

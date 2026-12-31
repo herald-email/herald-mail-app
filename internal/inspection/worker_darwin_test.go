@@ -45,9 +45,6 @@ func TestSandboxProbe(t *testing.T) {
 }
 
 func TestRealWorkerIsolation(t *testing.T) {
-	if os.Getenv("HERALD_INSPECTION_FIXTURES") == "" {
-		t.Skip("supported gate only")
-	}
 	t.Setenv("HERALD_TEST_SECRET", "synthetic secret")
 	path := t.TempDir() + "/sentinel"
 	if err := os.WriteFile(path, []byte("synthetic"), 0600); err != nil {
@@ -75,7 +72,7 @@ func TestRealWorkerIsolation(t *testing.T) {
 	if got, err := probe(t.Context(), false, 1); len(got) > 0 || err == nil {
 		t.Fatal("oversized output")
 	}
-	if got, err := probe(t.Context(), false, 2); err != nil || !bytes.Equal(got, []byte("ok")) {
+	if got, err := probe(t.Context(), false, 2); err != nil || !bytes.Equal(got, []byte("ok")) || bytes.Contains(got, []byte("synthetic diagnostic")) || bytes.Contains(got, []byte("synthetic secret")) {
 		t.Fatal("isolation or recovery failed", err)
 	}
 	if _, err := os.Stat(path + ".out"); !os.IsNotExist(err) {
