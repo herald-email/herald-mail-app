@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -138,14 +139,24 @@ func TestOpenAICompatClientRequestModel(t *testing.T) {
 				if r.URL.Path != "/v1/chat/completions" {
 					t.Errorf("request path = %q", r.URL.Path)
 				}
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request: %v", err)
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
 				var req openAIChatRequest
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				if err := json.Unmarshal(raw, &req); err != nil {
 					t.Errorf("decode request: %v", err)
 					http.Error(w, err.Error(), http.StatusBadRequest)
 					return
 				}
 				if req.Model != tt.want {
 					t.Errorf("request model = %q, want %q", req.Model, tt.want)
+				}
+				var payload map[string]any
+				if err := json.Unmarshal(raw, &payload); err != nil || payload["store"] != false {
+					t.Errorf("chat request store = %#v, want false", payload["store"])
 				}
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(openAIOKResponse("txn"))

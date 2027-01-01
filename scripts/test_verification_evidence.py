@@ -24,10 +24,10 @@ class EvidenceTest(unittest.TestCase):
         return evidence.collect(json.dumps(event) for event in events)
 
     def test_full_set_omits_raw_output(self):
-        self.assertEqual(len(self.events), 35)
-        self.assertEqual(len(set(evidence.CHECKS)), 35)
+        self.assertEqual(len(self.events), 41)
+        self.assertEqual(len(set(evidence.CHECKS)), 41)
         result = self.collect([{"Action": "output", "Output": "PRIVATE-CANARY"}] + self.events)
-        self.assertEqual(len(result), 35)
+        self.assertEqual(len(result), 41)
         self.assertNotIn("PRIVATE-CANARY", json.dumps(result))
 
     def test_incomplete_or_ambiguous_run_is_rejected(self):

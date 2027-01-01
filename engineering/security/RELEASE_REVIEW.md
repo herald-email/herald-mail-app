@@ -9,7 +9,7 @@ Bind the evidence to the exact release. A local rehearsal or a successful synthe
 | Record | Evidence to attach | State |
 | --- | --- | --- |
 | Application | Version, commit, CI run, signature check, platform and archive SHA-256 | Pending |
-| Synthetic checks | Both operating systems, matching commit, clean tree and 35 distinct passing checks | Pending |
+| Synthetic checks | Both operating systems, matching commit, clean tree and 41 distinct passing checks | Pending |
 | Executables | Four release manifests and the digest of the installed CLI shown in the video | Pending |
 | Storage | Dated category results from `herald storage-check -config <profile>` on each host with a deployed profile, plus observations for external backups and exports | Pending |
 | Recovery | First launch, interrupted upgrade, restart and rollback with disposable data | Pending |
@@ -23,7 +23,7 @@ python3 -B scripts/verify_ci_evidence.py "$(git rev-parse HEAD)" \
   security-tests-ubuntu-latest.zip security-tests-macos-latest.zip
 ```
 
-The offline check compares the commit, toolchain, runner targets, clean checkout and synthetic flags, all 35 results and both race and FTS5 success markers. Compare the reported ZIP hashes with the Actions digests and retain the summary with the run URL. The ZIPs alone cannot authenticate their origin or establish deployment volume protection.
+The offline check compares the commit, toolchain, runner targets, clean checkout and synthetic flags, all 41 results and both race and FTS5 success markers. Compare the reported ZIP hashes with the Actions digests and retain the summary with the run URL. The ZIPs alone cannot authenticate their origin or establish deployment volume protection.
 
 Each `security-release-<os>-<arch>` artifact contains a separate record of the archive and its three executables. The package step checks each embedded revision, clean build state, target, CGO, command path and Go version. Build from a standalone clean checkout if a nested worktree reports the parent revision. Compare the installed executable digest with the corresponding entry under `binary_sha256`.
 

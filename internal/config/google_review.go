@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -96,10 +97,9 @@ func (c *Config) googleReviewAt(path, kind string) error {
 		purposes = append(purposes, "mcp")
 	}
 	now := time.Now()
-	agentProvider, _ := c.AgentDestination()
 	for _, purpose := range purposes {
 		decision := decisions[purpose]
-		if (purpose == "ai" || purpose == "background") && agentProvider == "kimi" && strings.TrimSpace(decision.ContractEvidence) == "" {
+		if (purpose == "ai" || purpose == "background") && c.UsesKimiDestination() && strings.TrimSpace(decision.ContractEvidence) == "" {
 			return errGoogleReview
 		}
 		if decision.Fingerprint != c.GoogleReviewFingerprint(purpose) || strings.TrimSpace(decision.Evidence) == "" || !decision.Expires.After(now) {
@@ -108,6 +108,37 @@ func (c *Config) googleReviewAt(path, kind string) error {
 	}
 
 	return nil
+}
+
+// UsesKimiDestination reports whether chat, embeddings or the agent would send
+// content to a Moonshot/Kimi API host. Standard OpenPlatform terms permit
+// training and reuse unless a binding restriction is recorded separately.
+func (c *Config) UsesKimiDestination() bool {
+	if c == nil {
+		return false
+	}
+	agentProvider, agentURL := c.AgentDestination()
+	if agentProvider == "kimi" || kimiAPIHost(agentURL) {
+		return true
+	}
+	provider := strings.ToLower(valueOr(c.AI.Provider, "ollama"))
+	chat := valueOr(c.Ollama.Host, "")
+	switch provider {
+	case "openai":
+		chat = valueOr(c.OpenAI.BaseURL, "")
+	case "claude", "anthropic":
+		chat = ""
+	}
+	return kimiAPIHost(chat) || kimiAPIHost(c.EmbeddingEndpoint())
+}
+
+func kimiAPIHost(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "api.moonshot.ai" || strings.HasSuffix(host, ".moonshot.ai")
 }
 
 // CheckGoogleDataReview is independent of consent and rechecks the decision

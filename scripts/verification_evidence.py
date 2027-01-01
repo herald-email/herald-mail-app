@@ -51,6 +51,12 @@ CHECKS = (
     ("agent", "TestAgentDoesNotFollowProviderRedirectOrExposePayload"),
     ("mcpserver", "TestMCPConsentBlocksPrivateDataAndRevokes"),
     ("mcpserver", "TestMCPConsentReadOnlyDeniesEffects"),
+    ("config", "TestGoogleReviewRequiresCurrentDecisionAndConsent"),
+    ("config", "TestGoogleReviewKimiRequiresContractAndCredentialBinding"),
+    ("config", "TestGoogleReviewKimiHostRequiresContractWhenProviderRenamed"),
+    ("ai", "TestGoogleReviewBlocksInferenceBeforeNetwork"),
+    ("mcpserver", "TestMCPGoogleReviewHoldPrecedesReadEvenWithConsent"),
+    ("aipolicy", "TestClientForcesStoreFalseOnCompletionsAndResponses"),
 )
 
 

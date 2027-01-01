@@ -148,3 +148,29 @@ func TestGoogleReviewKimiRequiresContractAndCredentialBinding(t *testing.T) {
 		t.Fatal("credential rotation inherited approval")
 	}
 }
+
+func TestGoogleReviewKimiHostRequiresContractWhenProviderRenamed(t *testing.T) {
+	cfg := &Config{Sources: []SourceConfig{{Provider: "gmail"}}}
+	cfg.applyDefaults()
+	cfg.AI.Provider = "openai"
+	cfg.OpenAI.BaseURL = "https://api.moonshot.ai/v1"
+	cfg.AI.Agent.Provider = "openai"
+	cfg.AI.Agent.BaseURL = "https://api.moonshot.ai/v1"
+	cfg.sharingPath = filepath.Join(t.TempDir(), "profile.yaml")
+	decision := GoogleReviewDecision{Fingerprint: cfg.GoogleReviewFingerprint("ai"), Evidence: "synthetic deployment approval", Expires: time.Now().Add(time.Hour)}
+	raw, _ := json.Marshal(map[string]GoogleReviewDecision{"ai": decision})
+	if err := os.WriteFile(cfg.sharingPath+GoogleReviewFileSuffix, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CheckGoogleDataReview("ai") == nil {
+		t.Fatal("Moonshot host authorized without contract evidence")
+	}
+	decision.ContractEvidence = "synthetic binding agreement"
+	raw, _ = json.Marshal(map[string]GoogleReviewDecision{"ai": decision})
+	if err := os.WriteFile(cfg.sharingPath+GoogleReviewFileSuffix, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.CheckGoogleDataReview("ai"); err != nil {
+		t.Fatal(err)
+	}
+}

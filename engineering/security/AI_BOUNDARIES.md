@@ -12,7 +12,7 @@ Review **Settings → AI** before resuming inference. Existing configurations ne
 4. Choose **Allow AI data sharing?** only after reviewing the listed accounts and recipients. Enable **Allow background AI processing?** separately for unattended processing, including AI-driven automation. Save the settings. Account or recipient changes require a new decision.
 5. To stop future calls, turn off the relevant permission and save. To keep all AI off, choose the disabled provider. Revocation cannot withdraw content already sent or remove copies retained by another service. Revoke any previously exposed keys at the provider.
 
-The destination check accepts custom HTTPS hosts. Google and mixed profiles additionally require a separate recorded deployment decision before optional processing. Review [Google provider eligibility](GOOGLE_PROVIDER_ELIGIBILITY.md#runtime-review-hold-sec-05) for the current review hold and private evidence requirements; the application cannot independently verify vendor arrangements or a local proxy’s upstream operator.
+The destination check accepts custom HTTPS hosts. Google and mixed profiles additionally require a separate recorded deployment decision before optional processing. Review [Google provider eligibility](GOOGLE_PROVIDER_ELIGIBILITY.md#runtime-review-hold-sec-05) for the current review hold and private evidence requirements; the application cannot independently verify vendor arrangements or a local proxy’s upstream operator. Chat Completions and Responses requests set `store` to false. A Moonshot API host requires Kimi contract evidence even when the provider is labeled otherwise.
 
 ## Outbound requests
 
