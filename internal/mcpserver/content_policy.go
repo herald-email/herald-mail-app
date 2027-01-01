@@ -126,6 +126,10 @@ func screenMCPResult(result *mcp.CallToolResult) *mcp.CallToolResult {
 // Do not turn a completed mutation into a reported failure due to its receipt.
 // Treat every read channel, including attachment errors, as untrusted.
 func screenMCPResponse(req mcp.CallToolRequest, result *mcp.CallToolResult) *mcp.CallToolResult {
+	// Local dest_path saves are write receipts or conflict errors, not screened reads.
+	if req.Params.Name == "get_attachment" && !readOnlyMCPRequest(req) {
+		return result
+	}
 	if !result.IsError && !readOnlyMCPRequest(req) {
 		switch req.Params.Name {
 		case "summarise_email", "summarise_thread", "extract_action_items", "draft_reply", "semantic_search_emails", "semantic_search_contacts":

@@ -127,9 +127,9 @@ func TestLegacyDaemonAttachmentRefusal(t *testing.T) {
 	s := newConsentedTestMCPWithDaemon(c, nil, d)
 	for i, data := range []string{`{"mimeType":"image/png","data":"U0VDUkVU"}`, `{"mimeType":"text/plain","data":"AAECAw=="}`, "SECRET"} {
 		payload = data
-		for _, tool := range []string{"get_attachment", "list_attachments"} {
+		for _, tool := range []string{"get_attachment", "list_attachments", "read_attachment_text"} {
 			got := callVirtualLabTool(t, s, i+1, tool, map[string]any{"message_id": "legacy", "filename": "image.png"})
-			if strings.Contains(got, "SECRET") || strings.Contains(got, "U0VDUkVU") || strings.Contains(got, "AAECAw==") || !strings.Contains(got, "isError") {
+			if strings.Contains(got, "SECRET") || strings.Contains(got, "U0VDUkVU") || strings.Contains(got, "AAECAw==") || !strings.Contains(got, `"state":"unavailable"`) || !strings.Contains(got, "herald/untrustedContent") {
 				t.Errorf("unsafe %s response %s", tool, got)
 			}
 		}

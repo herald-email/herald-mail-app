@@ -618,6 +618,8 @@ Only open a bug or UX item when something is clearly wrong or clearly improvable
 ## SEC-05 and SEC-07 regressions
 
 Use a synthetic cache and fake model. Confirm a Google or mixed profile without a current review decision cannot list or read mail even with MCP consent. Confirm a non-Google fixture continues to work, action approval remains independent, flagged cached plain text or HTML is withheld before return or inference, and legitimate cached text remains readable. A missing scoped body must never fall back to an identical Message-ID in a different account.
+
+Attachment reads on local and remote MCP must return the same `structuredContent.state` contract for screened UTF-8 text, metadata, policy holds, incomplete inspection, unsupported input, denied access and unavailable or incompatible daemons. Only `screened` returns text or metadata. Local `dest_path` saves keep exclusive writes, conflict suggestions and independent approval. Remote `dest_path` remains denied.
 ## Remote OAuth Streamable HTTP
 
 Exercise both the actual SDK client against synthetic loopback TLS and the resource-server boundaries using an independent introspection endpoint.
