@@ -3,6 +3,8 @@ title: What's New in v0.15
 description: Enroll and verify an additional YubiKey or passkey for remote MCP in Herald v0.15.2-beta.1.
 ---
 
+The current beta is [Herald v0.16.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.1-beta.1). Read [What's New in v0.16](/whats-new-in-v0-16/) before installing. This page records the v0.15 changes.
+
 [Download Herald v0.15.2-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.15.2-beta.1) for macOS or Linux. You can now add a YubiKey or another passkey to an existing passwordless Keycloak account for remote MCP. Enrollment leaves your mail permissions unchanged. If you use Gmail OAuth or Google Calendar, check the [processing changes](#beta-notes) before upgrading. They can affect every account in the same profile.
 
 ## Release Delta
