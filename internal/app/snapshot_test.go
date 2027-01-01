@@ -87,13 +87,12 @@ func testModelWithEmails(emails []*models.EmailData) *Model {
 }
 
 func mockEmails() []*models.EmailData {
-	year := time.Now().Year()
 	return []*models.EmailData{
 		{
 			MessageID: "msg-001",
 			Sender:    "alice@example.com",
 			Subject:   "Meeting tomorrow",
-			Date:      time.Date(year, 4, 1, 9, 0, 0, 0, time.UTC),
+			Date:      time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC),
 			Size:      1200,
 			Folder:    "INBOX",
 		},
@@ -101,7 +100,7 @@ func mockEmails() []*models.EmailData {
 			MessageID: "msg-002",
 			Sender:    "bob@example.com",
 			Subject:   "Invoice #4521",
-			Date:      time.Date(year, 4, 1, 8, 30, 0, 0, time.UTC),
+			Date:      time.Date(2026, 4, 1, 8, 30, 0, 0, time.UTC),
 			Size:      3400,
 			Folder:    "INBOX",
 		},
@@ -109,7 +108,7 @@ func mockEmails() []*models.EmailData {
 			MessageID: "msg-003",
 			Sender:    "carol@example.com",
 			Subject:   "Quarterly report",
-			Date:      time.Date(year, 3, 31, 14, 0, 0, 0, time.UTC),
+			Date:      time.Date(2026, 3, 31, 14, 0, 0, 0, time.UTC),
 			Size:      8900,
 			Folder:    "INBOX",
 		},
