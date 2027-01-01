@@ -58,3 +58,53 @@ func TestFixtureSecretValidationAfterDecoding(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFixtureValidationRejectsContinuedAndBareIdentifiers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "continued URL hostname",
+			raw:  "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<a href=3D\"https://example.test/redacted-link-1\r\ncdn.provider.example.com/archive/item\">open</a>",
+		},
+		{
+			name: "bare hostname",
+			raw:  "Received: from mta.provider.example.com (mta.provider.example.com.)\r\n\r\nHello",
+		},
+		{
+			name: "public address",
+			raw:  "Received: from mail.example.test ([203.0.113.10])\r\n\r\nHello",
+		},
+		{
+			name: "split identifier",
+			raw:  "X-Fixture: 8fa7079-\r\n9012-4ea6-a2db-bb7073165084\r\n\r\nHello",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSanitizedBytes("synthetic.eml", []byte(tc.raw))
+			if err == nil {
+				t.Fatal("accepted leftover fixture identifier")
+			}
+			if strings.Contains(err.Error(), "provider.example.com") || strings.Contains(err.Error(), "203.0.113.10") || strings.Contains(err.Error(), "8fa7079") {
+				t.Fatal("diagnostic includes fixture content")
+			}
+		})
+	}
+	if err := ValidateSanitizedBytes("safe", []byte("From: reader@herald.test\r\nReceived: from mx.herald.test ([127.0.0.1])\r\n\r\nSee https://cdn.herald.test/image.png")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSanitizeBytesRewritesContinuedURLsAndHosts(t *testing.T) {
+	raw := []byte("Received: from mta.provider.example.com ([203.0.113.10])\r\n\r\nOpen https://cdn.provider.example.com/images/item\r\n.png?w=960 now.\r\n")
+	got := string(SanitizeBytes(raw))
+	if err := ValidateSanitizedBytes("sanitized.eml", []byte(got)); err != nil {
+		t.Fatalf("sanitized output failed validation: %v", err)
+	}
+	for _, forbidden := range []string{"provider.example.com", "203.0.113.10", "cdn.provider.example.com"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatal("sanitizer left original fixture identifier")
+		}
+	}
+}
