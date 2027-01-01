@@ -41,3 +41,7 @@ Select an attachment in an open Timeline message. Extracted text is untrusted an
 ## Previous Release
 
 [What's New in v0.15](/whats-new-in-v0-15/) covers remote MCP enrollment, draft editing and account-aware search.
+
+## Next Release
+
+[What's New in v0.17](/whats-new-in-v0-17/) covers local cache encryption and tighter PDF and DOCX inspection.

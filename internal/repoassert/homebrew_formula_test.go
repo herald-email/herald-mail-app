@@ -41,6 +41,7 @@ func TestRenderHomebrewFormulaUsesImmutableReleaseAssets(t *testing.T) {
 		`homepage "https://github.com/herald-email/herald-mail-app"`,
 		`license "FSL-1.1-ALv2"`,
 		`on_linux do`,
+		`depends_on "openssl@3"`,
 		`sha256 "1111111111111111111111111111111111111111111111111111111111111111"`,
 		`sha256 "2222222222222222222222222222222222222222222222222222222222222222"`,
 		`url "https://github.com/herald-email/herald-mail-app/releases/download/v0.1.0-beta.1/herald-v0.1.0-beta.1-linux-arm64.tar.gz"`,
