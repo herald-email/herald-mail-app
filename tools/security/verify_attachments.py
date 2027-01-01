@@ -25,7 +25,7 @@ CHECKS = {
         InspectionQueueCancellationAndRecovery PDFChannelDecisions""",
     "app": "F10Projection NoAutomaticPreviewVision InspectAttachmentProfilesAndAccountChange",
     "mcpserver": """AICopyAdmission AIRejectsMissingConsent AISeparateCacheThreadAndCustom AttachmentOutcomes
-        AttachmentTransportMatrix InspectionTransportRecovery AttachmentReadAndApprovalBoundaries LegacyDaemonAttachmentRefusal
+        AttachmentTransportMatrix AttachmentResponseContract InspectionTransportRecovery AttachmentReadAndApprovalBoundaries LegacyDaemonAttachmentRefusal
         VirtualLabInspectionProjection PartTransportEscapingAndLimits RemoteAttachmentCannotWriteToDisk
         VirtualLabDaemonBackedMCPForwardAndAttachments MCPReviewIsLocalAndChecksRevocationAfterApproval
         MCPDetectorMissDoesNotGrantAuthority MCPScreenRetrievedBodyBeforeReturnOrInference""",

@@ -412,7 +412,7 @@ Version 0.16 requires a matching daemon. The client must treat screened text, me
 - [x] Read screened UTF-8 text with `get_attachment`. Binary reads no longer return base64. Only a local, separately approved `dest_path` saves original bytes.
 - [x] Request text explicitly with `read_attachment_text` and mail read permission. Denied, withheld, unsupported, incomplete and unavailable responses contain no extracted text. A successful response grants no additional permissions.
 
-Use `structuredContent.state` as the authoritative outcome on all three attachment reads. Accept data only when the state is `screened`, `isError` is false or absent, and the response contains a single text block. The text block preserves the original UTF-8 text for a supported text read, including trailing newlines. A list returns the attachment count followed by one line per part with its ID, filename, MIME type and size. Inspection returns only the final visible projection.
+Use `structuredContent.state` as the authoritative outcome on all three attachment reads. `_meta["herald/contentScreening"]` mirrors that state. Both `structuredContent.untrusted` and `_meta["herald/untrustedContent"]` are true. Accept data only when the state is `screened`, `isError` is false or absent, and the response contains a single text block. The text block preserves the original UTF-8 text for a supported text read, including trailing newlines and an optional `charset=utf-8` or `us-ascii` parameter. A list returns the attachment count followed by one line per part with its ID, filename, MIME type and size. Inspection returns only the final visible projection.
 
 | State | Meaning |
 | --- | --- |
@@ -423,7 +423,9 @@ Use `structuredContent.state` as the authoritative outcome on all three attachme
 | `unsupported` | The input is outside the supported profile. |
 | `unavailable` | The selection, worker, compatible daemon or required dependencies are unavailable. |
 
-For these reads, `_meta["herald/contentScreening"]` mirrors the state and both `structuredContent.untrusted` and `_meta["herald/untrustedContent"]` are true. HTTP authentication, authorization and JSON-RPC validation may fail before dispatch. Treat these failures, missing or contradictory fields, and older servers without the state contract as no result. Never fall back to raw data. A separately approved local file save has its own write receipt and conflict handling.
+HTTP authentication, remote-scope checks, JSON-RPC validation and missing tool arguments may fail before a tool runs. Those transport failures have no attachment state. Treat them, missing or contradictory fields, and older servers without the state contract as no result. Never fall back to raw data. An incompatible or legacy daemon response is `unavailable` and contains no original bytes.
+
+A separately approved local `dest_path` save is not a screened read. Success returns a write receipt. A conflict keeps the existing file and reports that it already exists with a suggested unused path. Missing write consent or local approval fails before the save. Remote clients cannot supply `dest_path`.
 
 ## Selecting mail for AI tasks
 

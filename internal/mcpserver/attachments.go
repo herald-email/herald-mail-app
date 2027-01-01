@@ -47,11 +47,11 @@ func registerAttachmentTools(s *server.MCPServer, c *cache.Cache, cfg *config.Co
 		list := name == "list_attachments"
 		opts := []mcp.ToolOption{mcp.WithReadOnlyHintAnnotation(list || inspect), mcp.WithDestructiveHintAnnotation(false), mcp.WithString("message_id", mcp.Required()), membershipOptions, mcp.WithString("folder")}
 		if list {
-			opts = append(opts, mcp.WithDescription("List MIME part metadata. Only structuredContent.state=screened returns untrusted metadata. No original bytes."))
+			opts = append(opts, mcp.WithDescription("List MIME part metadata. structuredContent.state is the authoritative outcome. Only screened returns untrusted metadata. denied, withheld, incomplete, unsupported and unavailable return no original bytes. HTTP authentication, JSON-RPC validation and older daemons can fail before this contract."))
 		} else if inspect {
-			opts = append(opts, mcp.WithDescription("Inspect one image, PDF or DOCX locally. Only structuredContent.state=screened returns untrusted visible text. No original bytes, actions or filesystem writes."), mcp.WithString("part_id"), mcp.WithString("filename"))
+			opts = append(opts, mcp.WithDescription("Inspect one image, PDF or DOCX locally. structuredContent.state is the authoritative outcome. Only screened returns untrusted visible text. denied, withheld, incomplete, unsupported and unavailable return no original bytes, actions or filesystem writes."), mcp.WithString("part_id"), mcp.WithString("filename"))
 		} else {
-			opts = append(opts, mcp.WithDescription("Read UTF-8 text by part_id or unique filename. Only structuredContent.state=screened returns untrusted text. Binary reads are refused. A separately approved local dest_path saves original bytes without overwriting."), mcp.WithString("part_id"), mcp.WithString("filename"), mcp.WithString("dest_path"))
+			opts = append(opts, mcp.WithDescription("Read UTF-8 text by part_id or unique filename. structuredContent.state is the authoritative outcome. Only screened returns untrusted text, including ordinary charset=utf-8. Binary reads are refused. A separately approved local dest_path saves original bytes without overwriting and uses its own write receipt or conflict error."), mcp.WithString("part_id"), mcp.WithString("filename"), mcp.WithString("dest_path"))
 		}
 		s.AddTool(mcp.NewTool(name, opts...), func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
