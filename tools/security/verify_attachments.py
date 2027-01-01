@@ -19,7 +19,7 @@ CASES = {
     "layer.pdf": "unsupported", "action.pdf": "unsupported",
 }
 CHECKS = {
-    "inspection": """WordProfile WordRunOrder WordChannels WordBudgets WordTotalBudget MalformedProfile
+    "inspection": """WordProfile WordRunOrder WordChannels WordBudgets WordTotalBudget WordVisibilityAndOrder WordPackageLimits WordOfficeFormatsStayUnsupported WordExactProjection MalformedProfile
         PDFUnsupportedAndDimensions PDFAdmissionProfile PDFNoPartialRefusal PDFParserAdmission PDFRendererReference OCRRequiresConfidentCompleteWords InspectionNoPartialText
         RealWorkerIsolation LanguageAndMemoryPrerequisites InspectionRevocation
         InspectionQueueCancellationAndRecovery PDFChannelDecisions""",
