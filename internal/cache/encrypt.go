@@ -35,7 +35,10 @@ func filesystemPath(path string) (string, string, error) {
 }
 
 func looksLikePlainSQLite(path string) (plain bool, exists bool, err error) {
-	f, err := os.Open(path)
+	if _, err := StoragePaths(path); err != nil {
+		return false, false, err
+	}
+	f, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, false, nil
 	}

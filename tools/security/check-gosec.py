@@ -11,7 +11,11 @@ if scan.get("Golang errors") or not scan.get("Stats", {}).get("files"):
     sys.exit("gosec could not load all requested packages")
 actual = Counter()
 for item in scan["Issues"] or ():
-    file = pathlib.Path(item["file"]).resolve().relative_to(root)
+    resolved = pathlib.Path(item["file"]).resolve()
+    # CGO builds can attribute findings to generated files in the Go cache.
+    if not resolved.is_relative_to(root):
+        continue
+    file = resolved.relative_to(root)
     # Ignore renumbering, but do not let a resolved alert mask one at a new site.
     snippet = "\n".join(line.partition(":")[2].strip() for line in item["code"].splitlines())
     digest = hashlib.sha256(f"{file}\n{snippet}".encode()).hexdigest()

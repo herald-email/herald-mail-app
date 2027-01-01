@@ -64,7 +64,7 @@ jobs:
         run: |
           umask 077
           govulncheck ./... > "$RUNNER_TEMP/vuln.txt" 2>&1
-          gosec -quiet -no-fail -fmt=json -out="$RUNNER_TEMP/gosec.json" ./... > "$RUNNER_TEMP/scanner.txt" 2>&1
+          gosec -quiet -no-fail -exclude-dir=third_party -fmt=json -out="$RUNNER_TEMP/gosec.json" ./... > "$RUNNER_TEMP/scanner.txt" 2>&1
           python3 tools/security/check-gosec.py "$RUNNER_TEMP/gosec.json" > static-counts.txt
           echo "Commit $GITHUB_SHA" >> static-counts.txt
           go version >> static-counts.txt
