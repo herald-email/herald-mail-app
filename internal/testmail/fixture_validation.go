@@ -3,6 +3,7 @@ package testmail
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"html"
 	"io"
@@ -19,23 +20,50 @@ import (
 var (
 	softBreak        = regexp.MustCompile("=\\r?\\n")
 	foldedField      = regexp.MustCompile("\\r?\\n[ \\t]+")
+	qpHex            = regexp.MustCompile(`=([0-9A-Fa-f]{2})`)
+	continuedURL     = regexp.MustCompile(`(https?://[^\s"'<>)]*)\r?\n[ \t]*([^\s"'<>)]+)`)
+	splitIdentifier  = regexp.MustCompile(`(?i)([0-9a-f]{4,8}-)\r?\n[ \t]*([0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
 	privateQuery     = regexp.MustCompile("(?i)(?:[?&]|^)(?:auth|authorization|access_token|refresh_token|token|api_key|apikey|signature|password)\\s*=\\s*[^\\s&]+")
 	errUnsafeFixture = errors.New("credential-like fixture content")
 	errInvalidMIME   = errors.New("invalid or unsupported fixture encoding")
 )
 
+func normalizeFixtureText(raw []byte) string {
+	text := string(foldedField.ReplaceAll(softBreak.ReplaceAll(raw, nil), nil))
+	text = html.UnescapeString(text)
+	text = qpHex.ReplaceAllStringFunc(text, func(match string) string {
+		decoded, err := hex.DecodeString(match[1:])
+		if err != nil || len(decoded) != 1 {
+			return match
+		}
+		return string(decoded)
+	})
+	for {
+		joined := continuedURL.ReplaceAllString(text, "$1$2")
+		joined = splitIdentifier.ReplaceAllString(joined, "$1$2")
+		if joined == text {
+			break
+		}
+		text = joined
+	}
+	if decoded, err := url.PathUnescape(text); err == nil {
+		text = decoded
+	}
+	return text
+}
+
 func checkFixtureText(raw []byte) error {
 	if secretTokenPattern.Match(raw) || bytes.Contains(bytes.ToUpper(raw), []byte("BEGIN PRIVATE KEY")) {
 		return errUnsafeFixture
 	}
-	text := html.UnescapeString(string(foldedField.ReplaceAll(softBreak.ReplaceAll(raw, nil), nil)))
-	if decoded, err := url.PathUnescape(text); err == nil {
-		text = decoded
-	}
+	text := normalizeFixtureText(raw)
 	if privateQuery.MatchString(text) || secretTokenPattern.MatchString(text) || strings.Contains(strings.ToUpper(text), "BEGIN PRIVATE KEY") {
 		return errUnsafeFixture
 	}
-	return validateFixtureIdentifiers(raw)
+	if err := validateFixtureIdentifiers(raw); err != nil {
+		return err
+	}
+	return validateFixtureIdentifiers([]byte(text))
 }
 
 func validateMailFixture(data []byte) error {

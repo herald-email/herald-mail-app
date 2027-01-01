@@ -28,6 +28,7 @@ func TestCorpusScenariosCoverPlannedRealisticCases(t *testing.T) {
 		"inline-cid-image",
 		"long-link-tracking",
 		"unsubscribe-headers",
+		"remote-html-images",
 	}
 	for _, name := range want {
 		scenario, ok := scenarios[name]
