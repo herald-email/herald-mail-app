@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,10 +29,19 @@ type CorpusMessage struct {
 var (
 	emailPattern       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	urlPattern         = regexp.MustCompile(`https?://[^\s"'<>)]*`)
-	uuidPattern        = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b`)
+	uuidPattern        = regexp.MustCompile(`(?i)\b[0-9a-f]{7,8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b`)
+	hostnamePattern    = regexp.MustCompile(`(?i)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+`)
+	ipv4Pattern        = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	trackingParam      = regexp.MustCompile(`(?i)(utm_[a-z0-9_]*|fbclid|gclid|mc_cid|mc_eid)=`)
 	secretTokenPattern = regexp.MustCompile(`(?i)(sk-[a-z0-9_\-]{12,}|gh[pousr]_[a-z0-9_]{12,}|xox[baprs]-[a-z0-9\-]{12,}|ya29\.[a-z0-9_\-]+|AKIA[0-9A-Z]{16})`)
 	dateHeaderPattern  = regexp.MustCompile(`(?m)^Date: .+$`)
+	publicTLDs         = map[string]struct{}{
+		"com": {}, "net": {}, "org": {}, "edu": {}, "gov": {}, "mil": {}, "int": {},
+		"io": {}, "app": {}, "email": {}, "dev": {}, "info": {}, "biz": {}, "me": {},
+		"co": {}, "us": {}, "uk": {}, "ca": {}, "au": {}, "de": {}, "fr": {}, "nl": {},
+		"ru": {}, "ch": {}, "jp": {}, "cn": {}, "in": {}, "br": {}, "xyz": {}, "cloud": {},
+		"ai": {},
+	}
 )
 
 // LoadCorpus reads sanitized fixture scenarios from root. Each immediate child
@@ -142,15 +152,37 @@ func validateFixtureIdentifiers(data []byte) error {
 	if uuidPattern.Match(data) {
 		return errors.New("UUID-like value present")
 	}
+	for _, match := range hostnamePattern.FindAll(data, -1) {
+		host := strings.ToLower(string(match))
+		if allowedTestHost(host) || allowedFixtureHostname(host) {
+			continue
+		}
+		if _, public := publicTLDs[host[strings.LastIndex(host, ".")+1:]]; public {
+			return errors.New("external hostname")
+		}
+	}
+	for _, match := range ipv4Pattern.FindAll(data, -1) {
+		ip := net.ParseIP(string(match))
+		if ip == nil || ip.To4() == nil {
+			continue
+		}
+		if !ip.IsLoopback() {
+			return errors.New("non-loopback IP address")
+		}
+	}
 	return nil
+}
+
+func allowedFixtureHostname(host string) bool {
+	return strings.HasSuffix(host, ".example") || strings.HasSuffix(host, ".invalid") || strings.HasSuffix(host, ".localhost") || host == "herald.demo" || strings.HasSuffix(host, ".herald.demo") || host == "demo.local" || strings.HasSuffix(host, ".demo.local")
 }
 
 // SanitizeBytes performs deterministic rewrites for raw quarantine mail. It is
 // intentionally conservative; ValidateSanitizedBytes remains the commit gate.
 func SanitizeBytes(data []byte) []byte {
-	// Unfold soft line breaks before matching URLs so the continuation
-	// cannot be left in a fixture when the URL prefix is replaced.
-	out := softBreak.ReplaceAll(data, nil)
+	// Unfold encoded and continued lines before matching so a replacement
+	// cannot leave the original suffix in the committed fixture.
+	out := []byte(normalizeFixtureText(data))
 	emailMap := make(map[string]string)
 	emailCount := 0
 	out = emailPattern.ReplaceAllFunc(out, func(match []byte) []byte {
@@ -167,6 +199,23 @@ func SanitizeBytes(data []byte) []byte {
 	out = urlPattern.ReplaceAllFunc(out, func(match []byte) []byte {
 		linkCount++
 		return []byte(fmt.Sprintf("https://example.test/redacted-link-%d", linkCount))
+	})
+	out = hostnamePattern.ReplaceAllFunc(out, func(match []byte) []byte {
+		host := strings.ToLower(string(match))
+		if allowedTestHost(host) || allowedFixtureHostname(host) {
+			return match
+		}
+		if _, public := publicTLDs[host[strings.LastIndex(host, ".")+1:]]; public {
+			return []byte("example.test")
+		}
+		return match
+	})
+	out = ipv4Pattern.ReplaceAllFunc(out, func(match []byte) []byte {
+		ip := net.ParseIP(string(match))
+		if ip == nil || ip.To4() == nil || ip.IsLoopback() {
+			return match
+		}
+		return []byte("127.0.0.1")
 	})
 	out = dateHeaderPattern.ReplaceAll(out, []byte("Date: Wed, 20 May 2026 10:00:00 -0700"))
 	out = uuidPattern.ReplaceAll(out, []byte("fixture-id-redacted"))
