@@ -1,6 +1,8 @@
 # Restricted-scope verification evidence
 
-This is a working checklist for #134, reviewed 20 December 2026 UTC. Verification, assessment, an eligible production configuration and a release-specific demonstration remain unconfirmed. Keep the evidence bundle private until the owner approves the necessary disclosures.
+This is a working checklist for #134, reviewed 1 January 2027 UTC. Verification, assessment, an eligible production configuration and a release-specific demonstration remain unconfirmed. Keep the evidence bundle private until the owner approves the necessary disclosures.
+
+The latest GitHub prerelease is [v0.16.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.1-beta.1) from `8ce26f3`. Current `main` is ahead of that tag. On 1 January 2027 the public [homepage](https://herald-mail.app/) still advertised v0.15.2-beta.1, the published [security guide](https://docs.herald-mail.app/security-privacy/) still named v0.15.2-beta.1, and the [privacy notice](https://herald-mail.app/privacy/) was dated 20 December 2026 and still described v0.15.0-beta.1 storage language. Those published pages already mention the Google recipient-review hold. Bind any submission to one owner-selected release and update the website, docs site and Console together.
 
 ## Bind the evidence to one release
 
@@ -61,7 +63,7 @@ Herald local backend <-> Google Gmail / Calendar APIs over TLS
 Use the [release worksheet](RELEASE_REVIEW.md) to collect the release artifacts, deployment check, scope comparisons and private approvals. With Python 3.9 or later, run `scripts/google-verification-evidence.sh [path-to-release-binary]` from the working tree with Go dependencies available and loopback listeners permitted. The optional artifact is hashed only. Tests exercise the checkout, and they use temporary fixtures with the storage preflight bypass explicitly recorded. Verify volume protection on the actual deployment separately.
 
 - [x] The script writes an owner-only text report and JSON sidecar. It records commit, working-tree state, UTC, Go version and individual results under `reports/`. It rejects missing, skipped and failing checks. It omits raw logs, build flags, configuration, environment variables and request bodies.
-- [ ] Attach a passing clean-release report covering target selection, PKCE, identity mismatch, partial consent, token migration, linked grants, restart, cache and memory cleanup, AI recipients, redirects and MCP controls. Include separate TUI, daemon, SSH and MCP smoke results and storage-preflight evidence.
+- [ ] Attach a passing clean-release report covering target selection, PKCE, identity mismatch, partial consent, token migration, linked grants, restart, cache and memory cleanup, AI recipients, redirects, MCP controls, the Google review hold, Kimi host detection and `store: false` rewriting. The current script requires 41 synthetic checks. Include separate TUI, daemon, SSH and MCP smoke results and storage-preflight evidence.
 - [ ] Record dated remediation and retest references privately for the relevant release. Include fixes for authorization scope selection, credential lifecycle, account-derived data, transport, protected storage, consent and provider controls. Note remaining exceptions and assign owners.
 - [ ] Record the [English verification demonstration](GOOGLE_VERIFICATION_VIDEO.md) with a dedicated synthetic mailbox following [Google's video instructions](https://support.google.com/cloud/answer/13804565?hl=en). Check legibility and redact unrelated data. Have the owner verify reviewer access before sharing.
 - [ ] Submit only with explicit owner authorization. Keep this checklist open until the production review and any assessment are confirmed.

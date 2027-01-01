@@ -6,7 +6,7 @@ Attach the final recording to the [release evidence checklist](GOOGLE_VERIFICATI
 
 Google asks for the complete OAuth flow, the full English consent screen with the submitted scopes, and the app features that use those scopes. Start with Herald installed unless the reviewer specifically requests installation evidence. Follow [Google's demo video instructions](https://support.google.com/cloud/answer/13804565?hl=en), checked 20 December 2026 UTC.
 
-- [ ] Confirm the project and production Desktop OAuth client with the owner before recording. The earlier plan named `herald-mail-494415`, which remains unverified here. Match the branding and client to the submission.
+- [ ] Confirm the project and production Desktop OAuth client with the owner before recording. The Cloud project ID supplied for this verification is `herald-mail-494415`; this checklist has not inspected Console branding, publishing status, client IDs or submitted scopes. Match the branding and client to the submission.
 - [ ] Briefly show `herald -version` and launch the release candidate. Do not show build secrets or a source-build tutorial.
 - [ ] Use a dedicated Google test account with invented email and event content. Disable desktop notifications and close unrelated windows before recording.
 - [ ] Keep Google consent in English and expand the permission details. Use a dedicated test account so earlier grants do not obscure permissions. Show every distinct Google authorization workflow offered by the app, including account-add or Calendar reconnect paths if presented separately.

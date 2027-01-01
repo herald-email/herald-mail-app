@@ -1,8 +1,11 @@
 package aipolicy
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,5 +89,52 @@ func TestCatalogClientAllowsOnlyModelPagination(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("unexpected number of catalog requests: %d", calls.Load())
+	}
+}
+
+func TestClientForcesStoreFalseOnCompletionsAndResponses(t *testing.T) {
+	var bodies []map[string]any
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Errorf("decode rewritten body: %v", err)
+		}
+		bodies = append(bodies, payload)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer s.Close()
+	client := NewClient(s.URL+"/v1", time.Second, nil)
+	defer client.CloseIdleConnections()
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses"} {
+		req, err := http.NewRequest(http.MethodPost, s.URL+path, strings.NewReader(`{"model":"synthetic","store":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	embed, err := http.NewRequest(http.MethodPost, s.URL+"/v1/embeddings", strings.NewReader(`{"model":"synthetic","input":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(embed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(bodies) != 3 {
+		t.Fatalf("got %d requests", len(bodies))
+	}
+	for i, payload := range bodies[:2] {
+		if payload["store"] != false {
+			t.Errorf("request %d store = %#v, want false", i, payload["store"])
+		}
+	}
+	if _, ok := bodies[2]["store"]; ok {
+		t.Fatal("embeddings request gained a store field")
 	}
 }

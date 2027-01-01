@@ -68,7 +68,7 @@ class VerifyCI(unittest.TestCase):
         summary = json.loads(out.stdout)
         self.assertEqual(summary["commit"], COMMIT)
         self.assertEqual(summary["go_version"], "go1.26.12")
-        self.assertEqual(summary["checks_per_target"], 35)
+        self.assertEqual(summary["checks_per_target"], 41)
         self.assertIs(summary["synthetic"], True)
         self.assertIs(summary["storage_preflight_override"], True)
         for target, path in (("linux/amd64", self.linux), ("darwin/arm64", self.mac)):

@@ -77,6 +77,9 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, errEndpoint
 	}
+	if err := disableProviderStoredState(req); err != nil {
+		return nil, err
+	}
 	resp, err := t.network.RoundTrip(req)
 	if err != nil {
 		return nil, err
