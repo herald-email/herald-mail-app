@@ -111,7 +111,7 @@ func TestMigrationSnapshotUpgradeAndRollback(t *testing.T) {
 			if repeated, err := MigrationUpgrade(path); err != nil || upgraded != repeated {
 				t.Fatalf("upgrade changed after restart: %v", err)
 			}
-			db, err := sql.Open(privateSQLiteDriver, path)
+			db, err := OpenQuery(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +134,7 @@ func TestMigrationSnapshotUpgradeAndRollback(t *testing.T) {
 					t.Fatal("rollback consumed backup")
 				}
 			}
-			db, err = sql.Open(privateSQLiteDriver, path)
+			db, err = OpenQuery(path)
 			if err != nil {
 				t.Fatal(err)
 			}

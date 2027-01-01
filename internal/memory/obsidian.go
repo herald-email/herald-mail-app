@@ -290,6 +290,10 @@ func (s *FileStore) ReadObsidianSyncState(ctx context.Context) (ObsidianSyncStat
 	if err != nil {
 		return ObsidianSyncState{}, err
 	}
+	data, err = s.openStoreFile(obsidianSyncStateRelPath, data)
+	if err != nil {
+		return ObsidianSyncState{}, err
+	}
 	var state ObsidianSyncState
 	if err := json.Unmarshal(data, &state); err != nil {
 		return ObsidianSyncState{}, err
@@ -309,6 +313,10 @@ func (s *FileStore) writeObsidianSyncState(ctx context.Context, state ObsidianSy
 		return err
 	}
 	data = append(data, '\n')
+	data, err = s.sealStoreFile(obsidianSyncStateRelPath, data, true)
+	if err != nil {
+		return err
+	}
 	return writeRootedFile(s.root, obsidianSyncStateRelPath, data)
 }
 

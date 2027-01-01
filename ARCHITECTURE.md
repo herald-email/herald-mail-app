@@ -45,7 +45,9 @@ cmd/herald-mcp-server  → compatibility wrapper for `herald mcp`
 | `internal/backend` | `Backend` interface + `LocalBackend` implementation wiring IMAP and cache |
 | `internal/demo` | Shared fictional demo fixtures and deterministic AI used by TUI demo mode and MCP `--demo` |
 | `internal/imap` | IMAP connect, incremental sync, body fetch, deletion, archive, search, background reconcile |
-| `internal/cache` | SQLite CRUD: emails, classifications, embeddings, saved searches, folder sync state |
+| `internal/cache` | SQLCipher CRUD: emails, classifications, embeddings, saved searches, folder sync state |
+| `internal/datakey` | Path-bound mailbox and memory data keys from the OS credential store or headless token-store key |
+| `internal/atrest` | AES-256-GCM sealing for Herald memory files and append-only records |
 | `internal/ai` | AI provider clients for Ollama, Claude, and OpenAI-compatible chat/embeddings, plus composite chat+embedding wiring |
 | `internal/models` | Shared data types: `EmailData`, `EmailBody`, `SenderStats`, `ProgressInfo`, etc. |
 | `internal/config` | YAML config load/validate plus onboarding-readiness checks such as vendor presets and empty-config detection |
@@ -154,8 +156,8 @@ Remote HTTP uses a separate loopback listener behind Cloudflare Tunnel, RFC 9728
 **Offline preview cache policy**
 `cache.storage_policy` controls how much message body data Herald persists for offline reading. `no_attachments` is the default and keeps message bodies plus inline preview data where available, while stripping downloadable attachment bytes. `lightweight` stores preview text/HTML, useful headers, and attachment metadata without inline image or attachment bytes. `preserve_all` stores fetched preview bodies with attachment bytes so later saves can use local data. When users save a stricter policy, Herald normalizes existing preview-cache rows to that target policy so old attachment or inline-image bytes do not linger while preview text, headers, and attachment metadata remain available. The Settings panel also exposes an explicit reclaim action that estimates removable cached preview bytes for the current policy, confirms that text/headers/attachment metadata stay cached, prunes disallowed binary payloads, and runs SQLite `VACUUM` as best-effort compaction. Timeline preview loaders first try the persistent preview cache, then use a preview-specific IMAP fetch for lightweight/no-attachment misses, and only fall back to full body fetches where the backend does not expose a preview fetch path. After non-read-only Timeline data loads, an app-side preview prewarmer snapshots the active folder's newest messages and warms uncached previews one message at a time; folder switches advance the background generation so stale prewarm results are ignored before they can schedule more IMAP work.
 
-**SQLite WAL mode**
-`PRAGMA journal_mode=WAL` is set at cache init. This allows the TUI, SSH server, daemon, and MCP server to read and write the same configured SQLite database simultaneously without blocking each other. No cross-process locks are held.
+**SQLite WAL mode and cache encryption**
+`PRAGMA journal_mode=WAL` is set at cache init. This allows the TUI, SSH server, daemon, and MCP server to read and write the same configured SQLite database simultaneously without blocking each other. No cross-process locks are held. Cache files are SQLCipher databases keyed from `internal/datakey`. Legacy plaintext caches are exported on first open. Temporary upgrade copies use the live cache path as the key identity so a later rename still unlocks.
 
 ### AI work scheduling and network safety
 
@@ -701,6 +703,7 @@ The migration coordinator runs before the first writable configuration load in e
 - [x] Handle `herald bridge-trust` before profile access. IMAP and SMTP use the same certificate policy for loopback Proton Mail Bridge connections. An explicitly imported leaf certificate takes precedence over system roots only in that scope.
 - [x] Route `herald storage-check` through a separate read-only CLI path before logging, migration and provider setup. Resolve configured and default destinations from YAML without loading credentials. Use strict OS volume checks and print category outcomes only.
 - [x] Serialize profile transitions across processes, keep credential protection in the configuration package and use SQLite-aware cache recovery. Validate the existing account and sharing boundaries before admitting clients.
+- [x] Encrypt persisted mailbox caches and Herald memory files with path-bound keys, migrate legacy plaintext stores on open, and fail closed when the key is missing or wrong.
 
 ## Memory source attribution in the terminal
 

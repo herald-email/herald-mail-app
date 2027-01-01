@@ -28,6 +28,8 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 )
 
+replace github.com/mattn/go-sqlite3 => ./third_party/go-sqlite3
+
 require (
 	al.essio.dev/pkg/shellescape v1.5.1 // indirect
 	charm.land/log/v2 v2.0.0 // indirect

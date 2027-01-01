@@ -105,6 +105,10 @@ func (s *FileStore) Append(ctx context.Context, memory Memory) (Memory, string, 
 		return Memory{}, "", fmt.Errorf("marshal memory: %w", err)
 	}
 	data = append(data, '\n')
+	data, err = s.sealStoreFile(name, data, true)
+	if err != nil {
+		return Memory{}, "", err
+	}
 	file, err := openRootedFile(s.root, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -158,6 +162,10 @@ func (s *FileStore) List(ctx context.Context) ([]Memory, error) {
 			return err
 		}
 		data, err := root.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		data, err = s.openStoreFile(filepath.ToSlash(path), data)
 		if err != nil {
 			return err
 		}

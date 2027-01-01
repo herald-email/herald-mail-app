@@ -10,11 +10,15 @@ import (
 
 	"github.com/herald-email/herald-mail-app/internal/cache"
 	"github.com/herald-email/herald-mail-app/internal/config"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func editDB(t *testing.T, dbPath, statement string) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", dbPath)
+	db, err := cache.OpenQuery(dbPath)
+	if err != nil {
+		db, err = sql.Open("sqlite3", dbPath)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

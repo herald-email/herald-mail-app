@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,7 +41,7 @@ func openExisting(path, mode string) (*Cache, error) {
 		return nil, err
 	}
 	uri := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=" + mode + "&_busy_timeout=5000"}
-	db, err := sql.Open(privateSQLiteDriver, uri.String())
+	db, err := openCacheDB(uri.String(), "")
 	if err != nil {
 		return nil, err
 	}

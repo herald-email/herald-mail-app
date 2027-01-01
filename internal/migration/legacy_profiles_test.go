@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/herald-email/herald-mail-app/internal/cache"
 	"github.com/herald-email/herald-mail-app/internal/config"
 	"github.com/herald-email/herald-mail-app/internal/daemonapi"
 	"github.com/herald-email/herald-mail-app/internal/migration"
@@ -101,7 +102,7 @@ daemon: {bind: "0.0.0.0", port: 7272}
 	// Read without running cache.New, which would upgrade the schema itself.
 	checkMail := func(upgraded bool, subject string) {
 		t.Helper()
-		db, err := sql.Open("sqlite3", "file:"+dbPath+"?mode=ro&immutable=1")
+		db, err := cache.OpenQuery(dbPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +140,7 @@ daemon: {bind: "0.0.0.0", port: 7272}
 
 	// A later sync can change only the database. The unchanged profile
 	// must not be taken as permission to discard newer mail.
-	db, err = sql.Open("sqlite3", dbPath)
+	db, err = cache.OpenQuery(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
