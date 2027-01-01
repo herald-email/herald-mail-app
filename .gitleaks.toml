@@ -1,0 +1,13 @@
+title = "Herald"
+
+[extend]
+useDefault = true
+
+# Vendored SQLCipher/SQLite sources contain API macros such as uri_key that
+# match generic key detectors. These files are upstream amalgamation, not
+# Herald credentials.
+[allowlist]
+paths = [
+  '''(^|/)third_party/go-sqlite3/sqlite3-binding\.c$''',
+  '''(^|/)third_party/go-sqlite3/sqlite3ext\.h$''',
+]
