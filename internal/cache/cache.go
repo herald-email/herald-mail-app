@@ -29,10 +29,14 @@ const (
 
 // New creates a new cache instance
 func New(dbPath string) (*Cache, error) {
+	return newWithKeyPath(dbPath, dbPath)
+}
+
+func newWithKeyPath(dbPath, keyPath string) (*Cache, error) {
 	if err := prepareCache(dbPath); err != nil {
 		return nil, fmt.Errorf("cache storage: %w", err)
 	}
-	db, err := sql.Open(privateSQLiteDriver, dbPath)
+	db, err := openCacheDBKeyed(dbPath, keyPath, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}

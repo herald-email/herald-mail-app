@@ -189,12 +189,16 @@ func (s *FileStore) AppendControlEvent(ctx context.Context, event ControlEvent) 
 	if err != nil {
 		return ControlEvent{}, err
 	}
+	line, err := s.sealControlLine(data)
+	if err != nil {
+		return ControlEvent{}, err
+	}
 	file, err := openRootedFile(s.root, controlLogRelPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		return ControlEvent{}, err
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := file.Write(append(data, '\n')); err != nil {
+	if _, err := file.Write(append([]byte(line), '\n')); err != nil {
 		return ControlEvent{}, err
 	}
 	return event, nil
@@ -222,8 +226,12 @@ func (s *FileStore) ReadControlEvents(ctx context.Context) ([]ControlEvent, erro
 		if line == "" {
 			continue
 		}
+		plain, err := s.openControlLine(line)
+		if err != nil {
+			return nil, err
+		}
 		var event ControlEvent
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
+		if err := json.Unmarshal(plain, &event); err != nil {
 			return nil, err
 		}
 		events = append(events, prepareControlEvent(event))

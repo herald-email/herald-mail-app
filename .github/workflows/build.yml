@@ -37,6 +37,10 @@ jobs:
       - name: Validate synthetic mail fixtures
         run: go run ./tools/testmail-sanitize -validate internal/testmail/testdata/corpus
 
+      - name: Install SQLCipher build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+
       - name: Run tests
         run: go test ./...
 

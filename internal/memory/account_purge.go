@@ -56,6 +56,10 @@ func (s *FileStore) PurgeGenerated(ctx context.Context, account models.AccountID
 		if err != nil {
 			return err
 		}
+		data, err = s.openStoreFile(filepath.ToSlash(path), data)
+		if err != nil {
+			return err
+		}
 		var item Memory
 		if err := json.Unmarshal(data, &item); err != nil {
 			return err

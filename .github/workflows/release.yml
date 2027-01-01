@@ -33,6 +33,10 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
+      - name: Install SQLCipher build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+
       - name: Run tests
         run: go test ./...
 
@@ -55,6 +59,8 @@ jobs:
         run: |
           brew install imagemagick poppler tesseract
           /opt/homebrew/bin/fc-cache -f
+      - name: Download Go modules before JSON verification
+        run: go mod download
       - name: Require supported worker and virtual mail passes
         run: python3 tools/security/verify_attachments.py reports/attachment-supported.json
       - name: Require no-CGO refusal
@@ -70,6 +76,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
+      - name: Install SQLCipher build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - name: Download Go modules before JSON verification
+        run: go mod download
       - name: Require unavailable workers on Linux
         run: python3 tools/security/verify_attachments.py --unsupported reports/attachment-linux.json
       - uses: actions/upload-artifact@v6
@@ -115,6 +125,10 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+
+      - name: Install SQLCipher build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
 
       - name: Build, smoke, and package binaries
         env:

@@ -35,9 +35,17 @@ func inspectMigrationCache(path string) ([]cacheFile, error) {
 		return nil, err
 	}
 	defer f.Close()
-	const magic = "SQLite format 3\x00"
 	var hdr [100]byte
-	if _, err := io.ReadFull(f, hdr[:]); err != nil || string(hdr[:len(magic)]) != magic {
+	n, err := io.ReadFull(f, hdr[:])
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, errors.New("invalid SQLite cache header")
+	}
+	if n >= len(sqliteMagic) && string(hdr[:len(sqliteMagic)]) == sqliteMagic {
+		return files, nil
+	}
+	// Encrypted caches do not carry the plaintext SQLite magic. Accept a
+	// full SQLCipher page and verify it later when the mailbox key is available.
+	if n < 16 || files[0].info.Size()%4096 != 0 {
 		return nil, errors.New("invalid SQLite cache header")
 	}
 	return files, nil
@@ -116,7 +124,7 @@ func copyMigrationCache(src, dst, expected string) (string, error) {
 		}
 	}
 	if !restore {
-		db, err := sql.Open(privateSQLiteDriver, dbPath)
+		db, err := openMaintenance(dbPath, src)
 		if err != nil {
 			return "", err
 		}
@@ -207,7 +215,18 @@ func MigrationUpgrade(database string) (string, error) {
 	if len(files) == 0 {
 		return "", os.ErrNotExist
 	}
-	c, err := New(database)
+	return migrationUpgrade(database, database)
+}
+
+func migrationUpgrade(database, keyPath string) (string, error) {
+	files, err := inspectMigrationCache(database)
+	if err != nil {
+		return "", err
+	}
+	if len(files) == 0 {
+		return "", os.ErrNotExist
+	}
+	c, err := newWithKeyPath(database, keyPath)
 	if err != nil {
 		return "", err
 	}
@@ -254,7 +273,7 @@ func MigrationInstall(database, backup, original string, ready func(string) erro
 	// A live connection or additional writes leave sidecars or a different
 	// digest. Never discard those files to force a match.
 	if len(files) > 1 {
-		db, err := sql.Open(privateSQLiteDriver, database)
+		db, err := openMaintenance(database, database)
 		if err != nil {
 			return err
 		}
@@ -275,7 +294,7 @@ func MigrationInstall(database, backup, original string, ready func(string) erro
 	if err := MigrationRestore(target, backup, original); err != nil {
 		return err
 	}
-	next, err := MigrationUpgrade(target)
+	next, err := migrationUpgrade(target, database)
 	if err != nil {
 		return err
 	}

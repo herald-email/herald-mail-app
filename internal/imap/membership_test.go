@@ -3,7 +3,6 @@
 package imap
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -214,7 +213,7 @@ func TestStateCommitFailureAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	raw, err := sql.Open("sqlite3", path)
+	raw, err := cache.OpenSQL(path)
 	if err != nil {
 		t.Fatal(err)
 	}

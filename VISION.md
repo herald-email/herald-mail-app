@@ -1134,6 +1134,7 @@ Existing users should be able to upgrade before the first mailbox connection and
 
 - [x] Import the public certificate for a local Proton Mail Bridge before connecting, and require explicit approval to replace it.
 - [x] Review the volume protection status of profile destinations with `herald storage-check` without writing data or relying on a runtime exception.
+- [x] Encrypt the local mail cache, search indexes, embeddings and Herald memory files so a copied database or note is unreadable without the mailbox data key.
 - [x] Check or preview the upgrade without writes, migrate automatically or via the CLI, and roll back an unchanged upgraded profile from a protected backup.
 
 ## Returning to Herald

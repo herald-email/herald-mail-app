@@ -16,7 +16,7 @@ Herald migrates IMAP/SMTP and CalDAV passwords, Claude and OpenAI-compatible key
 
 A saved replacement retires the old service credential bundle. `password.command` remains in YAML and runs only for authentication. Do not embed credentials in commands, URLs or headers stored in config. Check and rotate old credentials if snapshots or backups might contain readable copies. An unavailable store blocks migration. Unlinking schedules Google revocation and credential cleanup with retry. [Disconnecting an account](../../docs/src/content/docs/advanced/account-disconnect.md) describes partial removal and retained data.
 
-[Storage protection](../STORAGE_PROTECTION.md) covers SQLite, indexes, vectors, sidecar files, memory, temporary files and logs. This protection depends on the host volume. A process with access to the unlocked account can read those files.
+[Storage protection](../STORAGE_PROTECTION.md) covers SQLCipher cache encryption, encrypted memory files, sidecar files, temporary files and logs. Application keys come from the OS credential store or the headless token-store key. A process with access to the unlocked account can still read mail after Herald opens the cache.
 
 ## Affirmative sharing consent
 
