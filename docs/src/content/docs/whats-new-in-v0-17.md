@@ -25,7 +25,7 @@ Keep the cache at a stable absolute path. Moving a cache or memory directory to 
 
 Source builds now need CGO, a C compiler, and OpenSSL development files on Linux (`libssl-dev`). macOS source builds use CommonCrypto from the Xcode command line tools. Linux release binaries need OpenSSL 3 `libcrypto` at runtime. The Homebrew formula depends on `openssl@3` on Linux.
 
-Follow the [profile recovery guide](/reference/config/#upgrade-and-recover-a-profile) and [storage protection notes](https://github.com/herald-email/herald-mail-app/blob/main/engineering/STORAGE_PROTECTION.md). Restart the daemon and MCP server together.
+Follow the [profile recovery guide](/reference/config/#upgrade-and-recover-a-profile) and [storage protection notes](https://github.com/herald-email/herald-mail-app/blob/v0.17.0-beta.1/engineering/STORAGE_PROTECTION.md). Restart the daemon and MCP server together.
 
 ## Beta Notes
 
