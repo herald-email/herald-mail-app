@@ -20,7 +20,7 @@ CASES = {
 }
 CHECKS = {
     "inspection": """WordProfile WordRunOrder WordChannels WordBudgets WordTotalBudget MalformedProfile
-        PDFUnsupportedAndDimensions OCRRequiresConfidentCompleteWords InspectionNoPartialText
+        PDFUnsupportedAndDimensions PDFAdmissionProfile PDFNoPartialRefusal PDFParserAdmission PDFRendererReference OCRRequiresConfidentCompleteWords InspectionNoPartialText
         RealWorkerIsolation LanguageAndMemoryPrerequisites InspectionRevocation
         InspectionQueueCancellationAndRecovery PDFChannelDecisions""",
     "app": "F10Projection NoAutomaticPreviewVision InspectAttachmentProfilesAndAccountChange",
@@ -92,6 +92,10 @@ def supported(tmp):
     for package, group in CHECKS.items():
         names = ["Test" + name for name in group.split()]
         children = ["TestPDFChannelDecisions/" + name for name in CHANNELS] if package == "inspection" else []
+        if package == "inspection":
+            children += ["TestPDFRendererReference/" + name for name in (
+                "text.pdf", "raster.pdf", "mixed.pdf", "hidden.pdf", "ocr-policy.pdf",
+                "last.pdf", "blank.pdf", "excess.pdf", "layer.pdf", "action.pdf")]
         tests(package, names, children)
         checks.extend(names + children)
     cases = {}
