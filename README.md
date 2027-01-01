@@ -7,7 +7,7 @@
 </p>
 
 > [!NOTE]
-> [Herald v0.16.1-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.16.1-beta.1) is the current beta. Inspect selected attachments locally and keep mailbox copies distinct. Read [What's New in v0.16](https://docs.herald-mail.app/whats-new-in-v0-16/) for the full list and [upgrade instructions](https://docs.herald-mail.app/whats-new-in-v0-16/#before-you-upgrade) before opening an existing profile.
+> [Herald v0.17.0-beta.1](https://github.com/herald-email/herald-mail-app/releases/tag/v0.17.0-beta.1) is the current beta. Local mailbox and memory data are encrypted at rest. Read [What's New in v0.17](https://docs.herald-mail.app/whats-new-in-v0-17/) for the full list and [upgrade instructions](https://docs.herald-mail.app/whats-new-in-v0-17/#before-you-upgrade) before opening an existing profile.
 
 **Email and calendar in your terminal, without turning setup into a project.** Herald gives you a GUI-like, terminal-native workspace with mouse-friendly controls, full keyboard flow, and context help when you press `?`. Try demo mode before connecting an inbox; keep AI optional and local-first when you want classification, semantic search, quick replies, or chat; and use MCP or SSH when your terminal workflow wants to reach further.
 
@@ -143,7 +143,7 @@ To test terminal image rendering, run demo mode in a Kitty-protocol terminal suc
 - Real account setup needs a supported OAuth path or mail/calendar provider credentials such as IMAP/SMTP, CalDAV, or app-password details when you are ready to leave demo mode.
 - No AI runtime is required for the core app. Configure Ollama only if you want local AI features, or opt into an external provider explicitly.
 - Recommended: a modern terminal with mouse events and OSC 8 hyperlinks for clickable navigation and hardened email links. Common OSC 8-capable terminals include iTerm2, Kitty, WezTerm, GNOME Terminal and other VTE-based terminals, and Windows Terminal; see the [full OSC 8 adoption list](https://github.com/Alhadis/OSC8-Adoption/) for current compatibility. For inline image rendering, use a Kitty-protocol terminal such as Ghostty on macOS or Kitty itself; iTerm2 is also supported through its inline image protocol. Other terminals still get safe text placeholders or local `open image` links when available.
-- For source builds only: Go 1.26 or newer and a C compiler such as `clang` or `gcc` for SQLite CGO support.
+- For source builds only: Go 1.26 or newer, a C compiler such as `clang` or `gcc`, and on Linux the OpenSSL development files (`libssl-dev`) for SQLCipher.
 
 ### macOS via Homebrew
 
@@ -212,7 +212,7 @@ Nightly artifacts expire after 14 days. Use Homebrew or beta releases for normal
 
 ```bash
 # Install the primary CLI from source (Go 1.26+ required)
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.16.1-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.17.0-beta.1
 herald --demo
 
 # Or build from a checkout
@@ -231,8 +231,8 @@ MCP and SSH surfaces. The legacy wrapper packages remain installable only for
 existing configs and scripts that still call the old binary names:
 
 ```bash
-go install github.com/herald-email/herald-mail-app/cmd/herald-mcp-server@v0.16.1-beta.1
-go install github.com/herald-email/herald-mail-app/cmd/herald-ssh-server@v0.16.1-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald-mcp-server@v0.17.0-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald-ssh-server@v0.17.0-beta.1
 ```
 
 ---
@@ -355,7 +355,7 @@ Before connecting a client, run `herald settings mcp -config ~/.herald/conf.yaml
 ![Herald MCP server demo](assets/demo/mcp-demo.gif)
 
 ```bash
-go install github.com/herald-email/herald-mail-app/cmd/herald@v0.16.1-beta.1
+go install github.com/herald-email/herald-mail-app/cmd/herald@v0.17.0-beta.1
 
 # Or build from a checkout:
 go build -o bin/herald ./cmd/herald

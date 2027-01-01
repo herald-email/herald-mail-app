@@ -13,12 +13,18 @@ chmod 600 ~/.herald/conf.yaml
 
 ## SQLite or CGO build errors
 
-Herald uses `go-sqlite3`, which requires CGO and a C compiler.
+Herald vendors SQLCipher through CGO. Source builds need a C compiler. Linux source builds also need OpenSSL development files.
 
 On macOS, install command line tools:
 
 ```sh
 xcode-select --install
+```
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt-get install -y gcc libssl-dev
 ```
 
 Then rebuild:

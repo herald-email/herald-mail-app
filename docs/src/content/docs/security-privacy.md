@@ -5,7 +5,7 @@ description: Understand what Herald stores locally and when data leaves your mac
 
 Herald connects to your mail and calendar providers through the Gmail and Google Calendar APIs, IMAP, SMTP or CalDAV. Mail sync, reading, compose, search, cleanup and Calendar work with AI and MCP sharing off. When you use SSH or a daemon, the host running Herald can hold the profile and cached data.
 
-These instructions apply to [v0.16.1-beta.1](/whats-new-in-v0-16/) and later builds that keep the same controls. Check `herald --version` on each host. The v0.10 and v0.13 betas have combined MCP access and lack both the Contacts switch and the storage and migration commands. Read the [privacy policy](https://herald-mail.app/privacy/) for the public notice that covers website forms and Google user data.
+These instructions apply to [v0.17.0-beta.1](/whats-new-in-v0-17/) and later builds that keep the same controls. Check `herald --version` on each host. The v0.10 and v0.13 betas have combined MCP access and lack both the Contacts switch and the storage and migration commands. Read the [privacy policy](https://herald-mail.app/privacy/) for the public notice that covers website forms and Google user data.
 
 ## Manage sharing
 

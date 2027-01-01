@@ -67,6 +67,8 @@ class Herald < Formula
   end
 
   on_linux do
+    depends_on "openssl@3"
+
     on_arm do
       url "${repo_url}/releases/download/${tag}/${linux_arm_asset}"
       sha256 "${linux_arm_sha}"
