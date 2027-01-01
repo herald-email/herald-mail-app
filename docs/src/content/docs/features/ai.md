@@ -101,6 +101,8 @@ The default AI path is Ollama on a local host. Herald can also be configured for
 
 AI features send only the context needed for the requested action, but that context can include sender, subject, body snippets, full body text, contact metadata, folder summaries, or tool results. A local Ollama endpoint can call a cloud model. Check the model, server settings and upstream providers before allowing sharing. Claude and OpenAI-compatible providers receive prompts through their APIs. Embedding and agent requests can use different providers. Semantic embeddings are stored in SQLite and tied to the configured embedding model. Turn off AI sharing and background processing in Settings and save to stop future requests. Manage previously shared copies with each recipient.
 
+Profiles with Gmail OAuth or Google Calendar also need a current recipient review before AI or background processing can proceed. See [Manage sharing](/security-privacy/#manage-sharing). Herald v0.16.1-beta.1 omits `store` on OpenAI-compatible Chat Completions requests. Current development builds set `store` to false on Chat Completions and Responses requests. Neither behavior guarantees that a provider retains nothing. For Google data, use only providers whose terms meet Limited Use, including the restriction on general-purpose model training. Read the [privacy policy](https://herald-mail.app/privacy/#optional-ai).
+
 Herald Memories stores compact source-backed records locally and uses the managed AI scheduler so interactive reply prep can run ahead of background extraction.
 
 ## Troubleshooting

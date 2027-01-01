@@ -5,7 +5,7 @@ description: Understand what Herald stores locally and when data leaves your mac
 
 Herald connects to your mail and calendar providers through the Gmail and Google Calendar APIs, IMAP, SMTP or CalDAV. Mail sync, reading, compose, search, cleanup and Calendar work with AI and MCP sharing off. When you use SSH or a daemon, the host running Herald can hold the profile and cached data.
 
-These instructions apply to [v0.15.2-beta.1](/whats-new-in-v0-15/). Check `herald --version` on each host. The v0.10 and v0.13 betas have combined MCP access and lack both the Contacts switch and the storage and migration commands.
+These instructions apply to [v0.16.1-beta.1](/whats-new-in-v0-16/) and later builds that keep the same controls. Check `herald --version` on each host. The v0.10 and v0.13 betas have combined MCP access and lack both the Contacts switch and the storage and migration commands. Read the [privacy policy](https://herald-mail.app/privacy/) for the public notice that covers website forms and Google user data.
 
 ## Manage sharing
 
@@ -79,6 +79,12 @@ Set `HERALD_LOG_DIR` to override the log directory.
 Interactive AI can send prompts, mail, calendar data, contacts, images, attachments, agent tool results and retained history. Embedding requests can include the source text. Ollama on the local host is the default destination when AI is enabled.
 
 An API key or HTTPS connection alone does not establish a provider's retention or training policy. For Google data, leave sharing off until your deployment has verified each recipient and any downstream services.
+
+Herald v0.16.1-beta.1 sends OpenAI-compatible Chat Completions requests without a `store` field, so provider defaults and project logging settings apply. Responses requests can follow the provider default, which for some services stores state unless `store` is false. Current development builds from `main` set `store` to false on Chat Completions and Responses requests. That setting does not disable abuse monitoring or other provider retention. Herald cannot guarantee zero retention.
+
+Opening a preview does not submit inline images to a Vision model. Request local attachment inspection separately. In v0.16.1-beta.1, the bounded attachment reader supports password-based IMAP with verified TLS. Gmail OAuth and other providers can report inspection as unavailable.
+
+Current development builds treat an `api.moonshot.ai` host as a Kimi destination even when the configured provider name is different. Standard Kimi or Moonshot terms can permit reuse and training unless a binding restriction is recorded. The use of information received from Google Workspace APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy) and the [Google Workspace user data and developer policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy), including Limited Use. Herald does not use Google user data to create, train or improve a general-purpose machine-learning or AI model. Optional providers remain separate recipients whose own terms still apply.
 
 Semantic search stores embeddings in the local SQLite cache. Embeddings are tied to the configured embedding model so Herald can invalidate stale vectors when the model changes.
 
